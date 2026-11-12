@@ -1,6 +1,6 @@
 # Signature Apple Wallet
 
-Depuis ce dossier, dans un environnement Python isolé, installer les dépendances avec `pip install -r requirements.txt`. Injecter les secrets via le gestionnaire de secrets de l’hébergeur. Démarrer avec `gunicorn --bind 127.0.0.1:8000 app:application`. Placer devant le service un proxy HTTPS avec une limite de 16 Kio par requête et une limite de débit. Désactiver les journaux d’accès, la capture des corps et l’APM sur cette route au niveau du proxy et de l’hébergeur. Renouveler les certificats puis redémarrer les workers à chaque rotation.
+Ce dossier est déployé comme projet Vercel avec `wallet_service` comme dossier racine. La Function Python `api/index.py` signe les passes à la demande. Injecter les secrets dans les variables d’environnement Vercel et désactiver la journalisation détaillée des requêtes. Renouveler les certificats puis redéployer la Function à chaque rotation.
 
 Les variables attendues sont `PASS_TYPE_ID`, `APPLE_TEAM_ID`, `PASS_P12_BASE64` (certificat Pass Type ID et sa clé privée), `PASS_P12_PASSWORD` et `WWDR_PEM` (intermédiaire Apple ayant signé le certificat, au format PEM multiligne). Vérifier la provenance de cet intermédiaire auprès d’Apple avant de le configurer.
 
