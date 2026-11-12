@@ -3,7 +3,7 @@ import SwiftData
 
 struct CreateView: View {
     @Environment(\.modelContext) private var modelContext
-    @State private var selectedType: QRCodeType = .link
+    @State private var selectedType: QRCodeType = .wifi
     @State private var title = ""
     @State private var linkContent = ""
     @State private var networkName = ""
@@ -11,7 +11,7 @@ struct CreateView: View {
     @State private var security: WiFiSecurity = .wpa
     @State private var hiddenNetwork = false
     @State private var businessCard = BusinessCardDraft()
-    @State private var foregroundColor = Color.black
+    @State private var foregroundColor = Color.blue
     @State private var selectedSymbol: String?
     @State private var draftID = UUID()
     @State private var showingSaved = false
@@ -21,56 +21,41 @@ struct CreateView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    QRPreviewCard(image: generatedImage)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-
-                Section {
-                    Picker("Type", selection: $selectedType) {
-                        ForEach(QRCodeType.allCases, id: \.self) { type in
-                            Text(type.title).tag(type)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                inputSection
-
-                Section("Personnalisation") {
-                    ColorPicker("Couleur principale", selection: $foregroundColor, supportsOpacity: false)
-                    Button { showingSymbolPicker = true } label: {
-                        HStack {
-                            Label("Pictogramme central", systemImage: selectedSymbol ?? "square.dashed")
-                            Spacer()
-                            Text(selectedSymbol == nil ? "Aucun" : "Sélectionné")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    QRPreviewCard(image: generatedImage, selectedColor: $foregroundColor)
+                    typePicker
+                    inputSection
                     Button(action: save) {
-                        Label("Enregistrer le QR Code", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
+                        Text("Enregistrer le QR Code")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 46)
                     }
+                    .buttonStyle(.borderedProminent)
                     .disabled(!isValid)
-
-                    WalletAction(serial: draftID, payload: payload, category: selectedType)
-                        .disabled(!isValid)
-                } footer: {
+                    if isValid {
+                        WalletAction(serial: draftID, payload: payload, category: selectedType)
+                    }
                     Text("Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
-            .navigationTitle("Créer")
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Nouveau Code")
             .onChange(of: payload) { _, _ in draftID = UUID() }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Réinitialiser", action: reset)
-                }
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Réinitialiser", systemImage: "arrow.counterclockwise", action: reset)
+                    Button("Pictogramme central", systemImage: "square.dashed") { showingSymbolPicker = true }
+                    Toggle("Réseau masqué", isOn: $hiddenNetwork)
+                } label: { Image(systemName: "ellipsis.circle") }
+            } }
             .sheet(isPresented: $showingSymbolPicker) {
                 NavigationStack {
                     List {
@@ -98,31 +83,50 @@ struct CreateView: View {
         }
     }
 
+    private var typePicker: some View {
+        Picker("Type", selection: $selectedType) {
+            ForEach(QRCodeType.allCases, id: \.self) { type in
+                Text(type.title).tag(type)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.vertical, 2)
+    }
+
     @ViewBuilder
     private var inputSection: some View {
         switch selectedType {
         case .link:
-            Section("Destination") {
-                TextField("Nom du QR Code", text: $title)
-                TextField("https://exemple.com", text: $linkContent)
+            fields {
+                field("link") { TextField("https://exemple.com", text: $linkContent)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
-                    .autocorrectionDisabled()
+                    .autocorrectionDisabled() }
+                field("pencil") { TextField("Nom (facultatif)", text: $title) }
             }
         case .wifi:
-            Section("Informations du réseau") {
-                TextField("Nom du réseau Wi-Fi", text: $networkName)
-                    .textInputAutocapitalization(.never)
-                SecureField("Mot de passe", text: $password)
-                Picker("Sécurité", selection: $security) {
+            fields {
+                field("wifi") { TextField("Nom du réseau", text: $networkName)
+                    .textInputAutocapitalization(.never) }
+                field("lock") { SecureField("Mot de passe", text: $password) }
+                field("pencil") { TextField("Nom (facultatif)", text: $title) }
+                Menu {
                     ForEach(WiFiSecurity.allCases) { option in
-                        Text(option.rawValue).tag(option)
+                        Button(option.rawValue) { security = option }
+                    }
+                } label: {
+                    HStack {
+                        Label("Sécurité", systemImage: "lock.fill")
+                        Spacer()
+                        Text(security.rawValue).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
                     }
                 }
-                Toggle("Réseau masqué", isOn: $hiddenNetwork)
+                .padding(.horizontal, 12).frame(minHeight: 42)
+                .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 11))
             }
         case .businessCard:
-            Section("Coordonnées professionnelles") {
+            fields {
                 TextField("Prénom", text: $businessCard.firstName).textContentType(.givenName)
                 TextField("Nom", text: $businessCard.lastName).textContentType(.familyName)
                 TextField("Entreprise", text: $businessCard.company).textContentType(.organizationName)
@@ -132,6 +136,24 @@ struct CreateView: View {
                 TextField("Site web ou réseau social", text: $businessCard.website).keyboardType(.URL).textInputAutocapitalization(.never)
             }
         }
+    }
+
+    @ViewBuilder
+    private func fields<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 8) {
+            content()
+        }
+    }
+
+    private func field<Content: View>(_ symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 24).foregroundStyle(.secondary)
+            content()
+        }
+        .font(.body)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 42)
+        .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 11))
     }
 
     private var payload: String {
@@ -182,31 +204,44 @@ struct CreateView: View {
         security = .wpa
         hiddenNetwork = false
         businessCard = BusinessCardDraft()
-        foregroundColor = .black
+        foregroundColor = .blue
         selectedSymbol = nil
     }
 }
 
 private struct QRPreviewCard: View {
     let image: UIImage?
+    @Binding var selectedColor: Color
+    private let colors: [Color] = [.blue, .purple, .pink, .orange, .green]
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             Group {
                 if let image {
-                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit().padding(22)
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit().padding(.horizontal, 55).padding(.top, 18)
                 } else {
                     ContentUnavailableView("Aperçu du QR Code", systemImage: "qrcode", description: Text("Complétez les informations pour afficher votre code."))
                 }
             }
-            .frame(height: 286)
+            .frame(height: 204)
             .frame(maxWidth: .infinity)
-            .background(.white, in: RoundedRectangle(cornerRadius: 20))
-            .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
 
-            Text("Aperçu en temps réel").font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 16) {
+                ForEach(colors.indices, id: \.self) { index in
+                    let color = colors[index]
+                    Button { selectedColor = color } label: {
+                        Circle().fill(color).frame(width: 28, height: 28)
+                            .padding(3)
+                            .overlay(Circle().stroke(selectedColor == color ? color : .clear, lineWidth: 1.5))
+                    }
+                    .accessibilityLabel("Couleur \(index + 1)")
+                }
+            }
+            .frame(minHeight: 44)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 8)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+            .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
     }
 }

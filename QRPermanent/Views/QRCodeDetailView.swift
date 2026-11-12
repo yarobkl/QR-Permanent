@@ -12,41 +12,41 @@ struct QRCodeDetailView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
+                VStack(spacing: 30) {
                     if let image {
                         Image(uiImage: image)
                             .interpolation(.none)
                             .resizable()
                             .scaledToFit()
-                            .padding(24)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 24))
-                            .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 68)
                     }
                     VStack(spacing: 6) {
-                        Text(code.title).font(.title2.bold())
-                        Label(code.type.shortTitle, systemImage: code.type.symbolName).font(.subheadline).foregroundStyle(.secondary)
+                        Text(code.title).font(.headline)
+                        Text(code.type.shortTitle).font(.subheadline).foregroundStyle(.secondary)
                     }
+                    WalletAction(serial: code.id, payload: code.payload, category: code.type)
                     if let data = code.imageData, let image {
-                        ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
-                            Label("Partager le QR Code", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                        HStack(spacing: 14) {
+                            ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
+                                actionTile("Partager", symbol: "square.and.arrow.up")
+                            }
+                            ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
+                                actionTile("Sauvegarder", symbol: "square.and.arrow.down")
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
                     }
                     Button {
                         UIPasteboard.general.string = code.payload
                     } label: {
-                        Label("Copier le contenu", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                        Label("Copier le contenu", systemImage: "doc.on.doc")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    WalletPassPreview(code: code)
-                    WalletAction(serial: code.id, payload: code.payload, category: code.type)
+                    .font(.subheadline)
                 }
                 .padding(20)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("QR Code")
+            .background(Color(uiColor: .systemBackground))
+            .navigationTitle(code.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } } }
             .onAppear {
@@ -55,6 +55,16 @@ struct QRCodeDetailView: View {
             }
             .onDisappear { UIScreen.main.brightness = previousBrightness }
         }
+    }
+
+    private func actionTile(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.title2)
+            Text(title).font(.body)
+        }
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, minHeight: 76)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 

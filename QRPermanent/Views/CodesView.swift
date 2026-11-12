@@ -16,23 +16,19 @@ struct CodesView: View {
         NavigationStack {
             Group {
                 if codes.isEmpty {
-                    ContentUnavailableView("Aucun QR Code enregistré", systemImage: "qrcode", description: Text("Créez votre premier QR Code permanent depuis l’onglet Créer."))
+                    ContentUnavailableView("Aucun QR Code enregistré", systemImage: "qrcode", description: Text("Créez votre premier code depuis Nouveau Code."))
                 } else if filteredCodes.isEmpty {
                     ContentUnavailableView.search(text: searchText)
                 } else {
                     List {
-                        if !favoriteCodes.isEmpty {
-                            Section("Favoris") { rows(for: favoriteCodes) }
-                        }
-                        if !regularCodes.isEmpty {
-                            Section("Récents") { rows(for: regularCodes) }
-                        }
+                        if !favoriteCodes.isEmpty { Section("Favoris") { rows(for: favoriteCodes) } }
+                        if !regularCodes.isEmpty { Section { rows(for: regularCodes) } }
                     }
                     .listStyle(.insetGrouped)
                 }
             }
             .navigationTitle("Mes Codes")
-            .searchable(text: $searchText, prompt: "Rechercher un QR Code")
+            .searchable(text: $searchText, prompt: "Rechercher un code")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
         }
     }
@@ -76,24 +72,16 @@ private struct QRCodeRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if let data = code.imageData, let image = UIImage(data: data) {
-                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-                } else {
-                    Image(systemName: code.type.symbolName).font(.title2)
-                }
-            }
+            Image(systemName: code.type.symbolName)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.blue)
             .frame(width: 52, height: 52)
-            .background(.white, in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(code.title).font(.headline).foregroundStyle(.primary)
-                HStack(spacing: 8) {
-                    Label(code.type.shortTitle, systemImage: code.type.symbolName)
-                    Text(code.createdAt, style: .date)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(code.type == .link ? code.payload : (code.type == .wifi ? "Réseau Wi-Fi" : "Carte Pro"))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if code.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
