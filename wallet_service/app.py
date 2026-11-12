@@ -100,6 +100,10 @@ def application(env, start_response):
     def error(status, code):
         return reply(status, encode({"error": {"code": code}}))
 
+    if env["PATH_INFO"] == "/health":
+        if env["REQUEST_METHOD"] != "GET":
+            return error("405 Method Not Allowed", "METHOD_NOT_ALLOWED")
+        return reply("200 OK", encode({"status": "ok"}))
     if env["PATH_INFO"] != "/api/wallet/pass":
         return error("404 Not Found", "NOT_FOUND")
     if env["REQUEST_METHOD"] != "POST":
