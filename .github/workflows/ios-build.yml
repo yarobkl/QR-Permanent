@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
@@ -32,4 +32,5 @@ jobs:
       - name: Validate Wallet service
         run: |
           python3 -m py_compile wallet_service/app.py
-          python3 -m pip install --disable-pip-version-check -r wallet_service/requirements.txt
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r wallet_service/requirements.txt
