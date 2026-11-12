@@ -1,0 +1,197 @@
+import SwiftUI
+import UIKit
+import PassKit
+
+struct QRCodeDetailView: View {
+    let code: QRCodeItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var previousBrightness = UIScreen.main.brightness
+
+    private var image: UIImage? { code.imageData.flatMap { UIImage(data: $0) } }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 24) {
+                    if let image {
+                        Image(uiImage: image)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(24)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 24))
+                            .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
+                    }
+                    VStack(spacing: 6) {
+                        Text(code.title).font(.title2.bold())
+                        Label(code.type.shortTitle, systemImage: code.type.symbolName).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let data = code.imageData, let image {
+                        ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
+                            Label("Partager le QR Code", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    }
+                    Button {
+                        UIPasteboard.general.string = code.payload
+                    } label: {
+                        Label("Copier le contenu", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    WalletPassPreview(code: code)
+                    WalletAction(serial: code.id, payload: code.payload, category: code.type)
+                }
+                .padding(20)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("QR Code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } } }
+            .onAppear {
+                previousBrightness = UIScreen.main.brightness
+                UIScreen.main.brightness = 1
+            }
+            .onDisappear { UIScreen.main.brightness = previousBrightness }
+        }
+    }
+}
+
+private struct WalletPassPreview: View {
+    let code: QRCodeItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Image(systemName: "qrcode").font(.title2)
+                Text("QR Permanent").font(.headline)
+                Spacer()
+                Image(systemName: "wallet.pass.fill")
+            }
+            Spacer(minLength: 12)
+            Text(code.title).font(.title2.bold())
+            Text("QR Code permanent").font(.subheadline).opacity(0.75)
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .frame(maxWidth: .infinity, minHeight: 210, alignment: .leading)
+        .background(LinearGradient(colors: [Color(hex: code.foregroundColorHex), .black], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+
+    }
+}
+
+private final class RejectRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private struct WalletSheet: Identifiable {
+    let id = UUID()
+    let controller: PKAddPassesViewController
+}
+
+private struct WalletPresenter: UIViewControllerRepresentable {
+    let sheet: WalletSheet
+    @Environment(\.dismiss) var dismiss
+
+    final class Coordinator: NSObject, PKAddPassesViewControllerDelegate {
+        let close: () -> Void
+        init(close: @escaping () -> Void) { self.close = close }
+        func addPassesViewControllerDidFinish(_ controller: PKAddPassesViewController) { close() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator { dismiss() } }
+    func makeUIViewController(context: Context) -> PKAddPassesViewController {
+        sheet.controller.delegate = context.coordinator
+        return sheet.controller
+    }
+    func updateUIViewController(_ uiViewController: PKAddPassesViewController, context: Context) {}
+}
+
+private struct WalletButton: UIViewRepresentable {
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> PKAddPassButton {
+        let button = PKAddPassButton(addPassButtonStyle: .black)
+        return button
+    }
+
+    func updateUIView(_ button: PKAddPassButton, context: Context) {
+        let id = UIAction.Identifier("qr.addPass")
+        button.removeAction(identifiedBy: id, for: .touchUpInside)
+        button.addAction(UIAction(identifier: id) { _ in action() }, for: .touchUpInside)
+    }
+}
+
+struct WalletAction: View {
+    let serial: UUID
+    let payload: String
+    let category: QRCodeType
+    @State private var confirm = false
+    @State private var busy = false
+    @State private var errorMessage: String?
+    @State private var sheet: WalletSheet?
+    private var endpoint: URL? {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "WalletSigningURL") as? String,
+              let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
+    private var notice: String {
+        switch category {
+        case .wifi: return "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte."
+        case .businessCard: return "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte."
+        case .link: return "Le contenu de ce QR Code sera transmis au service de signature, le temps de créer la carte."
+        }
+    }
+    var body: some View {
+        VStack(spacing: 8) {
+            WalletButton { confirm = true }
+                .frame(height: 48)
+                .disabled(endpoint == nil || !PKAddPassesViewController.canAddPasses() || busy)
+            if busy { ProgressView("Préparation de la carte…") }
+            if endpoint == nil { Text("L’ajout à Wallet sera disponible après l’activation du service.").font(.footnote) }
+            if let errorMessage { Text(errorMessage).font(.footnote) }
+        }
+        .alert("Créer la carte Wallet ?", isPresented: $confirm) {
+            Button("Annuler", role: .cancel) {}
+            Button("Continuer") { Task { await prepare() } }
+        } message: { Text(notice) }
+        .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
+    }
+
+    @MainActor private func prepare() async {
+        guard let endpoint, !busy else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        let session = URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            var request = URLRequest(url: endpoint)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = ["passType": "qrCode", "serialNumber": serial.uuidString,
+                "barcode": ["format": "PKBarcodeFormatQR", "message": payload, "messageEncoding": "utf-8"]]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  response.mimeType == "application/vnd.apple.pkpass" else { throw URLError(.badServerResponse) }
+            let pass = try PKPass(data: data)
+            guard pass.passTypeIdentifier == (Bundle.main.object(forInfoDictionaryKey: "WalletPassType") as? String),
+                  pass.serialNumber == serial.uuidString.lowercased(),
+                  let controller = PKAddPassesViewController(pass: pass) else { throw URLError(.cannotDecodeContentData) }
+            sheet = WalletSheet(controller: controller)
+        } catch {
+            errorMessage = "Impossible de préparer la carte. Vérifiez votre connexion et réessayez."
+        }
+    }
+}
