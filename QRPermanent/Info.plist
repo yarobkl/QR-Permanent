@@ -13,7 +13,7 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIBackgroundModes</key><array><string>remote-notification</string></array>
-    <key>WalletSigningURL</key><string>$(QR_WALLET_SIGNING_URL)</string>
+    <key>WalletSigningURL</key><string>https://qr-permanent-wallet.vercel.app/api/wallet/pass</string>
     <key>WalletPassType</key><string>$(QR_PASS_ID)</string>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 </dict>
