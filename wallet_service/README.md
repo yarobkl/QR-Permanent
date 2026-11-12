@@ -1,6 +1,6 @@
 # Signature Apple Wallet
 
-Ce dossier est déployé comme projet Vercel avec `wallet_service` comme dossier racine. La Function Python `api/index.py` signe les passes à la demande. Injecter les secrets dans les variables d’environnement Vercel et désactiver la journalisation détaillée des requêtes. Renouveler les certificats puis redéployer la Function à chaque rotation.
+Ce dossier est déployé comme projet Vercel avec `wallet_service` comme dossier racine. Vercel détecte automatiquement l’application WSGI `app.py`, qui signe les passes à la demande. Injecter les secrets dans les variables d’environnement Vercel et désactiver la journalisation détaillée des requêtes. Renouveler les certificats puis redéployer la Function à chaque rotation.
 
 Les variables attendues sont `PASS_TYPE_ID`, `APPLE_TEAM_ID`, `PASS_P12_BASE64` (certificat Pass Type ID et sa clé privée), `PASS_P12_PASSWORD` et `WWDR_PEM` (intermédiaire Apple ayant signé le certificat, au format PEM multiligne). Vérifier la provenance de cet intermédiaire auprès d’Apple avant de le configurer.
 
