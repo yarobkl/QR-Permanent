@@ -103,6 +103,12 @@ def application(env, start_response):
     def error(status, code):
         return reply(status, encode({"error": {"code": code}}))
 
+    if env["PATH_INFO"] == "/privacy":
+        if env["REQUEST_METHOD"] != "GET":
+            return error("405 Method Not Allowed", "METHOD_NOT_ALLOWED")
+        page = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confidentialité — QR Permanent</title></head><body style="font:16px/1.6 system-ui;max-width:760px;margin:40px auto;padding:0 20px;color:#182330"><h1>Politique de confidentialité — QR Permanent</h1><p>Mise à jour : 13 novembre 2026</p><p>QR Permanent est proposé par Yaro Consulting. Contact : <a href="mailto:rodrinbakala@outlook.fr">rodrinbakala@outlook.fr</a>.</p><h2>Vos QR codes</h2><p>L’application crée et conserve vos QR codes sur votre appareil. Si la synchronisation iCloud est activée, vos données peuvent être synchronisées via votre compte Apple. La gestion de ce stockage dépend de vos réglages iCloud et des services d’Apple.</p><h2>Apple Wallet</h2><p>Si vous choisissez d’ajouter un code à Apple Wallet, son contenu est transmis à notre service hébergé par Vercel afin de créer et signer la carte. Ce contenu peut inclure des informations personnelles ou un mot de passe Wi-Fi ; l’application vous demande confirmation avant l’envoi. Le service traite le contenu en mémoire pour répondre à la demande. Des données techniques de connexion peuvent être traitées par l’hébergeur pour la sécurité et le fonctionnement du service.</p><h2>Partage et conservation</h2><p>Vous choisissez si vous souhaitez partager ou exporter vos codes. Vous pouvez supprimer vos codes depuis l’application ; les copies que vous avez exportées ou ajoutées à Wallet sont à gérer séparément. Les données conservées dans iCloud sont soumises aux réglages et services Apple.</p><h2>Vos droits</h2><p>Pour toute question ou demande relative à vos données, contactez-nous à l’adresse indiquée ci-dessus. Vous pouvez également vous adresser à l’autorité de protection des données compétente.</p></body></html>""".encode("utf-8")
+        return reply("200 OK", page, "text/html; charset=utf-8")
+
     if env["PATH_INFO"] == "/health":
         if env["REQUEST_METHOD"] != "GET":
             return error("405 Method Not Allowed", "METHOD_NOT_ALLOWED")
