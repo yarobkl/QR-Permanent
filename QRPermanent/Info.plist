@@ -16,5 +16,12 @@
     <key>WalletSigningURL</key><string>https://qr-permanent-wallet.vercel.app/api/wallet/pass</string>
     <key>WalletPassType</key><string>$(QR_PASS_ID)</string>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
 </dict>
 </plist>
