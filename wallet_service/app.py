@@ -75,7 +75,10 @@ def make_pass(serial, barcode):
                 "description": "QR Code permanent", "logoText": "QR Permanent",
                 "serialNumber": serial, "passTypeIdentifier": pass_id,
                 "teamIdentifier": team, "backgroundColor": "rgb(33,51,70)",
-                "foregroundColor": "rgb(255,255,255)", "generic": {}, "barcodes": [barcode]}
+                "foregroundColor": "rgb(255,255,255)", "labelColor": "rgb(205,220,235)",
+                "generic": {"primaryFields": [{"key": "message", "label": "VOTRE QR CODE",
+                                                  "value": "Toujours à portée de main"}]},
+                "barcodes": [barcode]}
     files = {"pass.json": encode(document), "icon.png": icon(1),
              "icon@2x.png": icon(2), "icon@3x.png": icon(3)}
     manifest = encode({name: hashlib.sha1(data).hexdigest() for name, data in files.items()})
