@@ -11,6 +11,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>NSCameraUsageDescription</key><string>QR Permanent utilise l’appareil photo pour numériser vos documents dans le Studio PDF.</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIBackgroundModes</key><array><string>remote-notification</string></array>
     <key>WalletSigningURL</key><string>https://qr-permanent-wallet.vercel.app/api/wallet/pass</string>
