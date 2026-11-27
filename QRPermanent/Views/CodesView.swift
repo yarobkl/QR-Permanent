@@ -7,6 +7,7 @@ struct CodesView: View {
     @State private var searchText = ""
     @AppStorage("walletStacked") private var walletStacked = true
     @State private var expandedID: UUID?
+    @AppStorage("walletCardFinishes") private var cardFinishes = ""
     @State private var fullScreenCode: QRCodeItem?
     @State private var reversedID: UUID?
     @State private var selectedCode: QRCodeItem?
@@ -93,7 +94,7 @@ struct CodesView: View {
                             .padding(.bottom, expanded ? 4 : 18)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .foregroundStyle(.white)
-                            .background(LinearGradient(colors: code.type == .wifi ? [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)] : [.gray, .black], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+                            .background(LinearGradient(colors: finishColors(code), startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
                             .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
                         }
                         .buttonStyle(.plain)
@@ -101,6 +102,11 @@ struct CodesView: View {
                         .sensoryFeedback(.selection, trigger: expandedID)
                         .contextMenu {
                             Button("Détails", systemImage: "info.circle") { selectedCode = code }
+                            Menu("Finition de la carte") {
+                                ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { finish in
+                                    Button(finish) { setFinish(finish, for: code) }
+                                }
+                            }
                             Button(code.isFavorite ? "Retirer des favoris" : "Épingler", systemImage: "star") {
                                 code.isFavorite.toggle()
                                 code.updatedAt = .now
@@ -127,6 +133,25 @@ struct CodesView: View {
         }.background(Color(uiColor: .systemGroupedBackground))
     }
 
+    private func finishColors(_ code: QRCodeItem) -> [Color] {
+        switch finishes[code.id.uuidString] {
+        case "Titane": return [.gray, Color(white: 0.35)]
+        case "Noir mat": return [Color(white: 0.22), .black]
+        case "Vert": return [Color(red: 0.1, green: 0.48, blue: 0.38), Color(red: 0.03, green: 0.2, blue: 0.16)]
+        case "Bleu": return [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)]
+        default: return code.type == .wifi ? [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)] : [.gray, .black]
+        }
+    }
+    private var finishes: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(cardFinishes.utf8))) ?? [:]
+    }
+    private func setFinish(_ finish: String, for code: QRCodeItem) {
+        var values = finishes
+        values[code.id.uuidString] = finish
+        if let data = try? JSONEncoder().encode(values), let string = String(data: data, encoding: .utf8) {
+            cardFinishes = string
+        }
+    }
     private var favoriteCodes: [QRCodeItem] { filteredCodes.filter(\.isFavorite) }
     private var regularCodes: [QRCodeItem] { filteredCodes.filter { !$0.isFavorite } }
 
