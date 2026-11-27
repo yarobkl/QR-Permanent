@@ -5,6 +5,8 @@ struct CodesView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \QRCodeItem.createdAt, order: .reverse) private var codes: [QRCodeItem]
     @State private var searchText = ""
+    @AppStorage("walletStacked") private var walletStacked = true
+    @State private var expandedID: UUID?
     @State private var selectedCode: QRCodeItem?
 
     private var filteredCodes: [QRCodeItem] {
@@ -19,6 +21,8 @@ struct CodesView: View {
                     ContentUnavailableView("Aucun QR Code enregistré", systemImage: "qrcode", description: Text("Créez votre premier code depuis Nouveau Code."))
                 } else if filteredCodes.isEmpty {
                     ContentUnavailableView.search(text: searchText)
+                } else if walletStacked {
+                    walletStack
                 } else {
                     List {
                         if !favoriteCodes.isEmpty { Section("Favoris") { rows(for: favoriteCodes) } }
@@ -28,9 +32,80 @@ struct CodesView: View {
                 }
             }
             .navigationTitle("Mes Codes")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                Button { walletStacked.toggle() } label: {
+                    Image(systemName: walletStacked ? "list.bullet" : "wallet.pass")
+                }.accessibilityLabel(walletStacked ? "Afficher la liste" : "Afficher le portefeuille")
+            } }
             .searchable(text: $searchText, prompt: "Rechercher un code")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
         }
+    }
+
+    private var walletStack: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("\(filteredCodes.count) codes enregistrés")
+                    .foregroundStyle(.secondary)
+                VStack(spacing: -18) {
+                    ForEach(favoriteCodes + regularCodes) { code in
+                        let expanded = expandedID == code.id || (expandedID == nil && code.id == (favoriteCodes + regularCodes).last?.id)
+                        Button {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
+                                expandedID = code.id
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    Label(code.title, systemImage: code.type.symbolName)
+                                        .font(.headline).lineLimit(1)
+                                    Spacer()
+                                    Text(code.type.shortTitle).font(.caption)
+                                        .padding(8).background(.white.opacity(0.18), in: Capsule())
+                                }
+                                if expanded {
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(code.type.title).font(.caption)
+                                            Text(code.title).font(.title2.bold())
+                                            Text("QR Permanent").font(.caption)
+                                        }
+                                        Spacer()
+                                        if let data = code.imageData, let image = UIImage(data: data) {
+                                            Image(uiImage: image).interpolation(.none)
+                                                .resizable().scaledToFit().frame(width: 108, height: 108)
+                                                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(18)
+                            .padding(.bottom, expanded ? 4 : 18)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(.white)
+                            .background(LinearGradient(colors: code.type == .wifi ? [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)] : [.gray, .black], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+                            .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .sensoryFeedback(.selection, trigger: expandedID)
+                        .contextMenu {
+                            Button("Détails", systemImage: "info.circle") { selectedCode = code }
+                            Button(code.isFavorite ? "Retirer des favoris" : "Épingler", systemImage: "star") {
+                                code.isFavorite.toggle()
+                                code.updatedAt = .now
+                                try? modelContext.save()
+                            }
+                        }
+                        if expanded {
+                            Button { selectedCode = code } label: {
+                                Label("Afficher les détails", systemImage: "arrow.up.right.square")
+                                    .frame(maxWidth: .infinity)
+                            }.buttonStyle(.bordered).padding(.top, 24).padding(.bottom, 24)
+                        }
+                    }
+                }
+            }.padding(16)
+        }.background(Color(uiColor: .systemGroupedBackground))
     }
 
     private var favoriteCodes: [QRCodeItem] { filteredCodes.filter(\.isFavorite) }
