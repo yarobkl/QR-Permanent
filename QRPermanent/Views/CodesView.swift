@@ -7,6 +7,8 @@ struct CodesView: View {
     @State private var searchText = ""
     @AppStorage("walletStacked") private var walletStacked = true
     @State private var expandedID: UUID?
+    @State private var fullScreenCode: QRCodeItem?
+    @State private var reversedID: UUID?
     @State private var selectedCode: QRCodeItem?
 
     private var filteredCodes: [QRCodeItem] {
@@ -39,6 +41,7 @@ struct CodesView: View {
             } }
             .searchable(text: $searchText, prompt: "Rechercher un code")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
+            .fullScreenCover(item: $fullScreenCode) { code in WalletFullScreen(code: code) }
         }
     }
 
@@ -63,7 +66,14 @@ struct CodesView: View {
                                     Text(code.type.shortTitle).font(.caption)
                                         .padding(8).background(.white.opacity(0.18), in: Capsule())
                                 }
-                                if expanded {
+                                if expanded && reversedID == code.id {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("Informations").font(.headline)
+                                        Text(code.title).font(.title2.bold())
+                                        Text(code.type.shortTitle)
+                                        Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle").lineLimit(3)
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                } else if expanded {
                                     HStack {
                                         VStack(alignment: .leading) {
                                             Text(code.type.title).font(.caption)
@@ -87,6 +97,7 @@ struct CodesView: View {
                             .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
                         }
                         .buttonStyle(.plain)
+                        .rotation3DEffect(.degrees(expanded && reversedID == code.id ? 4 : 0), axis: (x: 0, y: 1, z: 0))
                         .sensoryFeedback(.selection, trigger: expandedID)
                         .contextMenu {
                             Button("Détails", systemImage: "info.circle") { selectedCode = code }
@@ -97,10 +108,18 @@ struct CodesView: View {
                             }
                         }
                         if expanded {
-                            Button { selectedCode = code } label: {
-                                Label("Afficher les détails", systemImage: "arrow.up.right.square")
-                                    .frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered).padding(.top, 24).padding(.bottom, 24)
+                            HStack {
+                                if let data = code.imageData, let image = UIImage(data: data) {
+                                    ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
+                                        Label("Partager", systemImage: "square.and.arrow.up")
+                                    }
+                                }
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.3)) { reversedID = reversedID == code.id ? nil : code.id }
+                                } label: { Label("Verso", systemImage: "rectangle.on.rectangle") }
+                                Button { fullScreenCode = code } label: { Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right") }
+                                    .disabled(code.imageData == nil)
+                            }.font(.caption).buttonStyle(.bordered).padding(.vertical, 24)
                         }
                     }
                 }
@@ -163,5 +182,42 @@ private struct QRCodeRow: View {
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .contentShape(Rectangle())
+    }
+}
+
+private struct WalletFullScreen: View {
+    let code: QRCodeItem
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var previousBrightness: CGFloat?
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text(code.title).font(.title.bold())
+                if let data = code.imageData, let image = UIImage(data: data) {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .padding(24).background(.white, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityLabel("QR code de " + code.title)
+                }
+                Text("Présentez ce code au scanner").foregroundStyle(.secondary)
+            }.padding(24)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+        }
+        .onAppear { brighten() }
+        .onDisappear { restore() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { brighten() } else { restore() }
+        }
+    }
+    private func brighten() {
+        guard previousBrightness == nil else { return }
+        previousBrightness = UIScreen.main.brightness
+        UIScreen.main.brightness = 1
+    }
+    private func restore() {
+        if let previousBrightness {
+            UIScreen.main.brightness = previousBrightness
+            self.previousBrightness = nil
+        }
     }
 }
