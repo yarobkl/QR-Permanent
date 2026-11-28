@@ -2,6 +2,8 @@ import SwiftUI
 import PDFKit
 import UniformTypeIdentifiers
 import VisionKit
+import Vision
+import ImageIO
 
 struct RootTabView: View {
     var body: some View {
@@ -24,6 +26,7 @@ struct RootTabView: View {
 
 private struct PDFStudioView: View {
     @State private var importing = false
+    @State private var advancedTool: StudioTool?
     @State private var scanning = false
     @State private var merging = false
     @State private var compressing = false
@@ -89,6 +92,11 @@ private struct PDFStudioView: View {
                         tool("Extraire les pages", "Créer un nouveau PDF", "scissors")
                     }
                 }
+                Section("Conversion et reconnaissance") {
+                    Button { advancedTool = .ocr } label: { tool("Extraire le texte", "OCR local", "text.viewfinder") }
+                    Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
+                    Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
+                }
                 Section("À venir") {
                     tool("Convertir PDF / Word", "En développement", "arrow.left.arrow.right").foregroundStyle(.secondary)
                     tool("Signer un document", "En développement", "signature").foregroundStyle(.secondary)
@@ -150,6 +158,7 @@ private struct PDFStudioView: View {
                     try save(output)
                 } catch { self.error = error.localizedDescription }
             }
+            .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
             .sheet(isPresented: $scanning) {
                 PDFDocumentScanner { scan in
                     scanning = false
@@ -286,5 +295,176 @@ private enum PDFCompressionEngine {
             throw CocoaError(.fileWriteUnknown)
         }
         return data
+    }
+}
+
+
+private enum StudioTool: String, Identifiable, Sendable {
+    case ocr, imagesToPDF, pdfToImages
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ocr: return "Extraire le texte"
+        case .imagesToPDF: return "Images vers PDF"
+        case .pdfToImages: return "PDF vers images"
+        }
+    }
+}
+
+private struct StudioConversionView: View {
+    @Environment(\.dismiss) private var dismiss
+    let mode: StudioTool
+    @State private var importing = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var text = ""
+    @State private var outputs: [URL] = []
+    var body: some View {
+        NavigationStack {
+            List {
+                Button("Choisir les fichiers", systemImage: "folder") { importing = true }.disabled(busy)
+                if busy { ProgressView("Traitement local…") }
+                if !text.isEmpty {
+                    Section("Texte reconnu") {
+                        Text(text).textSelection(.enabled)
+                        ShareLink(item: text) { Label("Partager le texte", systemImage: "square.and.arrow.up") }
+                        Button("Copier") { UIPasteboard.general.string = text }
+                    }
+                }
+                if !outputs.isEmpty {
+                    Section("Résultats") {
+                        ShareLink(items: outputs) { Label("Partager les fichiers", systemImage: "square.and.arrow.up") }
+                        ForEach(outputs, id: \.self) { url in
+                            ShareLink(item: url) { Text(url.lastPathComponent) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(mode.title)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: mode == .imagesToPDF ? [.image] : mode == .ocr ? [.pdf, .image] : [.pdf], allowsMultipleSelection: mode == .imagesToPDF) { response in
+                do {
+                    let urls = try response.get()
+                    guard !urls.isEmpty, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
+                    let operation = mode
+                    busy = true
+                    outputs = []
+                    text = ""
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let outcome = try await Task.detached(priority: .userInitiated) {
+                                try StudioConversionEngine.process(urls, mode: operation)
+                            }.value
+                            text = outcome.text
+                            outputs = outcome.urls
+                        } catch { self.error = error.localizedDescription }
+                    }
+                } catch { self.error = error.localizedDescription }
+            }
+            .alert("Traitement impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
+        }
+        .interactiveDismissDisabled(busy)
+    }
+}
+
+private enum StudioConversionEngine {
+    static func read(_ url: URL, remaining: Int) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= remaining else { throw CocoaError(.fileReadTooLarge) }
+        let data = try Data(contentsOf: url)
+        guard data.count <= remaining else { throw CocoaError(.fileReadTooLarge) }
+        return data
+    }
+    static func export(_ data: Data, ext: String, name: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("QRStudio-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(name).appendingPathExtension(ext)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        return url
+    }
+    static func image(_ data: Data) throws -> UIImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2400
+              ] as CFDictionary) else { throw CocoaError(.fileReadCorruptFile) }
+        return UIImage(cgImage: image)
+    }
+    static func pdf(_ data: Data) throws -> PDFDocument {
+        guard let doc = PDFDocument(data: data), !doc.isLocked, !doc.isEncrypted, doc.pageCount > 0, doc.pageCount <= 100 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return doc
+    }
+    static func thumbnail(_ page: PDFPage) throws -> UIImage {
+        let bounds = page.bounds(for: .mediaBox)
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let scale = min(3, 2400 / max(bounds.width, bounds.height))
+        return page.thumbnail(of: CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale)), for: .mediaBox)
+    }
+    static func recognize(_ image: UIImage) throws -> String {
+        guard let cg = image.cgImage else { throw CocoaError(.fileReadCorruptFile) }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["fr-FR", "en-US"]
+        try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+    static func process(_ urls: [URL], mode: StudioTool) throws -> (text: String, urls: [URL]) {
+        var remaining = 50_000_000
+        var data: [Data] = []
+        for url in urls {
+            let item = try read(url, remaining: remaining)
+            remaining -= item.count
+            data.append(item)
+        }
+        guard let first = data.first else { throw CocoaError(.fileReadCorruptFile) }
+        switch mode {
+        case .ocr:
+            var pages: [String] = []
+            if PDFDocument(data: first) != nil {
+                let doc = try pdf(first)
+                for index in 0..<doc.pageCount {
+                    try Task.checkCancellation()
+                    try autoreleasepool {
+                        guard let page = doc.page(at: index) else { throw CocoaError(.fileReadCorruptFile) }
+                        let existing = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let value = try existing.isEmpty ? recognize(thumbnail(page)) : existing
+                        pages.append("Page \(index + 1)\n\(value)")
+                    }
+                }
+            } else { pages = [try recognize(image(first))] }
+            let result = pages.joined(separator: "\n\n")
+            return (result.isEmpty ? "Aucun texte reconnu." : result, [])
+        case .imagesToPDF:
+            let document = PDFDocument()
+            for item in data {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    guard let page = PDFPage(image: try image(item)) else { throw CocoaError(.fileWriteUnknown) }
+                    document.insert(page, at: document.pageCount)
+                }
+            }
+            guard let result = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+            return ("", [try export(result, ext: "pdf", name: "Images")])
+        case .pdfToImages:
+            let document = try pdf(first)
+            var urls: [URL] = []
+            for index in 0..<document.pageCount {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    guard let page = document.page(at: index), let data = try thumbnail(page).jpegData(compressionQuality: 0.9) else { throw CocoaError(.fileWriteUnknown) }
+                    urls.append(try export(data, ext: "jpg", name: "Page-\(index + 1)"))
+                }
+            }
+            return ("", urls)
+        }
     }
 }
