@@ -3,6 +3,7 @@ import SwiftData
 
 struct CodesView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \QRCodeItem.createdAt, order: .reverse) private var codes: [QRCodeItem]
     @State private var searchText = ""
     @AppStorage("walletStacked") private var walletStacked = true
@@ -47,90 +48,128 @@ struct CodesView: View {
     }
 
     private var walletStack: some View {
-        ScrollView {
+        let ordered = favoriteCodes + regularCodes
+        let activeID = ordered.contains(where: { $0.id == expandedID }) ? expandedID : ordered.last?.id
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("\(filteredCodes.count) codes enregistrés")
                     .foregroundStyle(.secondary)
                 VStack(spacing: -18) {
-                    ForEach(favoriteCodes + regularCodes) { code in
-                        let expanded = expandedID == code.id || (expandedID == nil && code.id == (favoriteCodes + regularCodes).last?.id)
-                        Button {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) {
-                                expandedID = code.id
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack {
-                                    Label(code.title, systemImage: code.type.symbolName)
-                                        .font(.headline).lineLimit(1)
-                                    Spacer()
-                                    Text(code.type.shortTitle).font(.caption)
-                                        .padding(8).background(.white.opacity(0.18), in: Capsule())
+                    ForEach(ordered) { code in
+                        let expanded = activeID == code.id
+                        let reversed = expanded && reversedID == code.id
+                        VStack(spacing: 10) {
+                            Button {
+                                guard !expanded else { return }
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
+                                    expandedID = code.id
+                                    reversedID = nil
                                 }
-                                if expanded && reversedID == code.id {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text("Informations").font(.headline)
-                                        Text(code.title).font(.title2.bold())
-                                        Text(code.type.shortTitle)
-                                        Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle").lineLimit(3)
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                } else if expanded {
-                                    HStack {
-                                        VStack(alignment: .leading) {
-                                            Text(code.type.title).font(.caption)
-                                            Text(code.title).font(.title2.bold())
-                                            Text("QR Permanent").font(.caption)
-                                        }
-                                        Spacer()
-                                        if let data = code.imageData, let image = UIImage(data: data) {
-                                            Image(uiImage: image).interpolation(.none)
-                                                .resizable().scaledToFit().frame(width: 108, height: 108)
-                                                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                                        }
+                            } label: {
+                                if expanded {
+                                    WalletFlipCard(angle: reversed ? 180 : 0,
+                                                   front: walletFace(code, expanded: true, back: false),
+                                                   back: walletFace(code, expanded: true, back: true))
+                                } else {
+                                    walletFace(code, expanded: false, back: false)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(code.title + ", " + code.type.shortTitle)
+                            .accessibilityValue(expanded ? (reversed ? "Verso" : "Recto") : "Carte empilée")
+                            .accessibilityAddTraits(expanded ? .isSelected : [])
+                            .contextMenu {
+                                Button("Détails", systemImage: "info.circle") { selectedCode = code }
+                                Menu("Finition de la carte") {
+                                    ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { finish in
+                                        Button(finish) { setFinish(finish, for: code) }
                                     }
                                 }
-                            }
-                            .padding(18)
-                            .padding(.bottom, expanded ? 4 : 18)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .foregroundStyle(.white)
-                            .background(LinearGradient(colors: finishColors(code), startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
-                            .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
-                        }
-                        .buttonStyle(.plain)
-                        .rotation3DEffect(.degrees(expanded && reversedID == code.id ? 4 : 0), axis: (x: 0, y: 1, z: 0))
-                        .sensoryFeedback(.selection, trigger: expandedID)
-                        .contextMenu {
-                            Button("Détails", systemImage: "info.circle") { selectedCode = code }
-                            Menu("Finition de la carte") {
-                                ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { finish in
-                                    Button(finish) { setFinish(finish, for: code) }
+                                Button(code.isFavorite ? "Retirer des favoris" : "Épingler", systemImage: "star") {
+                                    code.isFavorite.toggle()
+                                    code.updatedAt = .now
+                                    try? modelContext.save()
                                 }
                             }
-                            Button(code.isFavorite ? "Retirer des favoris" : "Épingler", systemImage: "star") {
-                                code.isFavorite.toggle()
-                                code.updatedAt = .now
-                                try? modelContext.save()
-                            }
-                        }
-                        if expanded {
-                            HStack {
-                                if let data = code.imageData, let image = UIImage(data: data) {
-                                    ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
-                                        Label("Partager", systemImage: "square.and.arrow.up")
-                                    }
+                            if expanded {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack { walletActions(code, reversed: reversed) }
+                                    VStack(alignment: .leading) { walletActions(code, reversed: reversed) }
                                 }
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.3)) { reversedID = reversedID == code.id ? nil : code.id }
-                                } label: { Label("Verso", systemImage: "rectangle.on.rectangle") }
-                                Button { fullScreenCode = code } label: { Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right") }
-                                    .disabled(code.imageData == nil)
-                            }.font(.caption).buttonStyle(.bordered).padding(.vertical, 24)
+                                .font(.subheadline)
+                                .buttonStyle(.bordered)
+                                .padding(.bottom, 30)
+                            }
                         }
                     }
                 }
             }.padding(16)
-        }.background(Color(uiColor: .systemGroupedBackground))
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .sensoryFeedback(.selection, trigger: activeID)
+        .sensoryFeedback(.selection, trigger: reversedID)
+    }
+
+    private func walletFace(_ code: QRCodeItem, expanded: Bool, back: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(code.title, systemImage: code.type.symbolName)
+                    .font(.headline).lineLimit(1)
+                Spacer()
+                Text(code.type.shortTitle).font(.caption)
+                    .padding(8).background(.white.opacity(0.18), in: Capsule())
+            }
+            if expanded {
+                if back {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Informations").font(.headline)
+                        Text(code.title).font(.title2.bold())
+                        Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle").lineLimit(3)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 124, alignment: .leading)
+                } else {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(code.type.title).font(.caption)
+                            Text(code.title).font(.title2.bold()).lineLimit(2)
+                            Text("QR Permanent").font(.caption)
+                        }
+                        Spacer(minLength: 8)
+                        if let data = code.imageData, let image = UIImage(data: data) {
+                            Image(uiImage: image).interpolation(.none)
+                                .resizable().scaledToFit().frame(width: 108, height: 108)
+                                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }.frame(minHeight: 124)
+                }
+            }
+        }
+        .padding(18)
+        .padding(.bottom, expanded ? 4 : 18)
+        .frame(maxWidth: .infinity, maxHeight: expanded ? .infinity : nil, alignment: .topLeading)
+        .foregroundStyle(.white)
+        .background(LinearGradient(colors: finishColors(code), startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
+    }
+
+    @ViewBuilder
+    private func walletActions(_ code: QRCodeItem, reversed: Bool) -> some View {
+        if let data = code.imageData, let image = UIImage(data: data) {
+            ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
+                Label("Partager", systemImage: "square.and.arrow.up")
+            }
+        }
+        Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.48)) {
+                expandedID = code.id
+                reversedID = reversed ? nil : code.id
+            }
+        } label: {
+            Label(reversed ? "Recto" : "Verso", systemImage: "rectangle.on.rectangle")
+        }
+        Button { fullScreenCode = code } label: {
+            Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right")
+        }.disabled(code.imageData == nil)
     }
 
     private func finishColors(_ code: QRCodeItem) -> [Color] {
@@ -182,6 +221,32 @@ struct CodesView: View {
                         .tint(.blue)
                     }
                 }
+        }
+    }
+}
+
+// Both faces occupy the same space. At 90 degrees the visible face
+// switches, and the back rotates from -90 to 0 rather than appearing mirrored.
+private struct WalletFlipCard<Front: View, Back: View>: View, Animatable {
+    var angle: Double
+    let front: Front
+    let back: Back
+
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    var body: some View {
+        ZStack {
+            front
+                .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                .opacity(angle < 90 ? 1 : 0)
+                .accessibilityHidden(angle >= 90)
+            back
+                .rotation3DEffect(.degrees(angle - 180), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                .opacity(angle >= 90 ? 1 : 0)
+                .accessibilityHidden(angle < 90)
         }
     }
 }
