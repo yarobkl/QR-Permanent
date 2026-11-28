@@ -9,6 +9,8 @@ struct CodesView: View {
     @AppStorage("walletStacked") private var walletStacked = true
     @State private var expandedID: UUID?
     @AppStorage("walletCardFinishes") private var cardFinishes = ""
+    @AppStorage("walletCardSymbols") private var cardSymbols = ""
+    @State private var customizingCode: QRCodeItem?
     @State private var fullScreenCode: QRCodeItem?
     @State private var reversedID: UUID?
     @State private var selectedCode: QRCodeItem?
@@ -43,6 +45,17 @@ struct CodesView: View {
             } }
             .searchable(text: $searchText, prompt: "Rechercher un code")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
+            .sheet(item: $customizingCode) { code in
+                WalletCustomizationView(
+                    title: code.title,
+                    initialFinish: finishes[code.id.uuidString] ?? (code.type == .wifi ? "Bleu" : "Titane"),
+                    initialSymbol: symbols[code.id.uuidString] ?? "",
+                    defaultSymbol: code.type.symbolName
+                ) { finish, symbol in
+                    setFinish(finish, for: code)
+                    setSymbol(symbol, for: code)
+                }
+            }
             .fullScreenCover(item: $fullScreenCode) { code in WalletFullScreen(code: code) }
         }
     }
@@ -80,6 +93,7 @@ struct CodesView: View {
                             .accessibilityAddTraits(expanded ? .isSelected : [])
                             .contextMenu {
                                 Button("Détails", systemImage: "info.circle") { selectedCode = code }
+                                Button("Personnaliser", systemImage: "paintbrush") { customizingCode = code }
                                 Menu("Finition de la carte") {
                                     ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { finish in
                                         Button(finish) { setFinish(finish, for: code) }
@@ -113,7 +127,7 @@ struct CodesView: View {
     private func walletFace(_ code: QRCodeItem, expanded: Bool, back: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label(code.title, systemImage: code.type.symbolName)
+                Label(code.title, systemImage: symbols[code.id.uuidString] ?? code.type.symbolName)
                     .font(.headline).lineLimit(1)
                 Spacer()
                 Text(code.type.shortTitle).font(.caption)
@@ -167,6 +181,7 @@ struct CodesView: View {
         } label: {
             Label(reversed ? "Recto" : "Verso", systemImage: "rectangle.on.rectangle")
         }
+        Button { customizingCode = code } label: { Label("Style", systemImage: "paintbrush") }
         Button { fullScreenCode = code } label: {
             Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right")
         }.disabled(code.imageData == nil)
@@ -190,6 +205,14 @@ struct CodesView: View {
         if let data = try? JSONEncoder().encode(values), let string = String(data: data, encoding: .utf8) {
             cardFinishes = string
         }
+    }
+    private var symbols: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(cardSymbols.utf8))) ?? [:]
+    }
+    private func setSymbol(_ symbol: String, for code: QRCodeItem) {
+        var values = symbols
+        values[code.id.uuidString] = symbol.isEmpty ? nil : symbol
+        if let data = try? JSONEncoder().encode(values), let string = String(data: data, encoding: .utf8) { cardSymbols = string }
     }
     private var favoriteCodes: [QRCodeItem] { filteredCodes.filter(\.isFavorite) }
     private var regularCodes: [QRCodeItem] { filteredCodes.filter { !$0.isFavorite } }
@@ -308,6 +331,73 @@ private struct WalletFullScreen: View {
         if let previousBrightness {
             UIScreen.main.brightness = previousBrightness
             self.previousBrightness = nil
+        }
+    }
+}
+
+private struct WalletCustomizationView: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let defaultSymbol: String
+    let onSave: (String, String) -> Void
+    @State private var finish: String
+    @State private var symbol: String
+    private let choices = [
+        ("", "Par défaut"), ("link", "Lien"), ("wifi", "Wi-Fi"), ("person.crop.circle", "Contact"),
+        ("briefcase", "Travail"), ("house", "Maison"), ("globe", "Web"), ("heart", "Favori"),
+        ("star", "Étoile"), ("building.2", "Entreprise"), ("cart", "Commerce"), ("qrcode", "QR")
+    ]
+    init(title: String, initialFinish: String, initialSymbol: String, defaultSymbol: String, onSave: @escaping (String, String) -> Void) {
+        self.title = title
+        self.defaultSymbol = defaultSymbol
+        self.onSave = onSave
+        _finish = State(initialValue: initialFinish)
+        _symbol = State(initialValue: initialSymbol)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Aperçu") {
+                    Label(title, systemImage: symbol.isEmpty ? defaultSymbol : symbol)
+                        .font(.title2.bold())
+                        .frame(maxWidth: .infinity, minHeight: 110)
+                        .foregroundStyle(.white)
+                        .background(LinearGradient(colors: previewColors, startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+                }
+                Section("Finition") {
+                    Picker("Style", selection: $finish) {
+                        ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Section("Pictogramme") {
+                    ForEach(choices.indices, id: \.self) { index in
+                        let choice = choices[index]
+                        Button {
+                            symbol = choice.0
+                        } label: {
+                            HStack {
+                                Label(choice.1, systemImage: choice.0.isEmpty ? defaultSymbol : choice.0)
+                                Spacer()
+                                if symbol == choice.0 { Image(systemName: "checkmark") }
+                            }
+                        }.foregroundStyle(.primary)
+                    }
+                }
+            }
+            .navigationTitle("Personnaliser")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") { onSave(finish, symbol); dismiss() } }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: symbol)
+    }
+    private var previewColors: [Color] {
+        switch finish {
+        case "Titane": return [.gray, Color(white: 0.35)]
+        case "Noir mat": return [Color(white: 0.22), .black]
+        case "Vert": return [Color(red: 0.1, green: 0.48, blue: 0.38), Color(red: 0.03, green: 0.2, blue: 0.16)]
+        default: return [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)]
         }
     }
 }
