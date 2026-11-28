@@ -5,6 +5,7 @@ import VisionKit
 import Vision
 import ImageIO
 import PencilKit
+import QuickLook
 
 struct RootTabView: View {
     var body: some View {
@@ -29,6 +30,7 @@ private struct PDFStudioView: View {
     @State private var importing = false
     @State private var advancedTool: StudioTool?
     @State private var signing = false
+    @State private var libraryOpen = false
     @State private var scanning = false
     @State private var merging = false
     @State private var compressing = false
@@ -45,6 +47,9 @@ private struct PDFStudioView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Bibliothèque") {
+                    Button { libraryOpen = true } label: { tool("Mes documents", "Bibliothèque locale", "folder.fill") }
+                }
                 Section("Outils PDF") {
                     Button { scanning = true } label: {
                         tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
@@ -60,6 +65,7 @@ private struct PDFStudioView: View {
                     Section("Document prêt") {
                         if !report.isEmpty { Text(report).font(.footnote) }
                         ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
+                        StudioLibrarySaveButton(urls: [result])
                     }
                 }
                 Section("Compression et pages") {
@@ -160,6 +166,7 @@ private struct PDFStudioView: View {
                     try save(output)
                 } catch { self.error = error.localizedDescription }
             }
+            .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
             .sheet(isPresented: $signing) { StudioSignatureView() }
             .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
             .sheet(isPresented: $scanning) {
@@ -337,6 +344,7 @@ private struct StudioConversionView: View {
                 if !outputs.isEmpty {
                     Section("Résultats") {
                         ShareLink(items: outputs) { Label("Partager les fichiers", systemImage: "square.and.arrow.up") }
+                        StudioLibrarySaveButton(urls: outputs)
                         ForEach(outputs, id: \.self) { url in
                             ShareLink(item: url) { Text(url.lastPathComponent) }
                         }
@@ -519,6 +527,7 @@ private struct StudioSignatureView: View {
                         }.buttonStyle(.borderedProminent).disabled(placed == nil)
                         if let output {
                             ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
+                            StudioLibrarySaveButton(urls: [output])
                         }
                     }
                 }.padding()
@@ -642,5 +651,209 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             parent.onPlace(annotation, page)
             view.documentView?.setNeedsDisplay()
         }
+    }
+}
+
+
+// Private document library; deliberately independent of the existing QR SwiftData schema.
+private enum StudioLibrary {
+    static let allowedExtensions: Set<String> = ["pdf", "docx", "txt", "jpg", "jpeg", "png", "heic"]
+    static func folder() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = root.appendingPathComponent("QRStudioLibrary", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        return folder
+    }
+    static func contents() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder(), includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])
+            .filter { url in
+                let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                return info?.isRegularFile == true && info?.isSymbolicLink != true && allowedExtensions.contains(url.pathExtension.lowercased())
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+    static func safeName(_ input: String) throws -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.hasPrefix("."),
+              trimmed.utf8.count <= 160,
+              trimmed.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)) == nil else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return trimmed
+    }
+    static func save(_ source: URL, name: String? = nil) throws -> URL {
+        let ext = source.pathExtension.lowercased()
+        guard allowedExtensions.contains(ext) else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let base = try safeName(name ?? source.deletingPathExtension().lastPathComponent)
+        let directory = try folder()
+        let data = try StudioConversionEngine.read(source, remaining: 50_000_000)
+        if ext == "pdf", PDFDocument(data: data) == nil { throw CocoaError(.fileReadCorruptFile) }
+        // Never replace an existing document, even when the file names match.
+        for index in 0..<1000 {
+            let suffix = index == 0 ? "" : " (\(index))"
+            let destination = directory.appendingPathComponent(base + suffix).appendingPathExtension(ext)
+            do {
+                try data.write(to: destination, options: [.withoutOverwriting, .completeFileProtection])
+                return destination
+            } catch {
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                throw error
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+    static func rename(_ source: URL, to proposedName: String) throws {
+        let name = try safeName(proposedName)
+        let destination = try folder().appendingPathComponent(name).appendingPathExtension(source.pathExtension)
+        if destination == source { return }
+        guard !FileManager.default.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
+        try FileManager.default.moveItem(at: source, to: destination)
+    }
+}
+
+private struct StudioLibrarySaveButton: View {
+    let urls: [URL]
+    @State private var busy = false
+    @State private var message: String?
+    var body: some View {
+        Button {
+            busy = true
+            let sources = urls
+            Task {
+                defer { busy = false }
+                let outcome = await Task.detached(priority: .userInitiated) {
+                    var count = 0
+                    var failed = 0
+                    for source in sources {
+                        do { _ = try StudioLibrary.save(source); count += 1 }
+                        catch { failed += 1 }
+                    }
+                    return (count, failed)
+                }.value
+                message = "\(outcome.0) document(s) enregistré(s)." + (outcome.1 > 0 ? " \(outcome.1) échec(s)." : "")
+            }
+        } label: {
+            Label(busy ? "Enregistrement…" : "Ajouter à Mes documents", systemImage: "folder.badge.plus")
+        }
+        .disabled(busy)
+        .alert("Bibliothèque", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK") { message = nil }
+        } message: { Text(message ?? "") }
+    }
+}
+
+private struct StudioLibraryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var documents: [URL] = []
+    @State private var search = ""
+    @State private var category = "Tous"
+    @State private var importing = false
+    @State private var busy = false
+    @State private var preview: URL?
+    @State private var renaming: URL?
+    @State private var newName = ""
+    @State private var deleting: URL?
+    @State private var error: String?
+    private var filtered: [URL] {
+        documents.filter { url in
+            let ext = url.pathExtension.lowercased()
+            let matchesType = category == "Tous" || (category == "PDF" && ext == "pdf") ||
+                (category == "Word" && ext == "docx") ||
+                (category == "Images" && ["jpg", "jpeg", "png", "heic"].contains(ext)) ||
+                (category == "Texte" && ext == "txt")
+            return matchesType && (search.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Type", selection: $category) {
+                    ForEach(["Tous", "PDF", "Word", "Images", "Texte"], id: \.self) { Text($0).tag($0) }
+                }
+                if busy { ProgressView("Importation…") }
+                if filtered.isEmpty {
+                    ContentUnavailableView("Aucun document", systemImage: "folder", description: Text("Importez un fichier ou ajoutez un résultat du Studio PDF."))
+                }
+                ForEach(filtered, id: \.self) { url in
+                    Button { preview = url } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: url.pathExtension.lowercased() == "pdf" ? "doc.richtext" : "doc")
+                                .font(.title2).foregroundStyle(.blue)
+                            VStack(alignment: .leading) {
+                                Text(url.deletingPathExtension().lastPathComponent).foregroundStyle(.primary)
+                                Text(url.pathExtension.uppercased()).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contextMenu {
+                        ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+                        Button("Renommer", systemImage: "pencil") {
+                            newName = url.deletingPathExtension().lastPathComponent
+                            renaming = url
+                        }
+                        Button("Supprimer", systemImage: "trash", role: .destructive) { deleting = url }
+                    }
+                }
+            }
+            .navigationTitle("Mes documents")
+            .searchable(text: $search)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .primaryAction) { Button("Importer", systemImage: "plus") { importing = true }.disabled(busy) }
+            }
+            .quickLookPreview($preview)
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image, .plainText, UTType(filenameExtension: "docx") ?? .data], allowsMultipleSelection: true) { response in
+                do {
+                    let urls = try response.get()
+                    guard urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
+                    busy = true
+                    Task {
+                        defer { busy = false; reload() }
+                        let failed = await Task.detached(priority: .userInitiated) {
+                            var failures = 0
+                            for url in urls {
+                                do { _ = try StudioLibrary.save(url) } catch { failures += 1 }
+                            }
+                            return failures
+                        }.value
+                        if failed > 0 { error = "\(failed) fichier(s) non importé(s). Vérifiez leur format et leur taille." }
+                    }
+                } catch { self.error = error.localizedDescription }
+            }
+            .alert("Renommer le document", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Nom", text: $newName)
+                Button("Annuler", role: .cancel) { renaming = nil }
+                Button("Enregistrer") {
+                    if let source = renaming {
+                        do { try StudioLibrary.rename(source, to: newName); reload() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                    renaming = nil
+                }
+            }
+            .confirmationDialog("Supprimer cette copie locale ?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+                Button("Supprimer", role: .destructive) {
+                    if let source = deleting {
+                        do { try FileManager.default.removeItem(at: source); reload() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                    deleting = nil
+                }
+                Button("Annuler", role: .cancel) { deleting = nil }
+            }
+            .alert("Bibliothèque", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
+            .onAppear { reload() }
+        }
+        .interactiveDismissDisabled(busy)
+    }
+
+    private func reload() {
+        do { documents = try StudioLibrary.contents() }
+        catch { self.error = error.localizedDescription }
     }
 }
