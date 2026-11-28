@@ -6,6 +6,8 @@ import Vision
 import ImageIO
 import PencilKit
 import QuickLook
+import Compression
+import CoreText
 
 struct RootTabView: View {
     var body: some View {
@@ -105,8 +107,9 @@ private struct PDFStudioView: View {
                     Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
                     Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
                 }
-                Section("À venir") {
-                    tool("Convertir PDF / Word", "En développement", "arrow.left.arrow.right").foregroundStyle(.secondary)
+                Section("Documents Word et signature") {
+                    Button { advancedTool = .wordToPDF } label: { tool("Word vers PDF", "Conversion du texte DOCX", "doc.richtext") }
+                    Button { advancedTool = .pdfToWord } label: { tool("PDF vers Word", "Texte éditable DOCX", "doc.text") }
                     Button { signing = true } label: { tool("Signer un document", "Signature manuscrite", "signature") }
                 }
             }
@@ -310,13 +313,15 @@ private enum PDFCompressionEngine {
 
 
 private enum StudioTool: String, Identifiable, Sendable {
-    case ocr, imagesToPDF, pdfToImages
+    case ocr, imagesToPDF, pdfToImages, wordToPDF, pdfToWord
     var id: String { rawValue }
     var title: String {
         switch self {
         case .ocr: return "Extraire le texte"
         case .imagesToPDF: return "Images vers PDF"
         case .pdfToImages: return "PDF vers images"
+        case .wordToPDF: return "Word vers PDF"
+        case .pdfToWord: return "PDF vers Word"
         }
     }
 }
@@ -332,6 +337,12 @@ private struct StudioConversionView: View {
     var body: some View {
         NavigationStack {
             List {
+                if mode == .wordToPDF || mode == .pdfToWord {
+                    Section {
+                        Text("Conversion locale du texte. Les images, tableaux, en-têtes, pieds de page et la mise en page complexe ne sont pas reproduits. Pour les PDF scannés, le texte est reconnu par OCR. L’original reste intact.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Button("Choisir les fichiers", systemImage: "folder") { importing = true }.disabled(busy)
                 if busy { ProgressView("Traitement local…") }
                 if !text.isEmpty {
@@ -353,7 +364,7 @@ private struct StudioConversionView: View {
             }
             .navigationTitle(mode.title)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) } }
-            .fileImporter(isPresented: $importing, allowedContentTypes: mode == .imagesToPDF ? [.image] : mode == .ocr ? [.pdf, .image] : [.pdf], allowsMultipleSelection: mode == .imagesToPDF) { response in
+            .fileImporter(isPresented: $importing, allowedContentTypes: mode == .wordToPDF ? [UTType(filenameExtension: "docx") ?? .data] : mode == .imagesToPDF ? [.image] : mode == .ocr ? [.pdf, .image] : [.pdf], allowsMultipleSelection: mode == .imagesToPDF) { response in
                 do {
                     let urls = try response.get()
                     guard !urls.isEmpty, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
@@ -438,6 +449,29 @@ private enum StudioConversionEngine {
         }
         guard let first = data.first else { throw CocoaError(.fileReadCorruptFile) }
         switch mode {
+        case .wordToPDF:
+            let text = try StudioWordEngine.readDOCX(first)
+            let result = try StudioWordEngine.makePDF(text)
+            return ("", [try export(result, ext: "pdf", name: "Document-converti")])
+        case .pdfToWord:
+            let doc = try pdf(first)
+            var pages: [String] = []
+            var total = 0
+            for index in 0..<doc.pageCount {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    guard let page = doc.page(at: index) else { throw CocoaError(.fileReadCorruptFile) }
+                    let native = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let value = try native.isEmpty ? recognize(thumbnail(page)) : native
+                    total += value.utf16.count
+                    guard total <= 500_000 else { throw CocoaError(.fileReadTooLarge) }
+                    pages.append(value)
+                }
+            }
+            guard pages.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw StudioWordError.noText
+            }
+            return ("", [try export(try StudioWordEngine.makeDOCX(pages), ext: "docx", name: "Document-editable")])
         case .ocr:
             var pages: [String] = []
             if PDFDocument(data: first) != nil {
@@ -855,5 +889,285 @@ private struct StudioLibraryView: View {
     private func reload() {
         do { documents = try StudioLibrary.contents() }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+
+// Limited, offline text conversion. This deliberately does not claim to
+// reproduce Word's layout engine or to preserve embedded media.
+private enum StudioWordError: LocalizedError {
+    case unsupported, invalidArchive, noText, tooManyPages
+    var errorDescription: String? {
+        switch self {
+        case .unsupported: return "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé."
+        case .invalidArchive: return "Le fichier DOCX est corrompu ou dépasse les limites de sécurité."
+        case .noText: return "Aucun texte exploitable n’a été trouvé."
+        case .tooManyPages: return "Le résultat dépasse la limite de 100 pages."
+        }
+    }
+}
+
+private enum StudioWordEngine {
+    static func readDOCX(_ data: Data) throws -> String {
+        let xml = try StudioZIP.extractDocumentXML(data)
+        guard let source = String(data: xml, encoding: .utf8),
+              !source.uppercased().contains("<!DOCTYPE"),
+              !source.uppercased().contains("<!ENTITY") else { throw StudioWordError.invalidArchive }
+        let delegate = StudioWordTextParser()
+        let parser = XMLParser(data: xml)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = delegate
+        guard parser.parse(), delegate.hasBody, !delegate.exceeded else { throw StudioWordError.invalidArchive }
+        let result = delegate.paragraphs.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !result.isEmpty else { throw StudioWordError.noText }
+        return result
+    }
+
+    static func makePDF(_ text: String) throws -> Data {
+        guard text.utf16.count <= 500_000 else { throw CocoaError(.fileReadTooLarge) }
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: 11),
+            .foregroundColor: UIColor.black
+        ])
+        let bounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
+        let path = CGPath(rect: bounds.insetBy(dx: 42, dy: 42), transform: nil)
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+        var offset = 0
+        var pages = 0
+        let result = renderer.pdfData { context in
+            while offset < attributed.length && pages < 100 {
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
+                let visible = CTFrameGetVisibleStringRange(frame)
+                guard visible.length > 0 else { break }
+                context.beginPage()
+                let cg = context.cgContext
+                cg.saveGState()
+                cg.textMatrix = .identity
+                cg.translateBy(x: 0, y: bounds.height)
+                cg.scaleBy(x: 1, y: -1)
+                CTFrameDraw(frame, cg)
+                cg.restoreGState()
+                offset += visible.length
+                pages += 1
+            }
+        }
+        guard offset == attributed.length, pages > 0 else { throw StudioWordError.tooManyPages }
+        guard let checked = PDFDocument(data: result), checked.pageCount == pages else { throw CocoaError(.fileWriteUnknown) }
+        return result
+    }
+
+    static func makeDOCX(_ pages: [String]) throws -> Data {
+        let namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        var body = ""
+        for (index, page) in pages.enumerated() {
+            if index > 0 { body += "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>" }
+            for line in page.components(separatedBy: .newlines) {
+                body += "<w:p><w:r><w:t xml:space=\"preserve\">\(escapeXML(line))</w:t></w:r></w:p>"
+            }
+        }
+        let document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"\(namespace)\"><w:body>\(body)<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"850\" w:right=\"850\" w:bottom=\"850\" w:left=\"850\"/></w:sectPr></w:body></w:document>"
+        let types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"
+        let relationships = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"
+        let output = try StudioZIP.make([
+            ("[Content_Types].xml", Data(types.utf8)),
+            ("_rels/.rels", Data(relationships.utf8)),
+            ("word/document.xml", Data(document.utf8))
+        ])
+        // Verify the actual archive contents before exporting the file.
+        guard try StudioZIP.extractDocumentXML(output) == Data(document.utf8) else { throw StudioWordError.invalidArchive }
+        return output
+    }
+
+    private static func escapeXML(_ value: String) -> String {
+        let allowed = value.unicodeScalars.filter {
+            let code = $0.value
+            return code == 9 || code == 10 || code == 13 ||
+                (code >= 32 && code <= 0xD7FF) || (code >= 0xE000 && code <= 0xFFFD) ||
+                (code >= 0x10000 && code <= 0x10FFFF)
+        }
+        return String(String.UnicodeScalarView(allowed))
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
+
+private final class StudioWordTextParser: NSObject, XMLParserDelegate {
+    var paragraphs: [String] = []
+    var hasBody = false
+    var exceeded = false
+    private var bodyDepth = 0
+    private var paragraphDepth = 0
+    private var textDepth = 0
+    private var current = ""
+    private var total = 0
+    private let namespaces: Set<String> = [
+        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "http://purl.oclc.org/ooxml/wordprocessingml/main"
+    ]
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?, attributes attributeDict: [String: String]) {
+        guard let uri = namespaceURI, namespaces.contains(uri) else { return }
+        if elementName == "body" { bodyDepth += 1; hasBody = true }
+        guard bodyDepth > 0 else { return }
+        if elementName == "p" { if paragraphDepth == 0 { current = "" }; paragraphDepth += 1 }
+        guard paragraphDepth > 0 else { return }
+        if elementName == "t" { textDepth += 1 }
+        if elementName == "tab" { append("\t", parser: parser) }
+        if elementName == "br" || elementName == "cr" { append("\n", parser: parser) }
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if bodyDepth > 0, paragraphDepth > 0, textDepth > 0 { append(string, parser: parser) }
+    }
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
+        guard let uri = namespaceURI, namespaces.contains(uri) else { return }
+        if elementName == "t" { textDepth = max(0, textDepth - 1) }
+        if elementName == "p", paragraphDepth > 0 {
+            paragraphDepth -= 1
+            if paragraphDepth == 0 {
+                paragraphs.append(current)
+                total += 1
+                if total > 500_000 || paragraphs.count > 30_000 { exceeded = true; parser.abortParsing() }
+            }
+        }
+        if elementName == "body" { bodyDepth = max(0, bodyDepth - 1) }
+    }
+    private func append(_ value: String, parser: XMLParser) {
+        total += value.utf16.count
+        if total > 500_000 { exceeded = true; parser.abortParsing(); return }
+        current += value
+    }
+}
+
+// Bounded ZIP reader for word/document.xml only; never extracts arbitrary
+// paths or expands embedded media. Supports regular ZIP store and DEFLATE.
+private enum StudioZIP {
+    private static let maximumXML = 8_000_000
+    private static let crcTable: [UInt32] = (0..<256).map { value in
+        var crc = UInt32(value)
+        for _ in 0..<8 { crc = crc & 1 == 1 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1 }
+        return crc
+    }
+    static func crc(_ data: Data) -> UInt32 {
+        var value: UInt32 = 0xFFFFFFFF
+        for byte in data { value = (value >> 8) ^ crcTable[Int((value ^ UInt32(byte)) & 0xFF)] }
+        return value ^ 0xFFFFFFFF
+    }
+    private static func u16(_ bytes: [UInt8], _ i: Int) -> Int {
+        Int(bytes[i]) | (Int(bytes[i + 1]) << 8)
+    }
+    private static func u32(_ bytes: [UInt8], _ i: Int) -> Int {
+        u16(bytes, i) | (u16(bytes, i + 2) << 16)
+    }
+    static func extractDocumentXML(_ data: Data) throws -> Data {
+        let bytes = [UInt8](data)
+        let size = bytes.count
+        guard size >= 22, size <= 50_000_000 else { throw StudioWordError.invalidArchive }
+        var end: Int?
+        for i in stride(from: size - 22, through: max(0, size - 65_557), by: -1) {
+            if u32(bytes, i) == 0x06054B50, i + 22 + u16(bytes, i + 20) == size { end = i; break }
+        }
+        guard let e = end, u16(bytes, e + 4) == 0, u16(bytes, e + 6) == 0 else { throw StudioWordError.unsupported }
+        let entries = u16(bytes, e + 10)
+        let centralSize = u32(bytes, e + 12)
+        let start = u32(bytes, e + 16)
+        guard entries > 0, entries <= 20_000, entries == u16(bytes, e + 8),
+              start <= e, centralSize <= e - start else { throw StudioWordError.invalidArchive }
+        let limit = start + centralSize
+        var position = start
+        var found: Data?
+        for _ in 0..<entries {
+            guard position + 46 <= limit, u32(bytes, position) == 0x02014B50 else { throw StudioWordError.invalidArchive }
+            let flags = u16(bytes, position + 8)
+            let method = u16(bytes, position + 10)
+            let checksum = UInt32(u32(bytes, position + 16))
+            let compressed = u32(bytes, position + 20)
+            let uncompressed = u32(bytes, position + 24)
+            let nameLength = u16(bytes, position + 28)
+            let extraLength = u16(bytes, position + 30)
+            let commentLength = u16(bytes, position + 32)
+            let local = u32(bytes, position + 42)
+            let nameStart = position + 46
+            let next = nameStart + nameLength + extraLength + commentLength
+            guard next <= limit else { throw StudioWordError.invalidArchive }
+            let name = String(bytes: bytes[nameStart..<(nameStart + nameLength)], encoding: .utf8)
+            position = next
+            guard name == "word/document.xml" else { continue }
+            guard found == nil, flags & 1 == 0, method == 0 || method == 8,
+                  compressed > 0, uncompressed > 0, uncompressed <= maximumXML,
+                  local + 30 <= start, u32(bytes, local) == 0x04034B50,
+                  u16(bytes, local + 8) == method, u16(bytes, local + 6) & 1 == 0 else { throw StudioWordError.invalidArchive }
+            let localNameLength = u16(bytes, local + 26)
+            let content = local + 30 + localNameLength + u16(bytes, local + 28)
+            guard content <= start, compressed <= start - content,
+                  String(bytes: bytes[(local + 30)..<(local + 30 + localNameLength)], encoding: .utf8) == name else { throw StudioWordError.invalidArchive }
+            let payload = Data(bytes[content..<(content + compressed)])
+            let decoded: Data
+            if method == 0 {
+                guard compressed == uncompressed else { throw StudioWordError.invalidArchive }
+                decoded = payload
+            } else {
+                // One additional byte distinguishes an oversized stream from an exact fit.
+                var buffer = Data(count: uncompressed + 1)
+                let capacity = buffer.count
+                let written = buffer.withUnsafeMutableBytes { destination in
+                    payload.withUnsafeBytes { source in
+                        compression_decode_buffer(destination.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                                                  source.bindMemory(to: UInt8.self).baseAddress!, payload.count, nil, COMPRESSION_ZLIB)
+                    }
+                }
+                guard written == uncompressed else { throw StudioWordError.invalidArchive }
+                decoded = Data(buffer.prefix(written))
+            }
+            guard crc(decoded) == checksum else { throw StudioWordError.invalidArchive }
+            found = decoded
+        }
+        guard let found else { throw StudioWordError.unsupported }
+        return found
+    }
+
+    // Write the three Open Packaging Convention parts as ordinary stored ZIP
+    // records. No ZIP64 or external relationships are needed for text-only DOCX.
+    static func make(_ entries: [(String, Data)]) throws -> Data {
+        guard entries.count <= 16 else { throw StudioWordError.invalidArchive }
+        var result = Data()
+        var central = Data()
+        for (name, payload) in entries {
+            let key = Data(name.utf8)
+            guard key.count <= 255, payload.count <= maximumXML else { throw StudioWordError.invalidArchive }
+            let offset = UInt32(result.count), length = UInt32(payload.count), check = crc(payload)
+            result.zip32(0x04034B50)
+            result.zip16(20); result.zip16(0); result.zip16(0)
+            result.zip16(0); result.zip16(33)
+            result.zip32(check); result.zip32(length); result.zip32(length)
+            result.zip16(UInt16(key.count)); result.zip16(0)
+            result.append(key); result.append(payload)
+            central.zip32(0x02014B50)
+            central.zip16(20); central.zip16(20); central.zip16(0); central.zip16(0)
+            central.zip16(0); central.zip16(33)
+            central.zip32(check); central.zip32(length); central.zip32(length)
+            central.zip16(UInt16(key.count)); central.zip16(0); central.zip16(0)
+            central.zip16(0); central.zip16(0); central.zip32(0); central.zip32(offset)
+            central.append(key)
+        }
+        let start = UInt32(result.count)
+        result.append(central)
+        result.zip32(0x06054B50); result.zip16(0); result.zip16(0)
+        result.zip16(UInt16(entries.count)); result.zip16(UInt16(entries.count))
+        result.zip32(UInt32(central.count)); result.zip32(start); result.zip16(0)
+        return result
+    }
+}
+
+private extension Data {
+    mutating func zip16(_ value: UInt16) {
+        append(UInt8(truncatingIfNeeded: value))
+        append(UInt8(truncatingIfNeeded: value >> 8))
+    }
+    mutating func zip32(_ value: UInt32) {
+        zip16(UInt16(truncatingIfNeeded: value))
+        zip16(UInt16(truncatingIfNeeded: value >> 16))
     }
 }
