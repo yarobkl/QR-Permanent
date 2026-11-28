@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import VisionKit
 import Vision
 import ImageIO
+import PencilKit
 
 struct RootTabView: View {
     var body: some View {
@@ -27,6 +28,7 @@ struct RootTabView: View {
 private struct PDFStudioView: View {
     @State private var importing = false
     @State private var advancedTool: StudioTool?
+    @State private var signing = false
     @State private var scanning = false
     @State private var merging = false
     @State private var compressing = false
@@ -99,7 +101,7 @@ private struct PDFStudioView: View {
                 }
                 Section("À venir") {
                     tool("Convertir PDF / Word", "En développement", "arrow.left.arrow.right").foregroundStyle(.secondary)
-                    tool("Signer un document", "En développement", "signature").foregroundStyle(.secondary)
+                    Button { signing = true } label: { tool("Signer un document", "Signature manuscrite", "signature") }
                 }
             }
             .disabled(processing)
@@ -158,6 +160,7 @@ private struct PDFStudioView: View {
                     try save(output)
                 } catch { self.error = error.localizedDescription }
             }
+            .sheet(isPresented: $signing) { StudioSignatureView() }
             .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
             .sheet(isPresented: $scanning) {
                 PDFDocumentScanner { scan in
@@ -465,6 +468,179 @@ private enum StudioConversionEngine {
                 }
             }
             return ("", urls)
+        }
+    }
+}
+
+
+private struct StudioSignatureView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var importing = false
+    @State private var document: PDFDocument?
+    @State private var drawing = PKDrawing()
+    @State private var placed: PDFAnnotation?
+    @State private var output: URL?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Button("Choisir un PDF", systemImage: "folder") { importing = true }
+                        .buttonStyle(.borderedProminent)
+                    Text("Signature manuscrite modifiable, sans certificat numérique. La modification d’un PDF déjà signé peut invalider ses signatures numériques.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let document {
+                        Text("1. Dessinez votre signature").font(.headline)
+                        StudioSignatureCanvas(drawing: $drawing)
+                            .frame(height: 130)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
+                        Button("Effacer le tracé", systemImage: "eraser") {
+                            drawing = PKDrawing()
+                            removePlacement()
+                        }
+                        Text("2. Touchez la page pour placer la signature").font(.headline)
+                        StudioSignaturePDFView(document: document, drawing: drawing) { annotation, page in
+                            removePlacement()
+                            page.addAnnotation(annotation)
+                            placed = annotation
+                        }
+                        .frame(height: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
+                        Text("Faites défiler les pages dans l’aperçu. Touchez de nouveau pour déplacer la signature.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Créer une copie signée", systemImage: "checkmark.seal") {
+                            do {
+                                guard let data = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+                                output = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
+                            } catch { self.error = error.localizedDescription }
+                        }.buttonStyle(.borderedProminent).disabled(placed == nil)
+                        if let output {
+                            ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
+                        }
+                    }
+                }.padding()
+            }
+            .navigationTitle("Signer un PDF")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { response in
+                do {
+                    let data = try StudioConversionEngine.read(response.get(), remaining: 50_000_000)
+                    let imported = try StudioConversionEngine.pdf(data)
+                    removePlacement()
+                    document = imported
+                    drawing = PKDrawing()
+                } catch { self.error = error.localizedDescription }
+            }
+            .alert("Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") { error = nil }
+            } message: { Text(error ?? "") }
+        }
+        .onChange(of: drawing) { _, _ in removePlacement() }
+    }
+
+    private func removePlacement() {
+        if let placed { placed.page?.removeAnnotation(placed) }
+        placed = nil
+        output = nil
+    }
+}
+
+private struct StudioSignatureCanvas: UIViewRepresentable {
+    @Binding var drawing: PKDrawing
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> PKCanvasView {
+        let view = PKCanvasView()
+        view.backgroundColor = .white
+        view.isOpaque = true
+        view.drawingPolicy = .anyInput
+        view.tool = PKInkingTool(.pen, color: .black, width: 3)
+        view.isScrollEnabled = false
+        view.delegate = context.coordinator
+        return view
+    }
+    func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        context.coordinator.parent = self
+        if uiView.drawing != drawing { uiView.drawing = drawing }
+    }
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var parent: StudioSignatureCanvas
+        init(_ parent: StudioSignatureCanvas) { self.parent = parent }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            if parent.drawing != canvasView.drawing { parent.drawing = canvasView.drawing }
+        }
+    }
+}
+
+private struct StudioSignaturePDFView: UIViewRepresentable {
+    let document: PDFDocument
+    let drawing: PKDrawing
+    let onPlace: (PDFAnnotation, PDFPage) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.autoScales = true
+        view.document = document
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        view.addGestureRecognizer(tap)
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.parent = self
+        if view.document !== document {
+            view.document = document
+            view.autoScales = true
+        }
+        view.documentView?.setNeedsDisplay()
+    }
+
+    final class Coordinator: NSObject {
+        var parent: StudioSignaturePDFView
+        init(_ parent: StudioSignaturePDFView) { self.parent = parent }
+
+        @objc func tapped(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view as? PDFView, !parent.drawing.strokes.isEmpty else { return }
+            let tap = gesture.location(in: view)
+            guard let page = view.page(for: tap, nearest: false) else { return }
+            let source = parent.drawing.bounds
+            guard !source.isEmpty, !source.isInfinite, source.width > 0, source.height > 0 else { return }
+            let pageRect = view.convert(page.bounds(for: view.displayBox), from: page).standardized.insetBy(dx: 4, dy: 4)
+            guard pageRect.width > 20, pageRect.height > 20 else { return }
+            let scale = min(pageRect.width * 0.30 / source.width, pageRect.height * 0.18 / source.height)
+            let width = source.width * scale
+            let height = source.height * scale
+            let origin = CGPoint(x: min(max(tap.x - width / 2, pageRect.minX), pageRect.maxX - width),
+                                 y: min(max(tap.y - height / 2, pageRect.minY), pageRect.maxY - height))
+            let target = CGRect(origin: origin, size: CGSize(width: width, height: height))
+            let bounds = view.convert(target, to: page).standardized.insetBy(dx: -3, dy: -3)
+            let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+            annotation.color = .black
+            let border = PDFBorder()
+            border.lineWidth = 1.6
+            annotation.border = border
+            for stroke in parent.drawing.strokes {
+                let path = UIBezierPath()
+                var first = true
+                var last = CGPoint.zero
+                for point in stroke.path {
+                    let location = point.location.applying(stroke.transform)
+                    let screen = CGPoint(x: origin.x + (location.x - source.minX) * scale,
+                                         y: origin.y + (location.y - source.minY) * scale)
+                    let pagePoint = view.convert(screen, to: page)
+                    last = CGPoint(x: pagePoint.x - bounds.minX, y: pagePoint.y - bounds.minY)
+                    if first { path.move(to: last); first = false } else { path.addLine(to: last) }
+                }
+                if !first {
+                    if stroke.path.count == 1 { path.addLine(to: CGPoint(x: last.x + 0.1, y: last.y + 0.1)) }
+                    annotation.add(path)
+                }
+            }
+            parent.onPlace(annotation, page)
+            view.documentView?.setNeedsDisplay()
         }
     }
 }
