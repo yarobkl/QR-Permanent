@@ -32,6 +32,9 @@ private struct PDFStudioView: View {
     @State private var lastPage = 1
     @State private var report = ""
     @State private var quality = 0.65
+    @State private var compressionMode = 0
+    @State private var targetKB = 1000
+    @State private var processing = false
     @State private var result: URL?
     @State private var error: String?
     var body: some View {
@@ -55,9 +58,28 @@ private struct PDFStudioView: View {
                     }
                 }
                 Section("Compression et pages") {
-                    Text("Compression par images : le texte sélectionnable, les liens et les signatures numériques ne sont pas conservés.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Slider(value: $quality, in: 0.25...0.85)
+                    Picker("Mode", selection: $compressionMode) {
+                        Text("Préserver le texte").tag(0)
+                        Text("Réduire davantage (images)").tag(1)
+                        Text("Poids cible (images)").tag(2)
+                    }
+                    if compressionMode != 0 {
+                        Text("Le mode images conserve l’apparence des pages mais peut supprimer le texte sélectionnable, les liens, formulaires et signatures. Ne pas utiliser pour des documents signés.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if compressionMode == 1 {
+                            Picker("Qualité", selection: $quality) {
+                                Text("Légère").tag(0.85)
+                                Text("Équilibrée").tag(0.65)
+                                Text("Maximale").tag(0.35)
+                            }
+                        } else {
+                            Stepper("Objectif : \(targetKB) Ko", value: $targetKB, in: 100...10000, step: 100)
+                        }
+                    } else {
+                        Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if processing { ProgressView("Compression en cours…") }
                     Button { merging = false; extracting = false; compressing = true; importing = true } label: {
                         tool("Compresser un PDF", "Qualité réglable", "arrow.down.right.and.arrow.up.left")
                     }
@@ -72,6 +94,7 @@ private struct PDFStudioView: View {
                     tool("Signer un document", "En développement", "signature").foregroundStyle(.secondary)
                 }
             }
+            .disabled(processing)
             .listStyle(.insetGrouped)
             .navigationTitle("Studio PDF")
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: merging) { response in
@@ -87,12 +110,30 @@ private struct PDFStudioView: View {
                             throw CocoaError(.fileReadCorruptFile)
                         }
                         if compressing {
+                            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                            guard size <= 50_000_000, doc.pageCount <= 100, !doc.isEncrypted else {
+                                throw CocoaError(.fileReadNoPermission)
+                            }
                             let original = try Data(contentsOf: url)
-                            guard doc.pageCount <= 100, original.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
-                            let compressed = try compressedData(doc)
-                            let chosen = compressed.count < original.count ? compressed : original
-                            try saveData(chosen)
-                            report = "\(original.count / 1024) Ko → \(chosen.count / 1024) Ko" + (chosen.count == original.count ? " — original conservé" : "")
+                            guard original.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
+                            let mode = compressionMode
+                            let selectedQuality = quality
+                            let target = targetKB * 1024
+                            processing = true
+                            Task {
+                                defer { processing = false }
+                                do {
+                                    let compressed = try await Task.detached(priority: .userInitiated) {
+                                        try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
+                                    }.value
+                                    let chosen = compressed.count < original.count ? compressed : original
+                                    try saveData(chosen)
+                                    let percent = 100 - Int(Double(chosen.count) / Double(max(1, original.count)) * 100)
+                                    report = "\(original.count / 1024) Ko → \(chosen.count / 1024) Ko (−\(percent) %)"
+                                    if chosen.count == original.count { report += " — original conservé" }
+                                    if mode == 2 && chosen.count > target { report += " — objectif non atteint" }
+                                } catch { self.error = error.localizedDescription }
+                            }
                             return
                         }
                         if extracting && (firstPage > lastPage || lastPage > doc.pageCount) {
@@ -142,26 +183,6 @@ private struct PDFStudioView: View {
             }
         }.padding(.vertical, 8)
     }
-    private func compressedData(_ document: PDFDocument) throws -> Data {
-        let output = PDFDocument()
-        for index in 0..<document.pageCount {
-            try autoreleasepool {
-                guard let page = document.page(at: index) else { throw CocoaError(.fileReadCorruptFile) }
-                let bounds = page.bounds(for: .mediaBox)
-                guard bounds.width > 0, bounds.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
-                let scale = min(1.5, 1600 / max(bounds.width, bounds.height))
-                let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-                let image = page.thumbnail(of: size, for: .mediaBox)
-                guard let jpeg = image.jpegData(compressionQuality: quality),
-                      let decoded = UIImage(data: jpeg), let newPage = PDFPage(image: decoded) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                output.insert(newPage, at: output.pageCount)
-            }
-        }
-        guard let data = output.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
-        return data
-    }
     private func save(_ document: PDFDocument) throws {
         guard document.pageCount > 0, let data = document.dataRepresentation() else {
             throw CocoaError(.fileWriteUnknown)
@@ -191,5 +212,79 @@ private struct PDFDocumentScanner: UIViewControllerRepresentable {
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) { parent.completion(scan) }
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { parent.completion(nil) }
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { parent.failure(error) }
+    }
+}
+
+private enum PDFCompressionEngine {
+    nonisolated static func compress(_ original: Data, mode: Int, quality: Double, target: Int) throws -> Data {
+        guard let document = PDFDocument(data: original), !document.isLocked, !document.isEncrypted,
+              document.pageCount > 0, document.pageCount <= 100 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if mode == 0 {
+            let options: [PDFDocumentWriteOption: Any] = [
+                .optimizeImagesForScreenOption: true,
+                .saveImagesAsJPEGOption: true
+            ]
+            guard let candidate = document.dataRepresentation(options: options),
+                  let verified = PDFDocument(data: candidate),
+                  verified.pageCount == document.pageCount,
+                  verified.string == document.string else { return original }
+            return candidate.count < original.count ? candidate : original
+        }
+        if mode == 2 && original.count <= target { return original }
+        let attempts: [(CGFloat, CGFloat)] = mode == 2
+            ? [(1800, 0.85), (1600, 0.65), (1200, 0.55), (900, 0.35), (650, 0.25)]
+            : [(quality > 0.8 ? 1800 : quality > 0.5 ? 1400 : 900, CGFloat(quality))]
+        var best = original
+        for (limit, q) in attempts {
+            try Task.checkCancellation()
+            let candidate = try rasterize(document, limit: limit, quality: q)
+            if candidate.count < best.count { best = candidate }
+            if mode == 2 && best.count <= target { break }
+        }
+        return best
+    }
+
+    nonisolated private static func rasterize(_ document: PDFDocument, limit: CGFloat, quality: CGFloat) throws -> Data {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 612, height: 792))
+        var failure: Error?
+        let data = renderer.pdfData { context in
+            for index in 0..<document.pageCount {
+                if failure != nil { break }
+                autoreleasepool {
+                    guard let page = document.page(at: index) else {
+                        failure = CocoaError(.fileReadCorruptFile); return
+                    }
+                    let box = page.bounds(for: .mediaBox)
+                    guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0,
+                          box.width <= 14400, box.height <= 14400 else {
+                        failure = CocoaError(.fileReadCorruptFile); return
+                    }
+                    let factor = min(2, limit / max(box.width, box.height))
+                    let size = CGSize(width: max(1, box.width * factor), height: max(1, box.height * factor))
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    format.opaque = true
+                    let thumbnail = page.thumbnail(of: size, for: .mediaBox)
+                    let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                        UIColor.white.setFill()
+                        ctx.fill(CGRect(origin: .zero, size: size))
+                        thumbnail.draw(in: CGRect(origin: .zero, size: size))
+                    }
+                    guard let jpeg = image.jpegData(compressionQuality: quality), let decoded = UIImage(data: jpeg) else {
+                        failure = CocoaError(.fileWriteUnknown); return
+                    }
+                    let bounds = CGRect(origin: .zero, size: box.size)
+                    context.beginPage(withBounds: bounds, pageInfo: [:])
+                    decoded.draw(in: bounds)
+                }
+            }
+        }
+        if let failure { throw failure }
+        guard let verified = PDFDocument(data: data), verified.pageCount == document.pageCount else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return data
     }
 }
