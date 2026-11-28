@@ -25,6 +25,8 @@ def identity():
     key, cert, _ = pkcs12.load_key_and_certificates(
         base64.b64decode(os.environ["PASS_P12_BASE64"], validate=True),
         os.environ["PASS_P12_PASSWORD"].encode())
+    if key is None or cert is None:
+        raise ValueError("Signing identity must contain a certificate and private key")
     issuer = x509.load_pem_x509_certificate(os.environ["WWDR_PEM"].encode())
     cert.verify_directly_issued_by(issuer)
     pass_id, team = os.environ["PASS_TYPE_ID"], os.environ["APPLE_TEAM_ID"]
@@ -148,7 +150,7 @@ def application(env, start_response):
         if length <= 0:
             raise ValueError()
         serial, barcode = parse_request(env["wsgi.input"].read(length))
-    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+    except (KeyError, TypeError, ValueError, AttributeError, UnicodeError, RecursionError):
         return error("400 Bad Request", "INVALID_PAYLOAD")
     try:
         data = make_pass(serial, barcode)
