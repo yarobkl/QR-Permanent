@@ -1334,3 +1334,63 @@ private extension Data {
         zip16(UInt16(truncatingIfNeeded: value >> 16))
     }
 }
+
+enum PDFCompressionSmoke {
+    nonisolated static func run() {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("qr-compression-result.txt")
+        var results: [String] = []
+        do {
+            let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+            let normal = renderer.pdfData { context in
+                context.beginPage()
+                ("QR Permanent compression smoke test" as NSString)
+                    .draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            }
+            let equal = try PDFCompressionEngine.compress(normal, mode: 2, quality: 0.65, target: normal.count)
+            guard equal == normal else { throw CocoaError(.fileWriteUnknown) }
+            results.append("PASS: file already at target remains byte-identical")
+            let preserved = try PDFCompressionEngine.compress(normal, mode: 0, quality: 0.65, target: 0)
+            guard preserved.count <= normal.count,
+                  PDFDocument(data: preserved)?.string == PDFDocument(data: normal)?.string
+            else { throw CocoaError(.fileReadCorruptFile) }
+            results.append("PASS: text preserved and size does not increase")
+
+            let w = 1400, h = 1600
+            var buffer = Data(count: w * h * 4)
+            buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+                var seed: UInt32 = 1729
+                for i in stride(from: 0, to: raw.count, by: 4) {
+                    seed = (seed &* 1664525) &+ 1013904223
+                    raw[i] = UInt8(truncatingIfNeeded: seed >> 16)
+                    raw[i+1] = UInt8(truncatingIfNeeded: seed >> 8)
+                    raw[i+2] = UInt8(truncatingIfNeeded: seed)
+                    raw[i+3] = 255
+                }
+            }
+            guard let provider = CGDataProvider(data: buffer as CFData),
+                  let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                                   bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            let scan = renderer.pdfData { context in
+                context.beginPage()
+                UIImage(cgImage: cg).draw(in: bounds)
+            }
+            let compressed = try PDFCompressionEngine.compress(scan, mode: 1, quality: 0.35, target: 0)
+            guard compressed.count < scan.count, PDFDocument(data: compressed)?.pageCount == 1
+            else { throw CocoaError(.fileWriteUnknown) }
+            results.append("PASS: raster document shrank: \(scan.count) to \(compressed.count) bytes; still readable")
+            var rejectedInvalid = false
+            do { _ = try PDFCompressionEngine.compress(Data("not a PDF".utf8), mode: 0, quality: 0.65, target: 0) }
+            catch { rejectedInvalid = true }
+            guard rejectedInvalid else { throw CocoaError(.fileReadCorruptFile) }
+            results.append("PASS: invalid data rejected")
+            results.append("SMOKE_OK")
+        } catch {
+            results.append("SMOKE_FAILED: \(error)")
+        }
+        try? results.joined(separator: "\n").write(to: path, atomically: true, encoding: .utf8)
+    }
+}
