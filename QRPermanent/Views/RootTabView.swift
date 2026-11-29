@@ -74,16 +74,23 @@ private struct PDFStudioView: View {
     }
 
     private var studioList: some View {
-        List {
-            librarySection
-            pdfToolsSection
-            documentResultSection
-            compressionSection
-            conversionSection
-            wordAndSignatureSection
+        ScrollViewReader { proxy in
+            List {
+                librarySection
+                pdfToolsSection
+                documentResultSection
+                compressionSection
+                conversionSection
+                wordAndSignatureSection
+            }
+            .disabled(processing)
+            .listStyle(.insetGrouped)
+            .onChange(of: pendingPDF?.url) { _, newValue in
+                guard newValue != nil else { return }
+                if reduceMotion { proxy.scrollTo("studio-compression", anchor: .top) }
+                else { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo("studio-compression", anchor: .top) } }
+            }
         }
-        .disabled(processing)
-        .listStyle(.insetGrouped)
         .navigationTitle("Studio PDF")
     }
 
@@ -104,7 +111,10 @@ private struct PDFStudioView: View {
                 tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
             }
             Button { compressing = false; extracting = false; merging = false; importing = true } label: {
-                tool("Ouvrir un PDF", "Importer depuis Fichiers", "folder")
+                tool("Ouvrir un PDF", "Lire, annoter et partager", "folder")
+            }
+            Button(action: choosePDFForCompression) {
+                tool("Réduire le poids d’un PDF", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
             }
         }
     }
@@ -166,7 +176,7 @@ private struct PDFStudioView: View {
                 Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            compressionControls
+            compressionControls.id("studio-compression")
             Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
             Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...max(firstPage, 10000))
             Button { merging = false; compressing = false; extracting = true; importing = true } label: {
@@ -201,10 +211,17 @@ private struct PDFStudioView: View {
                 Button("Annuler la sélection", role: .cancel, action: discardPendingPDF)
             }
         } else {
-            Button { merging = false; extracting = false; compressing = true; importing = true } label: {
+            Button(action: choosePDFForCompression) {
                 tool("Choisir un PDF à compresser", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
             }
         }
+    }
+
+    private func choosePDFForCompression() {
+        merging = false
+        extracting = false
+        compressing = true
+        importing = true
     }
 
     private struct PendingPDF {
@@ -439,15 +456,25 @@ private struct StudioOpenedPDF: Identifiable {
 private struct StudioPDFReader: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIndex = 0
+    @State private var editor: StudioOpenedPDF?
+    @State private var editedCopy: StudioOpenedPDF?
     let file: StudioOpenedPDF
 
-    private var files: [URL] { [file.url] + file.others }
+    @State private var additionalCopies: [URL] = []
+    private var files: [URL] { [file.url] + file.others + additionalCopies }
     private var currentURL: URL { files[selectedIndex] }
+    private var isEditedCopy: Bool { additionalCopies.contains(currentURL) }
+    private func switchToEditedCopy() {
+        guard let editedCopy else { return }
+        additionalCopies.append(editedCopy.url)
+        selectedIndex = files.count - 1
+        self.editedCopy = nil
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let detail = file.detail {
+                if let detail = isEditedCopy ? "Copie modifiée. Le PDF d’origine reste intact." : file.detail {
                     Text(detail).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -465,8 +492,11 @@ private struct StudioPDFReader: View {
                     StudioQuickLookView(url: currentURL)
                 }
             }
-            .navigationTitle(file.title)
+            .navigationTitle(isEditedCopy ? "PDF modifié" : file.title)
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
+                StudioPDFTextEditor(file: editing) { editedCopy = $0 }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { dismiss() }
@@ -477,6 +507,12 @@ private struct StudioPDFReader: View {
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
+                    if currentURL.pathExtension.lowercased() == "pdf" {
+                        Button("Modifier", systemImage: "square.and.pencil") {
+                            editor = StudioOpenedPDF(url: currentURL, title: file.title)
+                        }
+                        Spacer()
+                    }
                     StudioLibrarySaveButton(urls: [currentURL])
                     if files.count > 1 {
                         Spacer()
@@ -484,6 +520,137 @@ private struct StudioPDFReader: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct StudioPDFTextEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let file: StudioOpenedPDF
+    let onSave: (StudioOpenedPDF) -> Void
+    @State private var document: PDFDocument?
+    @State private var selection: PDFAnnotation?
+    @State private var editRevision = 0
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Ajoutez ou modifiez un bloc de texte sur la page. Le texte déjà imprimé dans le PDF et les scans ne sont pas réécrits.")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                TextField("Texte à ajouter", text: $text, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(2...4).padding(.horizontal)
+                if let document {
+                    StudioPDFTextCanvas(document: document, text: text, revision: editRevision) { annotation in
+                        selection = annotation
+                        text = annotation.contents ?? ""
+                    }
+                    HStack {
+                        if selection != nil {
+                            Button("Appliquer le texte") { applyText() }
+                                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Spacer()
+                            Button("Retirer", role: .destructive) {
+                                if let selection { selection.page?.removeAnnotation(selection) }
+                                selection = nil
+                                editRevision += 1
+                                text = ""
+                            }
+                        } else {
+                            Text("Saisissez votre texte puis touchez la page.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.padding(.horizontal)
+                }
+            }
+            .navigationTitle("Modifier le PDF")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") { saveCopy() }.disabled(document == nil) }
+            }
+            .onAppear {
+                if document == nil {
+                    document = PDFDocument(url: file.url)
+                    if document == nil { error = "Impossible d’ouvrir ce PDF." }
+                }
+            }
+            .alert("Modification impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(error ?? "") }
+        }
+    }
+
+    private func applyText() {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !value.isEmpty {
+            selection?.contents = String(value.prefix(1200))
+            editRevision += 1
+        }
+    }
+
+    private func saveCopy() {
+        do {
+            applyText()
+            guard let data = document?.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+            let output = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-modifie")
+            onSave(StudioOpenedPDF(url: output, title: "PDF modifié"))
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct StudioPDFTextCanvas: UIViewRepresentable {
+    let document: PDFDocument
+    let text: String
+    let revision: Int
+    let onSelect: (PDFAnnotation) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.document = document
+        view.displayMode = .singlePageContinuous
+        view.autoScales = true
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:))))
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.parent = self
+        if view.document !== document { view.document = document; view.autoScales = true }
+        view.documentView?.setNeedsDisplay()
+    }
+
+    final class Coordinator: NSObject {
+        var parent: StudioPDFTextCanvas
+        init(_ parent: StudioPDFTextCanvas) { self.parent = parent }
+        @objc func tap(_ sender: UITapGestureRecognizer) {
+            guard let view = sender.view as? PDFView else { return }
+            let location = sender.location(in: view)
+            guard let page = view.page(for: location, nearest: false) else { return }
+            let p = view.convert(location, to: page)
+            if let existing = page.annotation(at: p), existing.type == "FreeText" {
+                parent.onSelect(existing)
+                return
+            }
+            let text = parent.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            let box = page.bounds(for: view.displayBox).standardized
+            guard box.width > 24, box.height > 24 else { return }
+            let width = min(230, box.width - 8)
+            let height = min(72, box.height - 8)
+            let x = min(max(box.minX + 4, p.x), box.maxX - 4 - width)
+            let y = min(max(box.minY + 4, p.y - height), box.maxY - 4 - height)
+            let annotation = PDFAnnotation(bounds: CGRect(x: x, y: y, width: width, height: height), forType: .freeText, withProperties: nil)
+            annotation.contents = String(text.prefix(1200))
+            annotation.font = .systemFont(ofSize: 13)
+            annotation.fontColor = .black
+            annotation.color = .clear
+            page.addAnnotation(annotation)
+            view.annotationsChanged(on: page)
+            view.documentView?.setNeedsDisplay()
+            parent.onSelect(annotation)
         }
     }
 }
@@ -850,6 +1017,8 @@ private struct StudioSignatureView: View {
     @State private var placed: PDFAnnotation?
     @State private var output: URL?
     @State private var signedPreview: StudioOpenedPDF?
+    @State private var signatureScale = 1.0
+    @State private var baseSignatureSize: CGSize?
     @State private var error: String?
 
     var body: some View {
@@ -874,6 +1043,8 @@ private struct StudioSignatureView: View {
                         StudioSignaturePDFView(document: document, drawing: drawing, placement: placed) { annotation, page in
                             removePlacement()
                             page.addAnnotation(annotation)
+                            baseSignatureSize = annotation.bounds.size
+                            signatureScale = 1
                             placed = annotation
                         } onMove: {
                             output = nil
@@ -881,16 +1052,24 @@ private struct StudioSignatureView: View {
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Text("Touchez une page pour poser la signature, puis faites-la glisser au doigt. Pincez pour zoomer ou choisissez une autre page en la touchant.")
+                        Text("Touchez une page, puis faites glisser la signature. Utilisez le curseur pour changer sa taille sans modifier le zoom du document.")
                             .font(.caption).foregroundStyle(.secondary)
-                        Button("Créer une copie signée", systemImage: "checkmark.seal") {
-                            do {
-                                guard let data = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
-                                let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
-                                output = url
-                                signedPreview = StudioOpenedPDF(url: url, title: "Copie signée")
-                            } catch { self.error = error.localizedDescription }
-                        }.buttonStyle(.borderedProminent).disabled(placed == nil)
+                        if let placed {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Slider(value: $signatureScale, in: 0.3...3, step: 0.05) {
+                                    Text("Taille de la signature")
+                                } minimumValueLabel: {
+                                    Image(systemName: "minus")
+                                } maximumValueLabel: {
+                                    Image(systemName: "plus")
+                                }
+                                .accessibilityValue("\(Int(signatureScale * 100)) %")
+                                .onChange(of: signatureScale) { _, scale in resizeSignature(placed, scale: scale) }
+                                Button("Retirer la signature du PDF", systemImage: "trash", role: .destructive) {
+                                    removePlacement()
+                                }
+                            }
+                        }
                         if let output {
                             Button("Voir la copie signée", systemImage: "eye") {
                                 signedPreview = StudioOpenedPDF(url: output, title: "Copie signée")
@@ -902,6 +1081,16 @@ private struct StudioSignatureView: View {
                 }.padding()
             }
             .navigationTitle("Signer un PDF")
+            .safeAreaInset(edge: .bottom) {
+                if document != nil {
+                    Button("Créer une copie signée", systemImage: "checkmark.seal", action: exportSignedCopy)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(placed == nil)
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .background(.regularMaterial)
+                }
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { response in
                 do {
@@ -923,6 +1112,51 @@ private struct StudioSignatureView: View {
     private func removePlacement() {
         if let placed { placed.page?.removeAnnotation(placed) }
         placed = nil
+        baseSignatureSize = nil
+        signatureScale = 1
+        output = nil
+    }
+
+    private func exportSignedCopy() {
+        do {
+            guard let document, placed != nil, let data = document.dataRepresentation() else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
+            output = url
+            signedPreview = StudioOpenedPDF(url: url, title: "Copie signée")
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func resizeSignature(_ annotation: PDFAnnotation, scale: Double) {
+        guard let baseSignatureSize, let page = annotation.page, let inkPaths = annotation.paths,
+              baseSignatureSize.width > 0, baseSignatureSize.height > 0 else { return }
+        let box = page.bounds(for: .cropBox).standardized
+        let old = annotation.bounds
+        let effective = min(CGFloat(scale), box.width * 0.94 / baseSignatureSize.width,
+                            box.height * 0.94 / baseSignatureSize.height)
+        guard effective > 0, old.width > 0, old.height > 0 else { return }
+        let width = baseSignatureSize.width * effective
+        let height = baseSignatureSize.height * effective
+        let x = min(max(old.midX - width / 2, box.minX), box.maxX - width)
+        let y = min(max(old.midY - height / 2, box.minY), box.maxY - height)
+        let replacement = PDFAnnotation(bounds: CGRect(x: x, y: y, width: width, height: height),
+                                        forType: .ink, withProperties: nil)
+        replacement.color = annotation.color
+        let border = PDFBorder()
+        border.lineWidth = max(0.6, min(5, 1.6 * effective))
+        replacement.border = border
+        let transform = CGAffineTransform(scaleX: width / old.width, y: height / old.height)
+        for path in inkPaths {
+            if let copy = path.copy() as? UIBezierPath {
+                copy.apply(transform)
+                replacement.add(copy)
+            }
+        }
+        guard replacement.paths?.isEmpty == false else { return }
+        page.removeAnnotation(annotation)
+        page.addAnnotation(replacement)
+        placed = replacement
         output = nil
     }
 }
@@ -1002,8 +1236,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             guard let view = gesture.view as? PDFView, let annotation = parent.placement,
                   let page = annotation.page else { return false }
             let touch = gesture.location(in: view)
-            let hit = view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -12, dy: -12)
-            return hit.contains(touch)
+            let translation = (gesture as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
+            let start = CGPoint(x: touch.x - translation.x, y: touch.y - translation.y)
+            let hit = view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -16, dy: -16)
+            return hit.contains(start)
         }
 
         @objc func dragged(_ gesture: UIPanGestureRecognizer) {
@@ -1024,12 +1260,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                 if moved != annotation.bounds {
                     // Ink paths remain annotation-local when its page-space bounds move.
                     annotation.bounds = moved
+                    view.annotationsChanged(on: page)
                     view.documentView?.setNeedsDisplay()
                     parent.onMove()
                 }
                 if gesture.state == .ended { dragOrigin = nil }
             case .cancelled, .failed:
                 if let dragOrigin { annotation.bounds = dragOrigin }
+                view.annotationsChanged(on: page)
                 view.documentView?.setNeedsDisplay()
                 dragOrigin = nil
             default: break
@@ -1074,6 +1312,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                 }
             }
             parent.onPlace(annotation, page)
+            view.annotationsChanged(on: page)
             view.documentView?.setNeedsDisplay()
         }
     }

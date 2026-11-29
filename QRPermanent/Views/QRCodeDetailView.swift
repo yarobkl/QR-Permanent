@@ -142,7 +142,6 @@ struct WalletAction: View {
     let serial: UUID
     let payload: String
     let category: QRCodeType
-    @State private var confirm = false
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var sheet: WalletSheet?
@@ -160,17 +159,20 @@ struct WalletAction: View {
     }
     var body: some View {
         VStack(spacing: 8) {
-            WalletButton { confirm = true }
-                .frame(height: 48)
+            if endpoint != nil {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 290)
+            }
+            WalletButton { Task { await prepare() } }
+                .frame(width: 152, height: 44)
                 .disabled(endpoint == nil || !PKAddPassesViewController.canAddPasses() || busy)
             if busy { ProgressView("Préparation de la carte…") }
             if endpoint == nil { Text("L’ajout à Wallet sera disponible après l’activation du service.").font(.footnote) }
             if let errorMessage { Text(errorMessage).font(.footnote) }
         }
-        .alert("Créer la carte Wallet ?", isPresented: $confirm) {
-            Button("Annuler", role: .cancel) {}
-            Button("Continuer") { Task { await prepare() } }
-        } message: { Text(notice) }
         .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
     }
 

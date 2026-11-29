@@ -73,7 +73,10 @@ struct CodesView: View {
                         let reversed = expanded && reversedID == code.id
                         VStack(spacing: 10) {
                             Button {
-                                guard !expanded else { return }
+                                if expanded {
+                                    selectedCode = code
+                                    return
+                                }
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
                                     expandedID = code.id
                                     reversedID = nil
@@ -112,7 +115,8 @@ struct CodesView: View {
                                 }
                                 .font(.subheadline)
                                 .buttonStyle(.bordered)
-                                .padding(.bottom, 30)
+                                WalletAction(serial: code.id, payload: code.payload, category: code.type)
+                                    .padding(.bottom, 30)
                             }
                         }
                     }
@@ -125,45 +129,65 @@ struct CodesView: View {
     }
 
     private func walletFace(_ code: QRCodeItem, expanded: Bool, back: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(code.title, systemImage: symbols[code.id.uuidString] ?? code.type.symbolName)
-                    .font(.headline).lineLimit(1)
-                Spacer()
-                Text(code.type.shortTitle).font(.caption)
-                    .padding(8).background(.white.opacity(0.18), in: Capsule())
-            }
+        Group {
             if expanded {
-                if back {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Informations").font(.headline)
-                        Text(code.title).font(.title2.bold())
-                        Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle").lineLimit(3)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 124, alignment: .leading)
-                } else {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(code.type.title).font(.caption)
-                            Text(code.title).font(.title2.bold()).lineLimit(2)
-                            Text("QR Permanent").font(.caption)
-                        }
-                        Spacer(minLength: 8)
-                        if let data = code.imageData, let image = UIImage(data: data) {
-                            Image(uiImage: image).interpolation(.none)
-                                .resizable().scaledToFit().frame(width: 108, height: 108)
-                                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                        }
-                    }.frame(minHeight: 124)
+                GeometryReader { geo in
+                    cardContent(code, expanded: true, back: back, qrSide: min(84, geo.size.width * 0.275))
+                        .padding(14)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                        .clipped()
                 }
+                .aspectRatio(85.60 / 53.98, contentMode: .fit)
+                .frame(maxWidth: 310)
+            } else {
+                cardContent(code, expanded: false, back: false, qrSide: 0)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, 22)
+                    .frame(maxWidth: 310, alignment: .topLeading)
             }
         }
-        .padding(18)
-        .padding(.bottom, expanded ? 4 : 18)
-        .frame(maxWidth: .infinity, maxHeight: expanded ? .infinity : nil, alignment: .topLeading)
         .foregroundStyle(.white)
-        .background(LinearGradient(colors: finishColors(code), startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+        .background(LinearGradient(colors: finishColors(code), startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
         .shadow(color: .black.opacity(0.15), radius: 5, y: 3)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func cardContent(_ code: QRCodeItem, expanded: Bool, back: Bool, qrSide: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(code.title, systemImage: symbols[code.id.uuidString] ?? code.type.symbolName)
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 6)
+                Text(code.type.shortTitle).font(.caption2)
+                    .padding(5).background(.white.opacity(0.18), in: Capsule())
+            }
+            if expanded {
+                Spacer(minLength: 4)
+                if back {
+                    Text("Informations").font(.headline)
+                    Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle")
+                        .font(.subheadline).lineLimit(3).minimumScaleFactor(0.8)
+                } else {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(code.type.title).font(.caption2)
+                            Text(code.title).font(.headline).lineLimit(2).minimumScaleFactor(0.75)
+                            Text("QR Permanent").font(.caption2)
+                        }
+                        Spacer(minLength: 5)
+                        if let data = code.imageData, let image = UIImage(data: data) {
+                            Image(uiImage: image).interpolation(.none)
+                                .resizable().scaledToFit().frame(width: qrSide, height: qrSide)
+                                .padding(7).background(.white, in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityLabel("QR code de " + code.title)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     @ViewBuilder
