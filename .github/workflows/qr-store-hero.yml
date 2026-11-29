@@ -1,0 +1,50 @@
+name: QR Permanent App Store Hero
+on:
+  push:
+    branches: [qa/app-store-hero]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RAW_RUN: '46252686064'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Wait for both audited native source sets
+        run: |
+          for attempt in $(seq 1 45); do
+            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RAW_RUN" --jq '.status+" "+(.conclusion//"pending")')"
+            printf '%s raw capture: %s\n' "$attempt" "$status"
+            case "$status" in
+              'completed success') exit 0;;
+              'completed '*) exit 1;;
+            esac
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RAW_RUN }}
+          pattern: qr-permanent-appstore-*-fr-en
+          path: raw
+      - name: Compose user-approved FR and EN headline above true app capture
+        run: |
+          python3 -m venv "$RUNNER_TEMP/hero-env"
+          "$RUNNER_TEMP/hero-env/bin/python" -m pip -q install 'Pillow==12.1.0'
+          "$RUNNER_TEMP/hero-env/bin/python" qa/store_screens/make_hero.py raw hero
+          for lang in fr en; do
+            python3 qa/store_screens/check_png.py "hero/iphone-6-9/$lang/01-create-hero.png" 1320x2868
+            python3 qa/store_screens/check_png.py "hero/ipad-13/$lang/01-create-hero.png" 2064x2752
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qr-permanent-appstore-first-slide-fr-en
+          path: hero
+          if-no-files-found: error
+          retention-days: 14
