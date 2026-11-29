@@ -15,6 +15,7 @@ final class LanguageTests: XCTestCase {
             ("pt-BR", "Português (Brasil)", "Idioma"),
             ("ar", "العربية", "اللغة"),
             ("fr", "Français", "Langue"),
+            ("en", "English", "Language"),
             ("ln", "Lingála", "Langue")
         ] {
             select(code, title: endonym, app: app)
@@ -25,8 +26,10 @@ final class LanguageTests: XCTestCase {
         app.launch()
         openLanguages(app, labels: ["Bobongisi"])
         assertTitle("Langue", app: app)
-        XCTAssertTrue(app.staticTexts["Landá langue ya iPhone"].waitForExistence(timeout: 5))
-        select("system", title: "Landá langue ya iPhone", app: app)
+        let systemRow = app.buttons["settings.language.system"]
+        XCTAssertTrue(systemRow.waitForExistence(timeout: 5))
+        XCTAssertEqual(systemRow.label, "Landá langue ya iPhone")
+        systemRow.tap()
         assertTitle("Language", app: app)
     }
 

@@ -83,15 +83,14 @@ struct AboutView: View {
         List {
             Section {
                 ForEach(AppLanguage.allCases) { language in
+                    let label = language == .system
+                        ? AppLanguage.text("Suivre l’iPhone", locale: languageLocale)
+                        : language.endonym
                     Button {
                         selectedLanguage = language.rawValue
                     } label: {
                         HStack {
-                            if language == .system {
-                                Text(verbatim: AppLanguage.text("Suivre l’iPhone", locale: languageLocale))
-                            } else {
-                                Text(verbatim: language.endonym)
-                            }
+                            Text(verbatim: label)
                             Spacer()
                             if (AppLanguage(rawValue: selectedLanguage) ?? .system) == language {
                                 Image(systemName: "checkmark")
@@ -101,6 +100,7 @@ struct AboutView: View {
                         }
                         .foregroundStyle(.primary)
                     }
+                    .accessibilityLabel(Text(verbatim: label))
                     .accessibilityAddTraits(selectedLanguage == language.rawValue ? .isSelected : [])
                     .accessibilityIdentifier("settings.language." + language.rawValue)
                 }
