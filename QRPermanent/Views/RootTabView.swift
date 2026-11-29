@@ -45,9 +45,16 @@ private struct PDFStudioView: View {
     @State private var documentPreview: URL?
     @State private var openedPDF: StudioOpenedPDF?
     @State private var scannedPDF: StudioOpenedPDF?
-    @State private var quality = 0.65
     @State private var compressionMode = 0
     @State private var targetKB = 1000
+    @State private var customTarget = "1000"
+
+    private var selectedTarget: Int? {
+        guard compressionMode == 2 else { return nil }
+        let size = targetKB == 0 ? Int(customTarget.trimmingCharacters(in: .whitespacesAndNewlines)) : targetKB
+        guard let size, (1...50_000).contains(size) else { return nil }
+        return size * 1000
+    }
     @State private var processing = false
     @State private var result: URL?
     @State private var error: String?
@@ -130,11 +137,11 @@ private struct PDFStudioView: View {
                         Text("Économie : " + compressionResult.savedPercent + " · " + pdfSize(compressionResult.savedBytes))
                             .foregroundStyle(.green)
                     } else {
-                        Text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.")
+                        Text(compressionResult.alreadyWithinTarget ? "Le PDF respecte déjà la taille maximale. L’original est conservé." : "Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.")
                             .foregroundStyle(.secondary)
                     }
                     if compressionResult.missedTarget {
-                        Text("Le poids cible n’a pas été atteint.")
+                        Text("La limite de \(pdfSize(compressionResult.targetBytes ?? 0)) n’a pas été atteinte.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Button { documentPreview = result } label: {
@@ -156,28 +163,41 @@ private struct PDFStudioView: View {
     private var compressionSection: some View {
         Section("Compression et pages") {
             Picker("Mode", selection: $compressionMode) {
-                Text("Préserver le texte").tag(0)
-                Text("Réduire davantage (images)").tag(1)
-                Text("Poids cible (images)").tag(2)
+                Text("Compression recommandée").tag(0)
+                Text("Taille maximale").tag(2)
                 Text("Compression forte · objectif −80 %").tag(3)
             }
-            if compressionMode != 0 {
-                Text("Le mode images conserve l’apparence des pages mais peut supprimer le texte sélectionnable, les liens, formulaires et signatures. Ne pas utiliser pour des documents signés.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if compressionMode == 1 {
-                    Picker("Qualité", selection: $quality) {
-                        Text("Légère").tag(0.85)
-                        Text("Équilibrée").tag(0.65)
-                        Text("Maximale").tag(0.35)
-                    }
-                } else if compressionMode == 2 {
-                    Stepper("Objectif : \(targetKB) Ko", value: $targetKB, in: 100...10000, step: 100)
-                } else {
-                    Text("Un PDF de 5 Mo vise 1 Mo ou moins. Si nécessaire, les pages sont converties en images : la qualité et le texte sélectionnable peuvent être perdus. Vérifiez l’aperçu avant de partager.")
-                        .font(.footnote).foregroundStyle(.secondary)
+            .disabled(processing)
+
+            if compressionMode == 2 {
+                Picker("Limite", selection: $targetKB) {
+                    Text("500 Ko").tag(500)
+                    Text("1 Mo").tag(1000)
+                    Text("2 Mo").tag(2000)
+                    Text("Autre").tag(0)
                 }
+                .pickerStyle(.segmented)
+                .disabled(processing)
+                if targetKB == 0 {
+                    HStack {
+                        TextField("Taille maximale", text: $customTarget)
+                            .keyboardType(.numberPad)
+                            .accessibilityLabel("Taille maximale en kilo-octets")
+                        Text("Ko").foregroundStyle(.secondary)
+                    }
+                    .disabled(processing)
+                    if selectedTarget == nil {
+                        Text("Saisis une taille entre 1 et 50 000 Ko.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if compressionMode == 0 {
+                Text("Réduit le poids en privilégiant la lisibilité et le texte sélectionnable. L’original reste intact.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
+                Text("Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             compressionControls.id("studio-compression")
@@ -210,8 +230,14 @@ private struct PDFStudioView: View {
             if processing {
                 ProgressView("Compression en cours…")
             } else {
-                Button("Compresser maintenant", action: startCompression)
+                let alreadyWithinLimit = selectedTarget.map { pendingPDF.bytes <= $0 } ?? false
+                if alreadyWithinLimit {
+                    Text("Ce PDF respecte déjà la taille maximale.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button(alreadyWithinLimit ? "Utiliser le PDF tel quel" : "Compresser maintenant", action: startCompression)
                     .fontWeight(.semibold)
+                    .disabled(compressionMode == 2 && selectedTarget == nil)
                 Button("Annuler la sélection", role: .cancel, action: discardPendingPDF)
             }
         } else {
@@ -238,7 +264,9 @@ private struct PDFStudioView: View {
     private struct CompressionResult {
         let originalBytes: Int
         let outputBytes: Int
-        let missedTarget: Bool
+        let targetBytes: Int?
+        var missedTarget: Bool { targetBytes.map { outputBytes > $0 } ?? false }
+        var alreadyWithinTarget: Bool { targetBytes.map { originalBytes <= $0 } ?? false }
         var savedBytes: Int { max(0, originalBytes - outputBytes) }
         var savedPercent: String {
             (Double(savedBytes) / Double(max(1, originalBytes))).formatted(.percent.precision(.fractionLength(0...1)))
@@ -304,26 +332,27 @@ private struct PDFStudioView: View {
         guard let pendingPDF, !processing else { return }
         let input = pendingPDF.url
         let mode = compressionMode
-        let selectedQuality = quality
-        let target = mode == 3 ? max(1, pendingPDF.bytes / 5) : targetKB * 1024
+        let target = mode == 3 ? max(1, pendingPDF.bytes / 5) : selectedTarget
+        guard mode != 2 || target != nil else { return }
         processing = true
         Task { @MainActor in
             defer { processing = false }
             do {
                 let output = try await Task.detached(priority: .userInitiated) {
                     let original = try Data(contentsOf: input)
-                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
+                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0)
                     return optimized.count < original.count ? optimized : original
                 }.value
                 try saveData(output)
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
-                                                missedTarget: (mode == 2 || mode == 3) && output.count > target)
+                                                targetBytes: target)
                 compressionResult = outcome
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
                 if let result {
                     let sizes = "Avant : \(pdfSize(outcome.originalBytes)) · Après : \(pdfSize(outcome.outputBytes))"
                     var details = outcome.savedBytes > 0 ? "Économie : " + outcome.savedPercent + " · " + pdfSize(outcome.savedBytes) : "Aucune réduction : original conservé."
-                    if outcome.missedTarget { details += mode == 3 ? " Objectif de 80 % non atteint." : " Poids cible non atteint." }
+                    if outcome.alreadyWithinTarget { details = "Le fichier respecte déjà la limite. Original conservé." }
+                    if outcome.missedTarget, let target { details += " Limite de \(pdfSize(target)) non atteinte." }
                     openedPDF = StudioOpenedPDF(url: result, title: outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", detail: sizes + "\n" + details)
                 }
             } catch {
@@ -885,11 +914,15 @@ private enum PDFCompressionEngine {
         } else {
             attempts = [(quality > 0.8 ? 1800 : quality > 0.5 ? 1400 : 900, CGFloat(quality))]
         }
-        var best = mode == 3 ? optimizedWithText(document, original: original) : original
-        if mode == 3 && best.count <= target { return best }
+        let aimsForTarget = mode == 2 || mode == 3
+        var best = aimsForTarget ? optimizedWithText(document, original: original) : original
+        if aimsForTarget && best.count <= target { return best }
         for (limit, q) in attempts {
             try Task.checkCancellation()
-            let candidate = try rasterize(document, limit: limit, quality: q)
+            let candidate: Data
+            do { candidate = try rasterize(document, limit: limit, quality: q) }
+            catch is CancellationError { throw CancellationError() }
+            catch { continue }
             if candidate.count < best.count { best = candidate }
             if (mode == 2 || mode == 3) && best.count <= target { break }
         }
