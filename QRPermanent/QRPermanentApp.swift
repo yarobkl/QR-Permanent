@@ -5,7 +5,15 @@ import SwiftData
 struct QRPermanentApp: App {
     var body: some Scene {
         WindowGroup {
+            #if DEBUG && targetEnvironment(simulator)
+            if WalletConsentQA.isEnabled {
+                WalletConsentQAFixture()
+            } else {
+                AppLanguageRoot()
+            }
+            #else
             AppLanguageRoot()
+            #endif
         }
         .modelContainer(for: QRCodeItem.self)
     }

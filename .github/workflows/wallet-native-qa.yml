@@ -1,0 +1,44 @@
+name: Apple Wallet Native QA
+on:
+  push:
+    branches: [qa/wallet-native-pass-parity]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wallet-qa:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Compare real Swift app payloads with four synthetic signed passes
+        run: |
+          set -euo pipefail
+          command -v swiftc
+          export OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"
+          "$OPENSSL_BIN" version
+          python3 -m venv "$RUNNER_TEMP/wallet-qa-python"
+          "$RUNNER_TEMP/wallet-qa-python/bin/python" -m pip install --disable-pip-version-check -r wallet_service/requirements.txt
+          "$RUNNER_TEMP/wallet-qa-python/bin/python" -m unittest -v wallet_service.test_pass_finish
+
+      - name: Build on iOS Simulator without signing
+        run: |
+          set -euo pipefail
+          xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/WalletDerivedData" CODE_SIGNING_ALLOWED=NO
+
+      - name: Verify that cancel produces no signing request
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; a=json.load(sys.stdin)["devices"]; print(next(d["udid"] for v in a.values() for d in v if d.get("isAvailable") and d["name"].startswith("iPhone 16")))')"
+          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/WalletDerivedData" -parallel-testing-enabled NO \
+            -only-testing:QRPermanentUITests/WalletConsentTests CODE_SIGNING_ALLOWED=NO

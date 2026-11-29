@@ -23,6 +23,8 @@
 		A1000000000000000000000F /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* Localizable.strings */; };
 		A10000000000000000000010 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* InfoPlist.strings */; };
 		A10000000000000000000011 /* LanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000040; };
+		A10000000000000000000012 /* WalletPassRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* WalletPassRequest.swift */; };
+		A10000000000000000000013 /* WalletConsentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* WalletConsentTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,6 +58,8 @@
 		B10000000000000000000035 /* ln InfoPlist.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "ln"; path = "ln.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		B10000000000000000000040 /* LanguageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageTests.swift; sourceTree = "<group>"; };
 		B10000000000000000000041 /* QRPermanentUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QRPermanentUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000013 /* WalletPassRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletPassRequest.swift; sourceTree = "<group>"; };
+		B10000000000000000000042 /* WalletConsentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletConsentTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,11 +71,11 @@
 		D10000000000000000000001 = {isa = PBXGroup; children = (D10000000000000000000002 /* QRPermanent */, D10000000000000000000007 /* Products */, D10000000000000000000008); sourceTree = "<group>"; };
 		D10000000000000000000002 /* QRPermanent */ = {isa = PBXGroup; children = (B10000000000000000000001 /* QRPermanentApp.swift */, D10000000000000000000003 /* Models */, D10000000000000000000004 /* Services */, D10000000000000000000005 /* Utilities */, D10000000000000000000006 /* Views */, B1000000000000000000000C /* Assets.xcassets */, B1000000000000000000000D /* Info.plist */, B10000000000000000000011, B10000000000000000000012); path = QRPermanent; sourceTree = "<group>"; };
 		D10000000000000000000003 /* Models */ = {isa = PBXGroup; children = (B10000000000000000000002 /* QRCodeItem.swift */); path = Models; sourceTree = "<group>"; };
-		D10000000000000000000004 /* Services */ = {isa = PBXGroup; children = (B10000000000000000000003 /* QRCodeGenerator.swift */, B10000000000000000000004 /* QRCodePayloadBuilder.swift */, B1000000000000000000000F /* QRCodeExport.swift */); path = Services; sourceTree = "<group>"; };
+		D10000000000000000000004 /* Services */ = {isa = PBXGroup; children = (B10000000000000000000003 /* QRCodeGenerator.swift */, B10000000000000000000004 /* QRCodePayloadBuilder.swift */, B1000000000000000000000F /* QRCodeExport.swift */, B10000000000000000000013 /* WalletPassRequest.swift */); path = Services; sourceTree = "<group>"; };
 		D10000000000000000000005 /* Utilities */ = {isa = PBXGroup; children = (B10000000000000000000005 /* Color+Hex.swift */, B10000000000000000000010); path = Utilities; sourceTree = "<group>"; };
 		D10000000000000000000006 /* Views */ = {isa = PBXGroup; children = (B10000000000000000000006 /* RootTabView.swift */, B10000000000000000000007 /* CreateView.swift */, B10000000000000000000008 /* CodesView.swift */, B10000000000000000000009 /* QRCodeDetailView.swift */, B1000000000000000000000A /* WalletView.swift */, B1000000000000000000000B /* AboutView.swift */); path = Views; sourceTree = "<group>"; };
 		D10000000000000000000007 /* Products */ = {isa = PBXGroup; children = (B1000000000000000000000E /* QR Permanent.app */, B10000000000000000000041); name = Products; sourceTree = "<group>"; };
-		D10000000000000000000008 /* QRPermanentUITests */ = {isa = PBXGroup; children = (B10000000000000000000040); path = QRPermanentUITests; sourceTree = "<group>"; };
+		D10000000000000000000008 /* QRPermanentUITests */ = {isa = PBXGroup; children = (B10000000000000000000040, B10000000000000000000042); path = QRPermanentUITests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXVariantGroup section */
@@ -101,8 +105,8 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		C10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A1000000000000000000000E); runOnlyForDeploymentPostprocessing = 0; };
-		C10000000000000000000005 /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000011); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A1000000000000000000000E, A10000000000000000000012); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000005 /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000011, A10000000000000000000013); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */

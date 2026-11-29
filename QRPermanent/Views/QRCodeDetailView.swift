@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 import PassKit
+#if DEBUG && targetEnvironment(simulator)
+import Combine
+#endif
 
 struct QRCodeDetailView: View {
     let code: QRCodeItem
@@ -134,6 +137,7 @@ private struct WalletButton: UIViewRepresentable {
 
     func updateUIView(_ button: PKAddPassButton, context: Context) {
         button.accessibilityLabel = localizedTitle
+        button.accessibilityIdentifier = "wallet.add"
         let id = UIAction.Identifier("qr.addPass")
         button.removeAction(identifiedBy: id, for: .touchUpInside)
         button.addAction(UIAction(identifier: id) { _ in action() }, for: .touchUpInside)
@@ -145,13 +149,24 @@ struct WalletAction: View {
     let serial: UUID
     let payload: String
     let category: QRCodeType
+    @AppStorage("walletCardFinishes") private var finishesJSON = ""
+    @State private var showingConsent = false
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var sheet: WalletSheet?
     private var endpoint: URL? {
+        #if DEBUG && targetEnvironment(simulator)
+        if WalletConsentQA.isEnabled { return URL(string: "https://wallet-consent-fixture.invalid/pass") }
+        #endif
         guard let value = Bundle.main.object(forInfoDictionaryKey: "WalletSigningURL") as? String,
               let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
         return url
+    }
+    private var supportsAddingPasses: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if WalletConsentQA.isEnabled { return true }
+        #endif
+        return PKAddPassesViewController.canAddPasses()
     }
     private var notice: LocalizedStringKey {
         switch category {
@@ -172,12 +187,18 @@ struct WalletAction: View {
             if endpoint != nil {
                 Text("Ajouter à Apple Wallet").font(.subheadline.weight(.semibold))
             }
-            WalletButton(action: { Task { await prepare() } }, localizedTitle: AppLanguage.text("Ajouter à Apple Wallet", locale: locale))
+            WalletButton(action: { showingConsent = true }, localizedTitle: AppLanguage.text("Ajouter à Apple Wallet", locale: locale))
                 .frame(width: 152, height: 44)
-                .disabled(endpoint == nil || !PKAddPassesViewController.canAddPasses() || busy)
+                .disabled(endpoint == nil || !supportsAddingPasses || busy)
             if busy { ProgressView("Préparation de la carte…") }
             if endpoint == nil { Text("L’ajout à Wallet sera disponible après l’activation du service.").font(.footnote) }
             if let errorMessage { Text(errorMessage).font(.footnote) }
+        }
+        .confirmationDialog("Ajouter à Apple Wallet", isPresented: $showingConsent, titleVisibility: .visible) {
+            Button("Ajouter à Apple Wallet") { Task { await prepare() } }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text(notice)
         }
         .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
     }
@@ -191,15 +212,17 @@ struct WalletAction: View {
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
+        #if DEBUG && targetEnvironment(simulator)
+        if WalletConsentQA.isEnabled { config.protocolClasses = [WalletConsentQA.ReceiptProtocol.self] }
+        #endif
         let session = URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         do {
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let body: [String: Any] = ["passType": "qrCode", "serialNumber": serial.uuidString,
-                "barcode": ["format": "PKBarcodeFormatQR", "message": payload, "messageEncoding": "utf-8"]]
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let finish = WalletPassFinish.resolve(serial: serial, finishesJSON: finishesJSON, isWiFi: category == .wifi)
+            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish))
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   response.mimeType == "application/vnd.apple.pkpass" else { throw URLError(.badServerResponse) }
@@ -213,3 +236,41 @@ struct WalletAction: View {
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+// Hermetic simulator fixture only. It cannot sign passes or send the QR to a network host.
+enum WalletConsentQA {
+    static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("--wallet-consent-qa") }
+    static let transfer = Notification.Name("wallet.consent.qa.transfer")
+
+    final class ReceiptProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            if request.httpMethod == "POST", request.url?.host == "wallet-consent-fixture.invalid" {
+                NotificationCenter.default.post(name: WalletConsentQA.transfer, object: nil)
+            }
+            client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+        }
+
+        override func stopLoading() {}
+    }
+}
+
+struct WalletConsentQAFixture: View {
+    private let serial = UUID(uuidString: "8D07A09B-C200-4848-B1EC-C8ED2703297A")!
+    @State private var requestCount = 0
+
+    var body: some View {
+        VStack(spacing: 18) {
+            WalletAction(serial: serial, payload: "WIFI:T:WPA;S:Synthetic QA;P:fake-demo-only;;", category: .wifi)
+            Text(verbatim: String(requestCount)).accessibilityIdentifier("wallet.qa.transfers")
+        }
+        .environment(\.locale, Locale(identifier: "fr"))
+        .onReceive(NotificationCenter.default.publisher(for: WalletConsentQA.transfer).receive(on: RunLoop.main)) { _ in
+            requestCount += 1
+        }
+    }
+}
+#endif
