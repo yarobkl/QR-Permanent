@@ -1,0 +1,155 @@
+name: Native PDF editor screenshot check
+on:
+  push:
+    branches: [qa/build24-native-studio-captures]
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - name: Stage the action entry points without changing release views
+        run: |
+          cat > "$RUNNER_TEMP/prepare.py" <<'PYTHON'
+          from pathlib import Path
+          p=Path('QRPermanent/Views/RootTabView.swift')
+          s=p.read_text()
+          def change(old,new):
+           global s
+           assert s.count(old)==1,old
+           s=s.replace(old,new,1)
+          change('struct RootTabView: View {','''private enum GalleryCapture {
+              static let scene = ProcessInfo.processInfo.environment["QR_NATIVE_CAPTURE"]
+              static var fixture: URL {
+                  FileManager.default.temporaryDirectory.appendingPathComponent("Sample.pdf")
+              }
+              static func mark(_ text: String) {
+                  let url = FileManager.default.temporaryDirectory.appendingPathComponent("capture-result")
+                  try? text.write(to: url, atomically: true, encoding: .utf8)
+              }
+          }
+
+          struct RootTabView: View {
+              @State private var galleryTab = GalleryCapture.scene == nil ? 0 : 2''')
+          change('        TabView {','        TabView(selection: $galleryTab) {')
+          for name,index in [('CreateView()',0),('CodesView()',1),('PDFStudioView()',2),('AboutView()',3)]:
+           change('            '+name+'\n                .tabItem','            '+name+'\n                .tag('+str(index)+')\n                .tabItem')
+          change('                .quickLookPreview($documentPreview)\n                .alert(LocalizedStringKey(compressionFailed','''                .quickLookPreview($documentPreview)
+                          .task {
+                              if GalleryCapture.scene == "signature" {
+                                  signing = true
+                              } else if GalleryCapture.scene == "compression" && result == nil && !processing {
+                                  do {
+                                      try prepareCompression(GalleryCapture.fixture)
+                                      compressionMode = 2
+                                      targetKB = 1000
+                                      GalleryCapture.mark("ready")
+                                  } catch {
+                                      GalleryCapture.mark("fixture error")
+                                  }
+                              }
+                          }
+                          .alert(LocalizedStringKey(compressionFailed''')
+          change('            .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }','''            .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
+                      .task {
+                          guard GalleryCapture.scene == "signature" else { return }
+                          do {
+                              document = try StudioConversionEngine.pdf(StudioConversionEngine.read(GalleryCapture.fixture, remaining: 50_000_000))
+                              let points = [(12.0,50.0),(25.0,34.0),(45.0,22.0),(52.0,31.0),(38.0,57.0),(68.0,37.0),(86.0,30.0),(112.0,44.0),(142.0,29.0),(172.0,33.0)].enumerated().map { index, xy in
+                                  PKStrokePoint(location: CGPoint(x: xy.0, y: xy.1), timeOffset: Double(index) * 0.025, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi/2)
+                              }
+                              drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .systemBlue), path: PKStrokePath(controlPoints: points, creationDate: Date()))])
+                              GalleryCapture.mark("ready")
+                          } catch {
+                              GalleryCapture.mark("fixture error")
+                          }
+                      }''')
+          p.write_text(s)
+
+          PYTHON
+          python3 "$RUNNER_TEMP/prepare.py"
+          cat > "$RUNNER_TEMP/sample.py" <<'PYTHON'
+          #!/usr/bin/env python3
+          """Create a wholly fictional, uncompressed project brief for a real compression capture."""
+          import sys
+          from pathlib import Path
+
+          destination, language = Path(sys.argv[1]), sys.argv[2]
+          def literal(text):
+              return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+          def txt(x,y,n,text,font="F1",color="0.10 0.16 0.28"):
+              return f"BT /{font} {n} Tf {color} rg {x} {y} Td ({literal(text)}) Tj ET\n"
+
+          w,h=1024,1536
+          raw=bytearray()
+          for y in range(h):
+              for x in range(w):
+                  # Subtle decorative paper texture, not an external image or any personal information.
+                  salt = (x * 11 + y * 17 + (x*y) % 19) % 12
+                  raw.extend([240 + salt // 3, 242 + salt // 3, 247 + salt // 4])
+
+          p = "q 612 0 0 792 0 0 cm /Im0 Do Q\n"
+          p += "1 1 1 rg 36 42 540 710 re f\n"
+          p += txt(64,700,30,"Sample document","F2")
+          p += txt(64,656,15,"Example PDF for testing the signature and compression tools.")
+          p += "0.6 0.62 0.65 RG 64 150 m 390 150 l S\n"
+          p += txt(64,125,14,"Signature","F2")
+          def stream(payload,fields=""):
+              return f"<< /Length {len(payload)} {fields} >>\nstream\n".encode()+payload+b"\nendstream"
+          objects=[
+              b"<< /Type /Catalog /Pages 2 0 R >>",
+              b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+              b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> /XObject << /Im0 7 0 R >> >> >>",
+              stream(p.encode("cp1252")),
+              b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+              b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+              stream(raw,f"/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8")
+          ]
+          data=bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+          offsets=[0]
+          for n,obj in enumerate(objects,1):
+              offsets.append(len(data))
+              data.extend(f"{n} 0 obj\n".encode()+obj+b"\nendobj\n")
+          xref=len(data)
+          data.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
+          for offset in offsets[1:]:
+              data.extend(f"{offset:010d} 00000 n \n".encode())
+          data.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+          destination.write_bytes(data)
+          print(f"synthetic fixture: {len(data)} bytes ({language})")
+          PYTHON
+          python3 "$RUNNER_TEMP/sample.py" "$RUNNER_TEMP/Sample.pdf" en
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/qr-native" CODE_SIGNING_ALLOWED=NO
+      - name: Capture the signer editor and compression controls inside PDF Studio
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/devices.json"
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(item["udid"] for runtime, row in d["devices"].items() if "iOS" in runtime for item in row if item["name"] == "iPhone 16 Pro Max"))' "$RUNNER_TEMP/devices.json")
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl status_bar "$device" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+          app=$(find "$RUNNER_TEMP/qr-native/Build/Products" -type d -name 'QR Permanent.app' -print -quit)
+          bundle=com.yaroconsulting.qrpermanent
+          xcrun simctl install "$device" "$app"
+          data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+          mkdir -p "$data/tmp" native
+          cp "$RUNNER_TEMP/Sample.pdf" "$data/tmp/Sample.pdf"
+          for screen in signature compression; do
+            rm -f "$data/tmp/capture-result"
+            SIMCTL_CHILD_QR_NATIVE_CAPTURE="$screen" xcrun simctl launch --terminate-running-process "$device" "$bundle" -AppleLanguages '(en)' -AppleLocale en_GB
+            for n in $(seq 1 35); do
+              [ ! -f "$data/tmp/capture-result" ] || break
+              sleep 1
+            done
+            sleep 1
+            xcrun simctl io "$device" screenshot "native/$screen.png"
+            test "$(cat "$data/tmp/capture-result")" = ready
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build24-native-studio-screens
+          path: native/
+          retention-days: 7
