@@ -43,6 +43,8 @@ private struct PDFStudioView: View {
     @State private var pendingPDF: PendingPDF?
     @State private var compressionResult: CompressionResult?
     @State private var documentPreview: URL?
+    @State private var openedPDF: StudioOpenedPDF?
+    @State private var scannedPDF: StudioOpenedPDF?
     @State private var quality = 0.65
     @State private var compressionMode = 0
     @State private var targetKB = 1000
@@ -56,7 +58,8 @@ private struct PDFStudioView: View {
                 .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
                 .sheet(isPresented: $signing) { StudioSignatureView() }
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
-                .sheet(isPresented: $scanning) { scannerSheet }
+                .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
+                .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
                 .quickLookPreview($documentPreview)
                 .alert("Impossible de traiter le document", isPresented: errorPresented) {
                     Button("OK") { error = nil }
@@ -126,6 +129,11 @@ private struct PDFStudioView: View {
                     }
                     Button { documentPreview = result } label: {
                         Label(compressionResult.savedBytes > 0 ? "Voir le PDF compressé" : "Voir le PDF conservé", systemImage: "eye")
+                    }
+                }
+                if compressionResult == nil {
+                    Button { openedPDF = StudioOpenedPDF(url: result, title: "Document PDF") } label: {
+                        Label("Ouvrir le document", systemImage: "doc.text.magnifyingglass")
                     }
                 }
                 ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
@@ -316,6 +324,16 @@ private struct PDFStudioView: View {
                 try prepareCompression(first)
                 return
             }
+            if !merging && !extracting {
+                let data = try StudioConversionEngine.read([first], remaining: 50_000_000)
+                _ = try StudioConversionEngine.pdf(data)
+                let title = first.deletingPathExtension().lastPathComponent
+                let copy = try StudioConversionEngine.export(data, ext: "pdf", name: title.isEmpty ? "Document" : title)
+                result = copy
+                compressionResult = nil
+                openedPDF = StudioOpenedPDF(url: copy, title: title.isEmpty ? "Document PDF" : title)
+                return
+            }
             let output = PDFDocument()
             for url in urls {
                 let access = url.startAccessingSecurityScopedResource()
@@ -340,7 +358,7 @@ private struct PDFStudioView: View {
 
     private var scannerSheet: some View {
         PDFDocumentScanner { scan in
-            scanning = false
+            defer { scanning = false }
             guard let scan else { return }
             do {
                 let document = PDFDocument()
@@ -350,12 +368,24 @@ private struct PDFStudioView: View {
                     }
                     document.insert(page, at: document.pageCount)
                 }
-                try save(document)
+                guard let data = document.dataRepresentation(), document.pageCount > 0 else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-numérisé")
+                result = url
+                compressionResult = nil
+                scannedPDF = StudioOpenedPDF(url: url, title: "Document numérisé")
             } catch { self.error = error.localizedDescription }
         } failure: { failure in
             scanning = false
             error = failure.localizedDescription
         }
+    }
+
+    private func showScannedPDF() {
+        guard let scannedPDF else { return }
+        self.scannedPDF = nil
+        openedPDF = scannedPDF
     }
 
     private func tool(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
@@ -378,6 +408,54 @@ private struct PDFStudioView: View {
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         result = url
         compressionResult = nil
+    }
+}
+
+private struct StudioOpenedPDF: Identifiable {
+    let url: URL
+    let title: String
+    var id: URL { url }
+}
+
+private struct StudioPDFReader: View {
+    @Environment(\.dismiss) private var dismiss
+    let file: StudioOpenedPDF
+    var body: some View {
+        NavigationStack {
+            StudioReadOnlyPDFView(url: file.url)
+                .navigationTitle(file.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fermer") { dismiss() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: file.url) {
+                            Label("Partager le PDF", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        StudioLibrarySaveButton(urls: [file.url])
+                    }
+                }
+        }
+    }
+}
+
+private struct StudioReadOnlyPDFView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePageContinuous
+        view.autoScales = true
+        view.document = PDFDocument(url: url)
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document?.documentURL != url {
+            view.document = PDFDocument(url: url)
+            view.autoScales = true
+        }
     }
 }
 
@@ -685,6 +763,7 @@ private struct StudioSignatureView: View {
     @State private var drawing = PKDrawing()
     @State private var placed: PDFAnnotation?
     @State private var output: URL?
+    @State private var signedPreview: StudioOpenedPDF?
     @State private var error: String?
 
     var body: some View {
@@ -705,24 +784,31 @@ private struct StudioSignatureView: View {
                             drawing = PKDrawing()
                             removePlacement()
                         }
-                        Text("2. Touchez la page pour placer la signature").font(.headline)
-                        StudioSignaturePDFView(document: document, drawing: drawing) { annotation, page in
+                        Text("2. Placez et déplacez votre signature").font(.headline)
+                        StudioSignaturePDFView(document: document, drawing: drawing, placement: placed) { annotation, page in
                             removePlacement()
                             page.addAnnotation(annotation)
                             placed = annotation
+                        } onMove: {
+                            output = nil
                         }
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Text("Faites défiler les pages dans l’aperçu. Touchez de nouveau pour déplacer la signature.")
+                        Text("Touchez une page pour poser la signature, puis faites-la glisser au doigt. Pincez pour zoomer ou choisissez une autre page en la touchant.")
                             .font(.caption).foregroundStyle(.secondary)
                         Button("Créer une copie signée", systemImage: "checkmark.seal") {
                             do {
                                 guard let data = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
-                                output = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
+                                let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
+                                output = url
+                                signedPreview = StudioOpenedPDF(url: url, title: "Copie signée")
                             } catch { self.error = error.localizedDescription }
                         }.buttonStyle(.borderedProminent).disabled(placed == nil)
                         if let output {
+                            Button("Voir la copie signée", systemImage: "eye") {
+                                signedPreview = StudioOpenedPDF(url: output, title: "Copie signée")
+                            }
                             ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
                             StudioLibrarySaveButton(urls: [output])
                         }
@@ -740,6 +826,7 @@ private struct StudioSignatureView: View {
                     drawing = PKDrawing()
                 } catch { self.error = error.localizedDescription }
             }
+            .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
             .alert("Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
@@ -783,7 +870,9 @@ private struct StudioSignatureCanvas: UIViewRepresentable {
 private struct StudioSignaturePDFView: UIViewRepresentable {
     let document: PDFDocument
     let drawing: PKDrawing
+    let placement: PDFAnnotation?
     let onPlace: (PDFAnnotation, PDFPage) -> Void
+    let onMove: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -792,7 +881,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         view.autoScales = true
         view.document = document
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        let drag = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.dragged(_:)))
+        drag.maximumNumberOfTouches = 1
+        drag.delegate = context.coordinator
+        view.addGestureRecognizer(drag)
+        tap.require(toFail: drag)
         view.addGestureRecognizer(tap)
+        view.layoutIfNeeded()
+        context.coordinator.prioritizeDrag(drag, in: view)
         return view
     }
     func updateUIView(_ view: PDFView, context: Context) {
@@ -804,9 +900,55 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         view.documentView?.setNeedsDisplay()
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: StudioSignaturePDFView
+        private var dragOrigin: CGRect?
         init(_ parent: StudioSignaturePDFView) { self.parent = parent }
+
+        func prioritizeDrag(_ drag: UIPanGestureRecognizer, in view: UIView) {
+            for child in view.subviews {
+                if let scroll = child as? UIScrollView { scroll.panGestureRecognizer.require(toFail: drag) }
+                prioritizeDrag(drag, in: child)
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let view = gesture.view as? PDFView, let annotation = parent.placement,
+                  let page = annotation.page else { return false }
+            let touch = gesture.location(in: view)
+            let hit = view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -12, dy: -12)
+            return hit.contains(touch)
+        }
+
+        @objc func dragged(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view as? PDFView, let annotation = parent.placement,
+                  let page = annotation.page else { return }
+            switch gesture.state {
+            case .began:
+                dragOrigin = annotation.bounds
+            case .changed, .ended:
+                guard let origin = dragOrigin else { return }
+                let screen = view.convert(CGPoint(x: origin.midX, y: origin.midY), from: page)
+                let movement = gesture.translation(in: view)
+                let position = view.convert(CGPoint(x: screen.x + movement.x, y: screen.y + movement.y), to: page)
+                let box = page.bounds(for: view.displayBox).standardized
+                let x = min(max(position.x - origin.width * 0.5, box.minX), max(box.minX, box.maxX - origin.width))
+                let y = min(max(position.y - origin.height * 0.5, box.minY), max(box.minY, box.maxY - origin.height))
+                let moved = CGRect(origin: CGPoint(x: x, y: y), size: origin.size)
+                if moved != annotation.bounds {
+                    // Ink paths remain annotation-local when its page-space bounds move.
+                    annotation.bounds = moved
+                    view.documentView?.setNeedsDisplay()
+                    parent.onMove()
+                }
+                if gesture.state == .ended { dragOrigin = nil }
+            case .cancelled, .failed:
+                if let dragOrigin { annotation.bounds = dragOrigin }
+                view.documentView?.setNeedsDisplay()
+                dragOrigin = nil
+            default: break
+            }
+        }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? PDFView, !parent.drawing.strokes.isEmpty else { return }
