@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "feature/qr-permanent-2.0": false
+      "feature/qr-permanent-2.0": false,
+      "qa/build24-pdf-smoke": false
     }
   }
 }
