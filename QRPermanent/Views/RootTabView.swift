@@ -48,154 +48,199 @@ private struct PDFStudioView: View {
     @State private var error: String?
     var body: some View {
         NavigationStack {
-            List {
-                Section("Bibliothèque") {
-                    Button { libraryOpen = true } label: { tool("Mes documents", "Bibliothèque locale", "folder.fill") }
+            studioList
+                .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: merging, onCompletion: handleImport)
+                .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
+                .sheet(isPresented: $signing) { StudioSignatureView() }
+                .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
+                .sheet(isPresented: $scanning) { scannerSheet }
+                .alert("Impossible de traiter le document", isPresented: errorPresented) {
+                    Button("OK") { error = nil }
+                } message: {
+                    Text(error ?? "")
                 }
-                Section("Outils PDF") {
-                    Button { scanning = true } label: {
-                        tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
-                    }.disabled(!VNDocumentCameraViewController.isSupported)
-                    Button { compressing = false; extracting = false; merging = true; importing = true } label: {
-                        tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
-                    }
-                    Button { compressing = false; extracting = false; merging = false; importing = true } label: {
-                        tool("Ouvrir un PDF", "Importer depuis Fichiers", "folder")
-                    }
-                }
-                if let result {
-                    Section("Document prêt") {
-                        if !report.isEmpty { Text(report).font(.footnote) }
-                        ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
-                        StudioLibrarySaveButton(urls: [result])
-                    }
-                }
-                Section("Compression et pages") {
-                    Picker("Mode", selection: $compressionMode) {
-                        Text("Préserver le texte").tag(0)
-                        Text("Réduire davantage (images)").tag(1)
-                        Text("Poids cible (images)").tag(2)
-                    }
-                    if compressionMode != 0 {
-                        Text("Le mode images conserve l’apparence des pages mais peut supprimer le texte sélectionnable, les liens, formulaires et signatures. Ne pas utiliser pour des documents signés.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        if compressionMode == 1 {
-                            Picker("Qualité", selection: $quality) {
-                                Text("Légère").tag(0.85)
-                                Text("Équilibrée").tag(0.65)
-                                Text("Maximale").tag(0.35)
-                            }
-                        } else {
-                            Stepper("Objectif : \(targetKB) Ko", value: $targetKB, in: 100...10000, step: 100)
-                        }
-                    } else {
-                        Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if processing { ProgressView("Compression en cours…") }
-                    Button { merging = false; extracting = false; compressing = true; importing = true } label: {
-                        tool("Compresser un PDF", "Qualité réglable", "arrow.down.right.and.arrow.up.left")
-                    }
-                    Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
-                    Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...max(firstPage, 10000))
-                    Button { merging = false; compressing = false; extracting = true; importing = true } label: {
-                        tool("Extraire les pages", "Créer un nouveau PDF", "scissors")
-                    }
-                }
-                Section("Conversion et reconnaissance") {
-                    Button { advancedTool = .ocr } label: { tool("Extraire le texte", "OCR local", "text.viewfinder") }
-                    Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
-                    Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
-                }
-                Section("Documents Word et signature") {
-                    Button { advancedTool = .wordToPDF } label: { tool("Word vers PDF", "Conversion du texte DOCX", "doc.richtext") }
-                    Button { advancedTool = .pdfToWord } label: { tool("PDF vers Word", "Texte éditable DOCX", "doc.text") }
-                    Button { signing = true } label: { tool("Signer un document", "Signature manuscrite", "signature") }
-                }
-            }
-            .disabled(processing)
-            .listStyle(.insetGrouped)
-            .navigationTitle("Studio PDF")
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: merging) { response in
-                do {
-                    let urls = try response.get()
-                    guard !urls.isEmpty else { return }
-                    report = ""
-                    let output = PDFDocument()
-                    for url in urls {
-                        let access = url.startAccessingSecurityScopedResource()
-                        defer { if access { url.stopAccessingSecurityScopedResource() } }
-                        guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
-                            throw CocoaError(.fileReadCorruptFile)
-                        }
-                        if compressing {
-                            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                            guard size <= 50_000_000, doc.pageCount <= 100, !doc.isEncrypted else {
-                                throw CocoaError(.fileReadNoPermission)
-                            }
-                            let original = try Data(contentsOf: url)
-                            guard original.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
-                            let mode = compressionMode
-                            let selectedQuality = quality
-                            let target = targetKB * 1024
-                            processing = true
-                            Task {
-                                defer { processing = false }
-                                do {
-                                    let compressed = try await Task.detached(priority: .userInitiated) {
-                                        try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
-                                    }.value
-                                    let chosen = compressed.count < original.count ? compressed : original
-                                    try saveData(chosen)
-                                    let percent = 100 - Int(Double(chosen.count) / Double(max(1, original.count)) * 100)
-                                    report = "\(original.count / 1024) Ko → \(chosen.count / 1024) Ko (−\(percent) %)"
-                                    if chosen.count == original.count { report += " — original conservé" }
-                                    if mode == 2 && chosen.count > target { report += " — objectif non atteint" }
-                                } catch { self.error = error.localizedDescription }
-                            }
-                            return
-                        }
-                        if extracting && (firstPage > lastPage || lastPage > doc.pageCount) {
-                            throw CocoaError(.fileReadCorruptFile)
-                        }
-                        let range = extracting ? (firstPage - 1)..<lastPage : 0..<doc.pageCount
-                        for index in range {
-                            guard let page = doc.page(at: index)?.copy() as? PDFPage else {
-                                throw CocoaError(.fileReadCorruptFile)
-                            }
-                            output.insert(page, at: output.pageCount)
-                        }
-                    }
-                    try save(output)
-                } catch { self.error = error.localizedDescription }
-            }
-            .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
-            .sheet(isPresented: $signing) { StudioSignatureView() }
-            .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
-            .sheet(isPresented: $scanning) {
-                PDFDocumentScanner { scan in
-                    scanning = false
-                    guard let scan else { return }
-                    do {
-                        let document = PDFDocument()
-                        for index in 0..<scan.pageCount {
-                            guard let page = PDFPage(image: scan.imageOfPage(at: index)) else {
-                                throw CocoaError(.fileWriteUnknown)
-                            }
-                            document.insert(page, at: document.pageCount)
-                        }
-                        try save(document)
-                    } catch { self.error = error.localizedDescription }
-                } failure: { failure in
-                    scanning = false
-                    error = failure.localizedDescription
-                }
-            }
-            .alert("Impossible de traiter le document", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("OK") { error = nil }
-            } message: { Text(error ?? "") }
         }
     }
+
+    private var errorPresented: Binding<Bool> {
+        Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+    }
+
+    private var studioList: some View {
+        List {
+            librarySection
+            pdfToolsSection
+            documentResultSection
+            compressionSection
+            conversionSection
+            wordAndSignatureSection
+        }
+        .disabled(processing)
+        .listStyle(.insetGrouped)
+        .navigationTitle("Studio PDF")
+    }
+
+    @ViewBuilder
+    private var librarySection: some View {
+        Section("Bibliothèque") {
+            Button { libraryOpen = true } label: { tool("Mes documents", "Bibliothèque locale", "folder.fill") }
+        }
+    }
+
+    @ViewBuilder
+    private var pdfToolsSection: some View {
+        Section("Outils PDF") {
+            Button { scanning = true } label: {
+                tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
+            }.disabled(!VNDocumentCameraViewController.isSupported)
+            Button { compressing = false; extracting = false; merging = true; importing = true } label: {
+                tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
+            }
+            Button { compressing = false; extracting = false; merging = false; importing = true } label: {
+                tool("Ouvrir un PDF", "Importer depuis Fichiers", "folder")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var documentResultSection: some View {
+        if let result {
+            Section("Document prêt") {
+                if !report.isEmpty { Text(report).font(.footnote) }
+                ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
+                StudioLibrarySaveButton(urls: [result])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compressionSection: some View {
+        Section("Compression et pages") {
+            Picker("Mode", selection: $compressionMode) {
+                Text("Préserver le texte").tag(0)
+                Text("Réduire davantage (images)").tag(1)
+                Text("Poids cible (images)").tag(2)
+            }
+            if compressionMode != 0 {
+                Text("Le mode images conserve l’apparence des pages mais peut supprimer le texte sélectionnable, les liens, formulaires et signatures. Ne pas utiliser pour des documents signés.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if compressionMode == 1 {
+                    Picker("Qualité", selection: $quality) {
+                        Text("Légère").tag(0.85)
+                        Text("Équilibrée").tag(0.65)
+                        Text("Maximale").tag(0.35)
+                    }
+                } else {
+                    Stepper("Objectif : \(targetKB) Ko", value: $targetKB, in: 100...10000, step: 100)
+                }
+            } else {
+                Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if processing { ProgressView("Compression en cours…") }
+            Button { merging = false; extracting = false; compressing = true; importing = true } label: {
+                tool("Compresser un PDF", "Qualité réglable", "arrow.down.right.and.arrow.up.left")
+            }
+            Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
+            Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...max(firstPage, 10000))
+            Button { merging = false; compressing = false; extracting = true; importing = true } label: {
+                tool("Extraire les pages", "Créer un nouveau PDF", "scissors")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var conversionSection: some View {
+        Section("Conversion et reconnaissance") {
+            Button { advancedTool = .ocr } label: { tool("Extraire le texte", "OCR local", "text.viewfinder") }
+            Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
+            Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
+        }
+    }
+
+    @ViewBuilder
+    private var wordAndSignatureSection: some View {
+        Section("Documents Word et signature") {
+            Button { advancedTool = .wordToPDF } label: { tool("Word vers PDF", "Conversion du texte DOCX", "doc.richtext") }
+            Button { advancedTool = .pdfToWord } label: { tool("PDF vers Word", "Texte éditable DOCX", "doc.text") }
+            Button { signing = true } label: { tool("Signer un document", "Signature manuscrite", "signature") }
+        }
+    }
+
+    private func handleImport(_ response: Result<[URL], Error>) {
+        do {
+            let urls = try response.get()
+            guard !urls.isEmpty else { return }
+            report = ""
+            let output = PDFDocument()
+            for url in urls {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if compressing {
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= 50_000_000, doc.pageCount <= 100, !doc.isEncrypted else {
+                        throw CocoaError(.fileReadNoPermission)
+                    }
+                    let original = try Data(contentsOf: url)
+                    guard original.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
+                    let mode = compressionMode
+                    let selectedQuality = quality
+                    let target = targetKB * 1024
+                    processing = true
+                    Task {
+                        defer { processing = false }
+                        do {
+                            let compressed = try await Task.detached(priority: .userInitiated) {
+                                try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
+                            }.value
+                            let chosen = compressed.count < original.count ? compressed : original
+                            try saveData(chosen)
+                            let percent = 100 - Int(Double(chosen.count) / Double(max(1, original.count)) * 100)
+                            report = "\(original.count / 1024) Ko → \(chosen.count / 1024) Ko (−\(percent) %)"
+                            if chosen.count == original.count { report += " — original conservé" }
+                            if mode == 2 && chosen.count > target { report += " — objectif non atteint" }
+                        } catch { self.error = error.localizedDescription }
+                    }
+                    return
+                }
+                if extracting && (firstPage > lastPage || lastPage > doc.pageCount) {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let range = extracting ? (firstPage - 1)..<lastPage : 0..<doc.pageCount
+                for index in range {
+                    guard let page = doc.page(at: index)?.copy() as? PDFPage else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    output.insert(page, at: output.pageCount)
+                }
+            }
+            try save(output)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private var scannerSheet: some View {
+        PDFDocumentScanner { scan in
+            scanning = false
+            guard let scan else { return }
+            do {
+                let document = PDFDocument()
+                for index in 0..<scan.pageCount {
+                    guard let page = PDFPage(image: scan.imageOfPage(at: index)) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    document.insert(page, at: document.pageCount)
+                }
+                try save(document)
+            } catch { self.error = error.localizedDescription }
+        } failure: { failure in
+            scanning = false
+            error = failure.localizedDescription
+        }
+    }
+
     private func tool(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
         HStack(spacing: 16) {
             Image(systemName: symbol).font(.title2).foregroundStyle(.blue).frame(width: 32)
