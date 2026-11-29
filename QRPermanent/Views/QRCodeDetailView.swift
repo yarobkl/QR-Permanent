@@ -142,6 +142,7 @@ struct WalletAction: View {
     let serial: UUID
     let payload: String
     let category: QRCodeType
+    @AppStorage("walletCardFinishes") private var finishesJSON = ""
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var sheet: WalletSheet?
@@ -149,6 +150,16 @@ struct WalletAction: View {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "WalletSigningURL") as? String,
               let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
         return url
+    }
+    private var passFinish: String {
+        let finishes = (try? JSONDecoder().decode([String: String].self, from: Data(finishesJSON.utf8))) ?? [:]
+        switch finishes[serial.uuidString] {
+        case "Bleu": return "blue"
+        case "Titane": return "titanium"
+        case "Noir mat": return "matte-black"
+        case "Vert": return "green"
+        default: return category == .wifi ? "blue" : "titanium"
+        }
     }
     private var notice: String {
         switch category {
@@ -192,7 +203,7 @@ struct WalletAction: View {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let body: [String: Any] = ["passType": "qrCode", "serialNumber": serial.uuidString,
-                "barcode": ["format": "PKBarcodeFormatQR", "message": payload, "messageEncoding": "utf-8"]]
+                "finish": passFinish, "barcode": ["format": "PKBarcodeFormatQR", "message": payload, "messageEncoding": "utf-8"]]
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
