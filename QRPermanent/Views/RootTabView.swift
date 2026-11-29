@@ -1960,3 +1960,42 @@ private extension Data {
         zip16(UInt16(truncatingIfNeeded: value >> 16))
     }
 }
+
+enum StrongPDFSmoke {
+    nonisolated static func run() {
+        let folder = FileManager.default.temporaryDirectory
+        var lines: [String] = []
+        do {
+            for name in ["text", "image", "scan"] {
+                let original = try Data(contentsOf: folder.appendingPathComponent(name + ".pdf"))
+                guard let input = PDFDocument(data: original), input.pageCount == 1 else {
+                    lines.append("INVALID_FIXTURE \(name): \(original.count) bytes")
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let target = original.count / 5
+                let mode = name == "text" ? 0 : 3
+                let result = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target)
+                guard let output = PDFDocument(data: result), output.pageCount == input.pageCount, result.count <= original.count else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                if name == "text", output.string != input.string || input.string?.contains("QR permanent test") != true {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if name != "text" {
+                    guard let thumb = output.page(at: 0)?.thumbnail(of: CGSize(width: 110, height: 140), for: .mediaBox),
+                          thumb.cgImage != nil else { throw CocoaError(.fileWriteUnknown) }
+                }
+                lines.append("RESULT \(name) \(original.count) -> \(result.count) bytes; goal \(result.count <= target ? "met" : "not met"); valid pages")
+                if name != "text" && result.count > target { throw CocoaError(.fileWriteUnknown) }
+            }
+            var invalidRejected = false
+            do { _ = try PDFCompressionEngine.compress(Data("not a PDF".utf8), mode: 3, quality: 0.65, target: 20) }
+            catch { invalidRejected = true }
+            guard invalidRejected else { throw CocoaError(.fileReadCorruptFile) }
+            lines.append("SMOKE_OK")
+        } catch {
+            lines.append("SMOKE_FAILED \(error)")
+        }
+        try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("strong-smoke.txt"), atomically: true, encoding: .utf8)
+    }
+}

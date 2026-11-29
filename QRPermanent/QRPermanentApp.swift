@@ -5,8 +5,13 @@ import SwiftData
 struct QRPermanentApp: App {
     var body: some Scene {
         WindowGroup {
-            RootTabView()
+            if ProcessInfo.processInfo.arguments.contains("--strong-pdf-smoke") {
+                Text("Validation PDF").task {
+                    await Task.detached { StrongPDFSmoke.run() }.value
+                }
+            } else {
+                RootTabView().modelContainer(for: QRCodeItem.self)
+            }
         }
-        .modelContainer(for: QRCodeItem.self)
     }
 }
