@@ -14,7 +14,7 @@ struct RootTabView: View {
     @State private var activeTab: Int = {
         switch StoreScreenshotFixture.scene {
         case "cards", "customize": return 1
-        case "studio", "compression": return 2
+        case "studio", "compression", "word", "word-result", "signature": return 2
         case "languages": return 3
         default: return 0
         }
@@ -93,6 +93,10 @@ private struct PDFStudioView: View {
                 .task {
                     if StoreScreenshotFixture.scene == "studio" {
                         StoreScreenshotFixture.mark()
+                    } else if StoreScreenshotFixture.scene == "word" || StoreScreenshotFixture.scene == "word-result" {
+                        advancedTool = .pdfToWord
+                    } else if StoreScreenshotFixture.scene == "signature" {
+                        signing = true
                     } else if StoreScreenshotFixture.scene == "compression", pendingPDF == nil, compressionResult == nil {
                         do {
                             try prepareCompression(StoreScreenshotFixture.pdfFixture)
@@ -1125,6 +1129,34 @@ private struct StudioConversionView: View {
                 } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $convertedPreview) { StudioPDFReader(file: $0) }
+            .task {
+                guard mode == .pdfToWord,
+                    StoreScreenshotFixture.scene == "word" || StoreScreenshotFixture.scene == "word-result",
+                    outputs.isEmpty, !busy else { return }
+                let source = StoreScreenshotFixture.pdfFixture
+                sourceName = source.lastPathComponent
+                busy = true
+                defer { busy = false }
+                do {
+                    let outcome = try await Task.detached(priority: .userInitiated) {
+                        try StudioConversionEngine.process([source], mode: .pdfToWord)
+                    }.value
+                    guard let exported = outcome.urls.first, exported.pathExtension == "docx" else {
+                        StoreScreenshotFixture.mark("failed: no DOCX exported")
+                        return
+                    }
+                    text = outcome.text
+                    outputs = outcome.urls
+                    if StoreScreenshotFixture.scene == "word" {
+                        convertedPreview = StudioOpenedPDF(url: exported, title: exported.lastPathComponent,
+                            detail: AppLanguage.format("Original : %@", locale: locale, source.lastPathComponent))
+                    }
+                    StoreScreenshotFixture.mark("ready: " + exported.path)
+                } catch {
+                    self.error = studioError(error, locale: locale)
+                    StoreScreenshotFixture.mark("failed: real PDF to Word engine returned an error")
+                }
+            }
             .alert("Traitement impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
@@ -1350,6 +1382,47 @@ private struct StudioSignatureView: View {
                 } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
+            .task {
+                guard StoreScreenshotFixture.scene == "signature", document == nil else { return }
+                do {
+                    let source = StoreScreenshotFixture.pdfFixture
+                    let original = try StudioConversionEngine.read(source, remaining: 50_000_000)
+                    let pdf = try StudioConversionEngine.pdf(original)
+                    guard let page = pdf.page(at: 0) else {
+                        StoreScreenshotFixture.mark("failed: demo page not available")
+                        return
+                    }
+                    // Synthetic, non-identifying ink mark; render and export through the real signer.
+                    let ink = PDFAnnotation(bounds: CGRect(x: 355, y: 63, width: 190, height: 52),
+                                            forType: .ink, withProperties: nil)
+                    ink.color = .systemBlue
+                    let border = PDFBorder()
+                    border.lineWidth = 3.0
+                    ink.border = border
+                    let path = UIBezierPath()
+                    path.move(to: CGPoint(x: 11, y: 14))
+                    path.addCurve(to: CGPoint(x: 58, y: 23), controlPoint1: CGPoint(x: 38, y: 51),
+                                  controlPoint2: CGPoint(x: 92, y: 40))
+                    path.addCurve(to: CGPoint(x: 105, y: 26), controlPoint1: CGPoint(x: 22, y: 4),
+                                  controlPoint2: CGPoint(x: 84, y: 9))
+                    path.addCurve(to: CGPoint(x: 166, y: 35), controlPoint1: CGPoint(x: 125, y: 42),
+                                  controlPoint2: CGPoint(x: 139, y: 10))
+                    ink.add(path)
+                    page.addAnnotation(ink)
+                    document = pdf
+                    placed = ink
+                    baseSignatureSize = ink.bounds.size
+                    exportSignedCopy()
+                    if let output, output.pathExtension == "pdf" {
+                        StoreScreenshotFixture.mark("ready: " + output.path)
+                    } else {
+                        StoreScreenshotFixture.mark("failed: signed copy not exported")
+                    }
+                } catch {
+                    self.error = studioError(error, locale: locale)
+                    StoreScreenshotFixture.mark("failed: signing fixture error")
+                }
+            }
             .alert("Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }

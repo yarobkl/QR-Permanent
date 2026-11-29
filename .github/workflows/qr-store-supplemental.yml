@@ -1,0 +1,35 @@
+name: QR Permanent Supplemental Native Captures
+on:
+  push:
+    branches: [qa/app-store-framed-gallery]
+  workflow_dispatch:
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Choose Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - name: Compile exact QR app with QA-only initial fixtures
+        run: |
+          set -e
+          xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/qr-gallery-derived" CODE_SIGNING_ALLOWED=NO
+          python3 -m venv "$RUNNER_TEMP/qr-png"
+          "$RUNNER_TEMP/qr-png/bin/python" -m pip -q install 'Pillow==12.1.0'
+          echo "$RUNNER_TEMP/qr-png/bin" >> "$GITHUB_PATH"
+      - name: Exercise the real PDF signer and PDF-to-Word exporter
+        run: |
+          set -e
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/qr-gallery-sims.json"
+          device="$(python3 -c 'import json,sys; states=json.load(open(sys.argv[1]))["devices"]; print(next(d["udid"] for k,m in states.items() if "iOS" in k for d in m if d["name"]=="iPhone 16 Pro Max" and d.get("isAvailable")))' "$RUNNER_TEMP/qr-gallery-sims.json")"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          bash qa/store_screens/capture_supplement.sh "$device"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-permanent-native-signed-pdf-and-docx-fr-en
+          path: supplemental/
+          if-no-files-found: warn
+          retention-days: 14
