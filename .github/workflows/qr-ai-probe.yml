@@ -1,0 +1,14 @@
+name: QR Permanent Apple Intelligence sandbox
+on:
+  push:
+    branches: [qa/qr-apple-intelligence-lab]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: xcodebuild -version && xcrun swiftc -parse-as-library qa/AppleIntelligenceProbe.swift -o "$RUNNER_TEMP/qr-ai-probe"
+      - run: '"$RUNNER_TEMP/qr-ai-probe"'
