@@ -1,0 +1,49 @@
+name: QR Wallet production smoke
+on:
+  push:
+    branches: [qa/wallet-production-smoke]
+permissions:
+  contents: read
+jobs:
+  signed-pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify two new signed Wallet passes from the existing service
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess, tempfile, urllib.request, uuid, zipfile, io, time
+          endpoint = 'https://qr-permanent-wallet.vercel.app/api/wallet/pass'
+          message = 'https://example.com/qr-permanent-smoke'
+          expected = {'green': 'rgb(17,63,52)', 'matte-black': 'rgb(27,28,30)'}
+          for finish, color in expected.items():
+              serial = str(uuid.uuid4())
+              payload = dict(passType='qrCode', serialNumber=serial, finish=finish,
+                barcode=dict(format='PKBarcodeFormatQR', message=message,messageEncoding='utf-8'))
+              req=urllib.request.Request(endpoint, data=json.dumps(payload).encode(),
+                headers={'Content-Type':'application/json'})
+              for i in range(8):
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as r:
+                          assert r.status == 200 and r.headers.get_content_type()=='application/vnd.apple.pkpass'
+                          blob=r.read(512000)
+                      with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                          p=json.loads(z.read('pass.json'))
+                          assert p['backgroundColor']==color, 'unexpected configured color'
+                          assert p['serialNumber']==serial and p['barcodes'][0]['message']==message
+                          manifest=z.read('manifest.json')
+                          for name,d in json.loads(manifest).items():
+                              assert hashlib.sha1(z.read(name)).hexdigest()==d
+                          with tempfile.TemporaryDirectory() as t:
+                              d=pathlib.Path(t)
+                              (d/'manifest').write_bytes(manifest)
+                              (d/'signature').write_bytes(z.read('signature'))
+                              subprocess.run(['openssl','cms','-verify','-binary','-inform','DER','-noverify',
+                                '-in',str(d/'signature'),'-content',str(d/'manifest'),'-out','/dev/null'],
+                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                      print(f'{finish}: official endpoint served expected color, intact native QR, manifest and CMS integrity')
+                      break
+                  except Exception as e:
+                      if i==7: raise
+                      time.sleep(8)
+          PY

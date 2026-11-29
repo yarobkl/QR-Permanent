@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "qa/wallet-native-pass-parity": false
+      "qa/wallet-production-smoke": false
     }
   }
 }
