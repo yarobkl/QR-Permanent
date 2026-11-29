@@ -29,6 +29,7 @@ struct RootTabView: View {
 }
 
 private struct PDFStudioView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var importing = false
     @State private var advancedTool: StudioTool?
     @State private var signing = false
@@ -39,7 +40,9 @@ private struct PDFStudioView: View {
     @State private var extracting = false
     @State private var firstPage = 1
     @State private var lastPage = 1
-    @State private var report = ""
+    @State private var pendingPDF: PendingPDF?
+    @State private var compressionResult: CompressionResult?
+    @State private var documentPreview: URL?
     @State private var quality = 0.65
     @State private var compressionMode = 0
     @State private var targetKB = 1000
@@ -54,6 +57,7 @@ private struct PDFStudioView: View {
                 .sheet(isPresented: $signing) { StudioSignatureView() }
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning) { scannerSheet }
+                .quickLookPreview($documentPreview)
                 .alert("Impossible de traiter le document", isPresented: errorPresented) {
                     Button("OK") { error = nil }
                 } message: {
@@ -106,7 +110,24 @@ private struct PDFStudioView: View {
     private var documentResultSection: some View {
         if let result {
             Section("Document prêt") {
-                if !report.isEmpty { Text(report).font(.footnote) }
+                if let compressionResult {
+                    LabeledContent("Avant", value: pdfSize(compressionResult.originalBytes))
+                    LabeledContent("Après", value: pdfSize(compressionResult.outputBytes))
+                    if compressionResult.savedBytes > 0 {
+                        Text("Économie : " + pdfSize(compressionResult.savedBytes))
+                            .foregroundStyle(.green)
+                    } else {
+                        Text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if compressionResult.missedTarget {
+                        Text("Le poids cible n’a pas été atteint.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button { documentPreview = result } label: {
+                        Label(compressionResult.savedBytes > 0 ? "Voir le PDF compressé" : "Voir le PDF conservé", systemImage: "eye")
+                    }
+                }
                 ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
                 StudioLibrarySaveButton(urls: [result])
             }
@@ -137,14 +158,134 @@ private struct PDFStudioView: View {
                 Text("Optimisation native des images. L’original reste intact ; une réécriture peut invalider une signature numérique.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            if processing { ProgressView("Compression en cours…") }
-            Button { merging = false; extracting = false; compressing = true; importing = true } label: {
-                tool("Compresser un PDF", "Qualité réglable", "arrow.down.right.and.arrow.up.left")
-            }
+            compressionControls
             Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
             Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...max(firstPage, 10000))
             Button { merging = false; compressing = false; extracting = true; importing = true } label: {
                 tool("Extraire les pages", "Créer un nouveau PDF", "scissors")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compressionControls: some View {
+        if let pendingPDF {
+            Button { documentPreview = pendingPDF.url } label: {
+                HStack(spacing: 12) {
+                    Image(uiImage: pendingPDF.thumbnail)
+                        .resizable().scaledToFit().frame(width: 56, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(pendingPDF.name).font(.headline).lineLimit(2)
+                        Text("Poids d’origine : " + pdfSize(pendingPDF.bytes))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Label("Aperçu du PDF", systemImage: "eye")
+                            .font(.footnote)
+                    }
+                }
+            }
+            if processing {
+                ProgressView("Compression en cours…")
+            } else {
+                Button("Compresser maintenant", action: startCompression)
+                    .fontWeight(.semibold)
+                Button("Annuler la sélection", role: .cancel, action: discardPendingPDF)
+            }
+        } else {
+            Button { merging = false; extracting = false; compressing = true; importing = true } label: {
+                tool("Choisir un PDF à compresser", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
+            }
+        }
+    }
+
+    private struct PendingPDF {
+        let url: URL
+        let name: String
+        let bytes: Int
+        let thumbnail: UIImage
+    }
+
+    private struct CompressionResult {
+        let originalBytes: Int
+        let outputBytes: Int
+        let missedTarget: Bool
+        var savedBytes: Int { max(0, originalBytes - outputBytes) }
+    }
+
+    private func pdfSize(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func prepareCompression(_ url: URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+
+        let maxBytes = 50_000_000
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
+            throw CocoaError(.fileReadTooLarge)
+        }
+        let stream = try FileHandle(forReadingFrom: url)
+        defer { try? stream.close() }
+        var data = Data()
+        while data.count <= maxBytes {
+            let size = min(1_048_576, maxBytes + 1 - data.count)
+            guard let chunk = try stream.read(upToCount: size), !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        guard data.count <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        guard let document = PDFDocument(data: data), !document.isLocked, !document.isEncrypted,
+              document.pageCount > 0, let firstPage = document.page(at: 0) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard document.pageCount <= 100 else { throw CocoaError(.fileReadTooLarge) }
+
+        let thumbnail = firstPage.thumbnail(of: CGSize(width: 112, height: 144), for: .mediaBox)
+        let component = url.lastPathComponent
+        let name = component.isEmpty || component == "." || component == ".." ? "Document.pdf" : component
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let copy = folder.appendingPathComponent(name, isDirectory: false)
+        do {
+            try data.write(to: copy, options: [.atomic, .completeFileProtection])
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        discardPendingPDF()
+        pendingPDF = PendingPDF(url: copy, name: name, bytes: data.count, thumbnail: thumbnail)
+        result = nil
+        compressionResult = nil
+    }
+
+    private func discardPendingPDF() {
+        if let pendingPDF {
+            try? FileManager.default.removeItem(at: pendingPDF.url.deletingLastPathComponent())
+        }
+        pendingPDF = nil
+    }
+
+    private func startCompression() {
+        guard let pendingPDF, !processing else { return }
+        let input = pendingPDF.url
+        let mode = compressionMode
+        let selectedQuality = quality
+        let target = targetKB * 1024
+        processing = true
+        Task { @MainActor in
+            defer { processing = false }
+            do {
+                let output = try await Task.detached(priority: .userInitiated) {
+                    let original = try Data(contentsOf: input)
+                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
+                    return optimized.count < original.count ? optimized : original
+                }.value
+                try saveData(output)
+                compressionResult = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
+                                                      missedTarget: mode == 2 && output.count > target)
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
@@ -170,41 +311,17 @@ private struct PDFStudioView: View {
     private func handleImport(_ response: Result<[URL], Error>) {
         do {
             let urls = try response.get()
-            guard !urls.isEmpty else { return }
-            report = ""
+            guard let first = urls.first else { return }
+            if compressing {
+                try prepareCompression(first)
+                return
+            }
             let output = PDFDocument()
             for url in urls {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount > 0 else {
                     throw CocoaError(.fileReadCorruptFile)
-                }
-                if compressing {
-                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size <= 50_000_000, doc.pageCount <= 100, !doc.isEncrypted else {
-                        throw CocoaError(.fileReadNoPermission)
-                    }
-                    let original = try Data(contentsOf: url)
-                    guard original.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
-                    let mode = compressionMode
-                    let selectedQuality = quality
-                    let target = targetKB * 1024
-                    processing = true
-                    Task {
-                        defer { processing = false }
-                        do {
-                            let compressed = try await Task.detached(priority: .userInitiated) {
-                                try PDFCompressionEngine.compress(original, mode: mode, quality: selectedQuality, target: target)
-                            }.value
-                            let chosen = compressed.count < original.count ? compressed : original
-                            try saveData(chosen)
-                            let percent = 100 - Int(Double(chosen.count) / Double(max(1, original.count)) * 100)
-                            report = "\(original.count / 1024) Ko → \(chosen.count / 1024) Ko (−\(percent) %)"
-                            if chosen.count == original.count { report += " — original conservé" }
-                            if mode == 2 && chosen.count > target { report += " — objectif non atteint" }
-                        } catch { self.error = error.localizedDescription }
-                    }
-                    return
                 }
                 if extracting && (firstPage > lastPage || lastPage > doc.pageCount) {
                     throw CocoaError(.fileReadCorruptFile)
@@ -260,6 +377,7 @@ private struct PDFStudioView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("pdf")
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         result = url
+        compressionResult = nil
     }
 }
 
