@@ -1,0 +1,7 @@
+{
+  "name": "qr-permanent-document-beta",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "scripts": {"dev": "node --experimental-transform-types test/dev.mjs", "test": "node --experimental-transform-types --test test/*.test.mjs"}
+}

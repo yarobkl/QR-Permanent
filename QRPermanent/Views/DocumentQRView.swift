@@ -87,6 +87,8 @@ struct DocumentQRView: View {
                 Text("Après l’envoi réussi, la copie en ligne précédente sera retirée. Ton fichier original restera sur l’iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Text("N’envoie pas de document sensible. Retirer le lien ne supprime pas les fichiers déjà téléchargés.")
+                .font(.footnote).foregroundStyle(.secondary)
             Toggle("J’autorise l’hébergement et l’accès au PDF par toute personne ayant le lien ou le QR.", isOn: $confirmed)
             Button(pickedAction) { upload(item) }
                 .buttonStyle(.borderedProminent)
@@ -105,13 +107,18 @@ struct DocumentQRView: View {
             Button { selectedLink = record } label: {
                 Label(record.title, systemImage: "qrcode")
             }
-            Text(record.expiresAt > .now ? "Accès jusqu’au " + record.expiresAt.formatted(date: .abbreviated, time: .shortened) : "Expiré · QR réutilisable")
+            Text(record.statusLabel)
                 .font(.footnote).foregroundStyle(.secondary)
             Menu("Gérer le document") {
-                Button("Changer de PDF et renouveler", systemImage: "arrow.clockwise") { choose(replacement: record) }
+                Button(record.isActive ? "Changer de PDF et renouveler" : "Réactiver le même QR",
+                       systemImage: "arrow.clockwise") { choose(replacement: record) }
                     .disabled(client == nil)
-                Button("Retirer du partage", systemImage: "trash", role: .destructive) { removeCandidate = record }
+                Button("Vérifier l’état du lien", systemImage: "arrow.trianglehead.clockwise") { refresh(record) }
                     .disabled(client == nil)
+                if record.isActive {
+                    Button("Retirer du partage", systemImage: "trash", role: .destructive) { removeCandidate = record }
+                        .disabled(client == nil)
+                }
             }
         }
     }
@@ -172,7 +179,7 @@ struct DocumentQRView: View {
                         throw error
                     }
                 }
-                let record = DocumentQRRecord(id: response.id, url: response.url, title: item.name, expiresAt: response.expiresAt)
+                let record = DocumentQRRecord(id: response.id, url: response.url, title: item.name, expiresAt: response.expiresAt, state: "active")
                 links.removeAll { $0.id == record.id }
                 links.insert(record, at: 0)
                 persist()
@@ -192,11 +199,31 @@ struct DocumentQRView: View {
             defer { busy = false }
             do {
                 try await client.delete(record.id, ownerToken: DocumentQROwnerKey.read(record.id))
-                links.removeAll { $0.id == record.id }
-                persist()
-                DocumentQROwnerKey.remove(record.id)
+                update(DocumentQRRecord(id: record.id, url: record.url, title: record.title,
+                                        expiresAt: record.expiresAt, state: "revoked"))
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func refresh(_ record: DocumentQRRecord) {
+        guard let client, !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let token = try DocumentQROwnerKey.read(record.id)
+                let response = try await client.status(record.id, ownerToken: token)
+                guard response.id == record.id, response.url == record.url else { throw DocumentQRError.invalidResponse }
+                update(DocumentQRRecord(id: record.id, url: record.url, title: record.title,
+                                        expiresAt: response.expiresAt, state: response.state))
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func update(_ record: DocumentQRRecord) {
+        guard let index = links.firstIndex(where: { $0.id == record.id }) else { return }
+        links[index] = record
+        persist()
     }
 
     private func persist() {
@@ -222,8 +249,8 @@ private struct DocumentQRLinkView: View {
                             .accessibilityLabel("QR du document")
                     }
                     Text(record.title).font(.headline)
-                    if record.expiresAt <= .now {
-                        Text("Lien expiré. Renouvelle-le pour réactiver ce QR.").font(.footnote)
+                    if !record.isActive {
+                        Text("Ce lien n’est plus actif. Renouvelle-le pour réactiver ce QR.").font(.footnote)
                     }
                     ShareLink(item: record.url) { Label("Partager le lien", systemImage: "link") }
                     if let png {
@@ -267,12 +294,20 @@ private struct DocumentQRRecord: Identifiable, Codable {
     let url: URL
     let title: String
     let expiresAt: Date
+    let state: String?
+    var isActive: Bool { state != "revoked" && state != "expired" && expiresAt > .now }
+    var statusLabel: String {
+        if state == "revoked" { return "Retiré du partage · QR réutilisable" }
+        if !isActive { return "Expiré · QR réutilisable" }
+        return "Accès jusqu’au " + expiresAt.formatted(date: .abbreviated, time: .shortened)
+    }
 }
 
 private struct DocumentQRResponse: Decodable {
     let id: String
     let url: URL
     let ownerToken: String?
+    let state: String?
     let expiresAt: Date
     let maxBytes: Int
 }
@@ -312,6 +347,11 @@ private struct DocumentQRClient {
     func put(_ id: String, data: Data, ownerToken: String) async throws -> DocumentQRResponse {
         guard validID(id) else { throw DocumentQRError.invalidResponse }
         return try await decode(call(documents.appendingPathComponent(id), method: "PUT", token: ownerToken, data: data, expected: 200))
+    }
+
+    func status(_ id: String, ownerToken: String) async throws -> DocumentQRResponse {
+        guard validID(id) else { throw DocumentQRError.invalidResponse }
+        return try await decode(call(documents.appendingPathComponent(id), method: "GET", token: ownerToken, data: nil, expected: 200))
     }
 
     func delete(_ id: String, ownerToken: String) async throws {
@@ -363,6 +403,7 @@ private struct DocumentQRClient {
         guard http.statusCode == expected else {
             switch http.statusCode {
             case 401, 403: throw DocumentQRError.message("Accès refusé. Vérifie le code bêta ou les droits de gestion du lien.")
+            case 409: throw DocumentQRError.message("Cette invitation a déjà un lien. Utilise sa clé de gestion sur son iPhone d’origine.")
             case 413: throw DocumentQRError.message("Ce PDF dépasse la taille autorisée.")
             case 429, 507: throw DocumentQRError.message("La limite d’hébergement est atteinte. Réessaie plus tard.")
             default: throw DocumentQRError.message("Impossible de terminer cette action. Vérifie ta connexion et réessaie.")

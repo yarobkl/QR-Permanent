@@ -1,0 +1,24 @@
+name = "qr-permanent-document-beta"
+main = "src/worker.ts"
+compatibility_date = "2026-05-01"
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "COORDINATOR"
+class_name = "DocumentCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DocumentCoordinator"]
+
+[[r2_buckets]]
+binding = "DOCUMENTS"
+bucket_name = "qr-document-beta-private"
+
+[vars]
+MAX_FILE_BYTES = "2097152"
+MAX_TOTAL_BYTES = "67108864"
+
+[observability]
+enabled = false
