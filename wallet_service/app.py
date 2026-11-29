@@ -48,6 +48,28 @@ def icon(scale):
     return buf.getvalue()
 
 
+PASS_PALETTES = {
+    "blue": ("rgb(16,83,157)", "rgb(219,234,254)", "#10539d"),
+    "titanium": ("rgb(58,62,68)", "rgb(222,225,230)", "#3a3e44"),
+    "matte-black": ("rgb(27,28,30)", "rgb(212,215,220)", "#1b1c1e"),
+    "green": ("rgb(17,63,52)", "rgb(193,235,219)", "#113f34"),
+}
+
+
+@lru_cache(maxsize=12)
+def finish_logo(finish, scale):
+    _, _, base = PASS_PALETTES[finish]
+    image = Image.new("RGBA", (29 * scale, 29 * scale))
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((0, 0, 29 * scale - 1, 29 * scale - 1), radius=6 * scale, fill=base)
+    for x, y in ((4, 4), (16, 4), (4, 16), (18, 18)):
+        pen.rounded_rectangle((x*scale, y*scale, (x+8)*scale-1, (y+8)*scale-1),
+                              radius=scale, outline="white", width=2*scale)
+    result = io.BytesIO()
+    image.save(result, format="PNG")
+    return result.getvalue()
+
+
 def parse_request(body):
     req = json.loads(body.decode("utf-8"))
     if not isinstance(req, dict) or req.get("passType") != "qrCode":
@@ -62,25 +84,36 @@ def parse_request(body):
     if not message.strip() or len(message.encode(encoding)) > 2000 or "\x00" in message:
         raise ValueError()
     serial = str(uuid.UUID(req["serialNumber"]))
+    finish = req.get("finish", "blue")
+    if not isinstance(finish, str) or finish not in PASS_PALETTES:
+        raise ValueError("Unsupported finish")
     return serial, {"format": "PKBarcodeFormatQR", "message": message,
-                    "messageEncoding": encoding}
+                    "messageEncoding": encoding}, finish
 
 
-def make_pass(serial, barcode):
+def pass_assets(serial, barcode, finish, pass_id, team):
+    background, label, _ = PASS_PALETTES[finish]
+    document = {"formatVersion": 1, "organizationName": "QR Permanent",
+                "description": "QR Code permanent", "logoText": "QR Permanent",
+                "serialNumber": serial, "passTypeIdentifier": pass_id,
+                "teamIdentifier": team, "backgroundColor": background,
+                "foregroundColor": "rgb(255,255,255)", "labelColor": label,
+                "generic": {"primaryFields": [{"key": "code", "label": "QR PERMANENT",
+                                                  "value": "Votre QR Code"}]},
+                "barcodes": [barcode]}
+    files = {"pass.json": encode(document), "icon.png": icon(1),
+             "icon@2x.png": icon(2), "icon@3x.png": icon(3)}
+    for scale, suffix in ((1, ""), (2, "@2x"), (3, "@3x")):
+        files[f"logo{suffix}.png"] = finish_logo(finish, scale)
+    return files
+
+
+def make_pass(serial, barcode, finish):
     key, cert, issuer, pass_id, team = identity()
     now = datetime.now(timezone.utc)
     if any(not (c.not_valid_before_utc <= now <= c.not_valid_after_utc) for c in (cert, issuer)):
         raise ValueError("Certificate expired or not yet valid")
-    document = {"formatVersion": 1, "organizationName": "QR Permanent",
-                "description": "QR Code permanent", "logoText": "QR Permanent",
-                "serialNumber": serial, "passTypeIdentifier": pass_id,
-                "teamIdentifier": team, "backgroundColor": "rgb(33,51,70)",
-                "foregroundColor": "rgb(255,255,255)", "labelColor": "rgb(205,220,235)",
-                "generic": {"primaryFields": [{"key": "message", "label": "VOTRE QR CODE",
-                                                  "value": "Toujours à portée de main"}]},
-                "barcodes": [barcode]}
-    files = {"pass.json": encode(document), "icon.png": icon(1),
-             "icon@2x.png": icon(2), "icon@3x.png": icon(3)}
+    files = pass_assets(serial, barcode, finish, pass_id, team)
     manifest = encode({name: hashlib.sha1(data).hexdigest() for name, data in files.items()})
     files["manifest.json"] = manifest
     files["signature"] = (pkcs7.PKCS7SignatureBuilder().set_data(manifest)
@@ -147,11 +180,11 @@ def application(env, start_response):
             return error("413 Payload Too Large", "PAYLOAD_TOO_LARGE")
         if length <= 0:
             raise ValueError()
-        serial, barcode = parse_request(env["wsgi.input"].read(length))
+        serial, barcode, finish = parse_request(env["wsgi.input"].read(length))
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return error("400 Bad Request", "INVALID_PAYLOAD")
     try:
-        data = make_pass(serial, barcode)
+        data = make_pass(serial, barcode, finish)
     except Exception:
         return error("503 Service Unavailable", "SIGNING_SERVICE_UNAVAILABLE")
     return reply("200 OK", data, "application/vnd.apple.pkpass",

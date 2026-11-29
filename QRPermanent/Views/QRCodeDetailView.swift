@@ -145,6 +145,8 @@ struct WalletAction: View {
     let serial: UUID
     let payload: String
     let category: QRCodeType
+    @AppStorage("walletCardFinishes") private var finishesJSON = ""
+    @State private var showingConsent = false
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var sheet: WalletSheet?
@@ -172,12 +174,18 @@ struct WalletAction: View {
             if endpoint != nil {
                 Text("Ajouter à Apple Wallet").font(.subheadline.weight(.semibold))
             }
-            WalletButton(action: { Task { await prepare() } }, localizedTitle: AppLanguage.text("Ajouter à Apple Wallet", locale: locale))
+            WalletButton(action: { showingConsent = true }, localizedTitle: AppLanguage.text("Ajouter à Apple Wallet", locale: locale))
                 .frame(width: 152, height: 44)
                 .disabled(endpoint == nil || !PKAddPassesViewController.canAddPasses() || busy)
             if busy { ProgressView("Préparation de la carte…") }
             if endpoint == nil { Text("L’ajout à Wallet sera disponible après l’activation du service.").font(.footnote) }
             if let errorMessage { Text(errorMessage).font(.footnote) }
+        }
+        .confirmationDialog("Ajouter à Apple Wallet", isPresented: $showingConsent, titleVisibility: .visible) {
+            Button("Ajouter à Apple Wallet") { Task { await prepare() } }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text(notice)
         }
         .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
     }
@@ -197,9 +205,8 @@ struct WalletAction: View {
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let body: [String: Any] = ["passType": "qrCode", "serialNumber": serial.uuidString,
-                "barcode": ["format": "PKBarcodeFormatQR", "message": payload, "messageEncoding": "utf-8"]]
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let finish = WalletPassFinish.resolve(serial: serial, finishesJSON: finishesJSON, isWiFi: category == .wifi)
+            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish))
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   response.mimeType == "application/vnd.apple.pkpass" else { throw URLError(.badServerResponse) }
