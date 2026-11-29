@@ -457,6 +457,7 @@ private struct StudioPDFReader: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIndex = 0
     @State private var editor: StudioOpenedPDF?
+    @State private var pageRewrite: StudioOpenedPDF?
     @State private var editedCopy: StudioOpenedPDF?
     let file: StudioOpenedPDF
 
@@ -497,6 +498,9 @@ private struct StudioPDFReader: View {
             .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFTextEditor(file: editing) { editedCopy = $0 }
             }
+            .sheet(item: $pageRewrite, onDismiss: switchToEditedCopy) { editing in
+                StudioPDFPageRewriteView(file: editing) { editedCopy = $0 }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { dismiss() }
@@ -508,8 +512,13 @@ private struct StudioPDFReader: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if currentURL.pathExtension.lowercased() == "pdf" {
-                        Button("Modifier", systemImage: "square.and.pencil") {
-                            editor = StudioOpenedPDF(url: currentURL, title: file.title)
+                        Menu("Modifier", systemImage: "square.and.pencil") {
+                            Button("Annoter le PDF", systemImage: "text.bubble") {
+                                editor = StudioOpenedPDF(url: currentURL, title: file.title)
+                            }
+                            Button("Réécrire le texte d’une page", systemImage: "doc.text.viewfinder") {
+                                pageRewrite = StudioOpenedPDF(url: currentURL, title: file.title)
+                            }
                         }
                         Spacer()
                     }
@@ -597,6 +606,137 @@ private struct StudioPDFTextEditor: View {
             onSave(StudioOpenedPDF(url: output, title: "PDF modifié"))
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct StudioPDFPageRewriteView: View {
+    @Environment(\.dismiss) private var dismiss
+    let file: StudioOpenedPDF
+    let onSave: (StudioOpenedPDF) -> Void
+    @State private var original: Data?
+    @State private var pages = 1
+    @State private var pageNumber = 1
+    @State private var text = ""
+    @State private var loadedFromScan = false
+    @State private var busy = false
+    @State private var askReplace = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Cette option reconstruit la page choisie en texte modifiable, puis l’insère dans une copie du PDF. Images, mise en page et annotations de cette page ne sont pas conservées. Le PDF d’origine reste intact.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Stepper("Page \(pageNumber) sur \(pages)", value: $pageNumber, in: 1...pages)
+                        .disabled(original == nil)
+                    Button("Charger le texte de la page", systemImage: "text.viewfinder", action: loadText)
+                        .disabled(original == nil)
+                    if busy { ProgressView("Traitement sur l’iPhone…") }
+                }
+                if !text.isEmpty {
+                    Section("Texte à modifier") {
+                        if loadedFromScan {
+                            Text("Texte lu à partir du scan. Vérifie les erreurs avant de continuer.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        TextEditor(text: $text).frame(minHeight: 220)
+                        Button("Remplacer la page dans une copie", systemImage: "doc.on.doc") { askReplace = true }
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Réécrire une page")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) } }
+            .task { await loadOriginal() }
+            .onChange(of: pageNumber) { _, _ in text = ""; loadedFromScan = false }
+            .confirmationDialog("Créer une copie avec cette page réécrite ?", isPresented: $askReplace, titleVisibility: .visible) {
+                Button("Créer la copie") { saveCopy() }
+            } message: {
+                Text("Les autres pages restent en place. La page réécrite n’aura pas la mise en page originale.")
+            }
+            .alert("Réécriture impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) { error = nil }
+            } message: { Text(error ?? "") }
+        }
+        .interactiveDismissDisabled(busy)
+    }
+
+    @MainActor private func loadOriginal() async {
+        guard original == nil, !busy else { return }
+        busy = true
+        defer { busy = false }
+        let url = file.url
+        do {
+            let source = try await Task.detached(priority: .userInitiated) {
+                let bytes = try StudioConversionEngine.read(url, remaining: 50_000_000)
+                let count = try StudioConversionEngine.pdf(bytes).pageCount
+                return (bytes, count)
+            }.value
+            original = source.0
+            pages = source.1
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func loadText() {
+        guard let original, !busy else { return }
+        let index = pageNumber - 1
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let contents = try await Task.detached(priority: .userInitiated) {
+                    let document = try StudioConversionEngine.pdf(original)
+                    guard let page = document.page(at: index) else { throw CocoaError(.fileReadCorruptFile) }
+                    let native = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !native.isEmpty { return (native, false) }
+                    let recognized = try StudioConversionEngine.recognize(StudioConversionEngine.thumbnail(page))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !recognized.isEmpty else { throw StudioWordError.noText }
+                    return (recognized, true)
+                }.value
+                guard contents.0.utf16.count <= 150_000 else { throw CocoaError(.fileReadTooLarge) }
+                text = contents.0
+                loadedFromScan = contents.1
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func saveCopy() {
+        guard let original, !busy else { return }
+        let replacement = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replacement.isEmpty else { return }
+        let index = pageNumber - 1
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let url = try await Task.detached(priority: .userInitiated) {
+                    let destination = try StudioConversionEngine.pdf(original)
+                    let newPages = try StudioConversionEngine.pdf(StudioWordEngine.makePDF(replacement))
+                    guard index >= 0, index < destination.pageCount,
+                          destination.pageCount - 1 + newPages.pageCount <= 100 else {
+                        throw CocoaError(.fileReadTooLarge)
+                    }
+                    destination.removePage(at: index)
+                    for i in 0..<newPages.pageCount {
+                        guard let copy = newPages.page(at: i)?.copy() as? PDFPage else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        destination.insert(copy, at: index + i)
+                    }
+                    guard let data = destination.dataRepresentation(),
+                          let verified = PDFDocument(data: data), verified.pageCount == destination.pageCount else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    return try StudioConversionEngine.export(data, ext: "pdf", name: "Texte-recrit")
+                }.value
+                onSave(StudioOpenedPDF(url: url, title: "PDF réécrit"))
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }
 
