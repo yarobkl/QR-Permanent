@@ -1,0 +1,35 @@
+name: QR Permanent Localization
+on:
+  push:
+    branches: [feature/qr-localization]
+  workflow_dispatch:
+
+jobs:
+  resources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate locale inventory and placeholders
+        run: python3 qa/validate_localization.py
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - name: Validate localized bundle logic
+        run: |
+          pkg="$RUNNER_TEMP/LocalizationFixture.bundle"
+          mkdir -p "$pkg"
+          cp QRPermanent/Info.plist "$pkg/"
+          cp -R QRPermanent/*.lproj "$pkg/"
+          xcrun --sdk macosx swiftc QRPermanent/Utilities/AppLanguage.swift qa/localization_logic.swift -o "$RUNNER_TEMP/localization-logic"
+          "$RUNNER_TEMP/localization-logic" "$pkg"
+      - name: Verify Settings language picker, Arabic and Lingála, and persistence
+        run: |
+          set -e
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; a=json.load(sys.stdin)["devices"]; print(next(d["udid"] for v in a.values() for d in v if d.get("isAvailable") and d["name"].startswith("iPhone 16")))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:QRPermanentUITests/LanguageTests

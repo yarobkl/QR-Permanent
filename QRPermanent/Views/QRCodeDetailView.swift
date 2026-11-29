@@ -57,7 +57,7 @@ struct QRCodeDetailView: View {
         }
     }
 
-    private func actionTile(_ title: String, symbol: String) -> some View {
+    private func actionTile(_ title: LocalizedStringKey, symbol: String) -> some View {
         VStack(spacing: 6) {
             Image(systemName: symbol).font(.title2)
             Text(title).font(.body)
@@ -139,6 +139,7 @@ private struct WalletButton: UIViewRepresentable {
 }
 
 struct WalletAction: View {
+    @Environment(\.locale) private var locale
     let serial: UUID
     let payload: String
     let category: QRCodeType
@@ -150,7 +151,7 @@ struct WalletAction: View {
               let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
         return url
     }
-    private var notice: String {
+    private var notice: LocalizedStringKey {
         switch category {
         case .wifi: return "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte."
         case .businessCard: return "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte."
@@ -203,7 +204,7 @@ struct WalletAction: View {
                   let controller = PKAddPassesViewController(pass: pass) else { throw URLError(.cannotDecodeContentData) }
             sheet = WalletSheet(controller: controller)
         } catch {
-            errorMessage = "Impossible de préparer la carte. Vérifiez votre connexion et réessayez."
+            errorMessage = AppLanguage.text("Impossible de préparer la carte. Vérifiez votre connexion et réessayez.", locale: locale)
         }
     }
 }

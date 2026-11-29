@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct CodesView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \QRCodeItem.createdAt, order: .reverse) private var codes: [QRCodeItem]
@@ -17,7 +18,7 @@ struct CodesView: View {
 
     private var filteredCodes: [QRCodeItem] {
         guard !searchText.isEmpty else { return codes }
-        return codes.filter { $0.title.localizedCaseInsensitiveContains(searchText) || $0.type.shortTitle.localizedCaseInsensitiveContains(searchText) }
+        return codes.filter { $0.title.localizedCaseInsensitiveContains(searchText) || AppLanguage.text($0.type.shortTitleKey, locale: locale).localizedCaseInsensitiveContains(searchText) }
     }
 
     var body: some View {
@@ -41,7 +42,7 @@ struct CodesView: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Button { walletStacked.toggle() } label: {
                     Image(systemName: walletStacked ? "list.bullet" : "wallet.pass")
-                }.accessibilityLabel(walletStacked ? "Afficher la liste" : "Afficher le portefeuille")
+                }.accessibilityLabel(Text(LocalizedStringKey(walletStacked ? "Afficher la liste" : "Afficher le portefeuille")))
             } }
             .searchable(text: $searchText, prompt: "Rechercher un code")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
@@ -91,18 +92,18 @@ struct CodesView: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(code.title + ", " + code.type.shortTitle)
-                            .accessibilityValue(expanded ? (reversed ? "Verso" : "Recto") : "Carte empilée")
+                            .accessibilityLabel(Text(verbatim: code.title + ", " + AppLanguage.text(code.type.shortTitleKey, locale: locale)))
+                            .accessibilityValue(Text(LocalizedStringKey(expanded ? (reversed ? "Verso" : "Recto") : "Carte empilée")))
                             .accessibilityAddTraits(expanded ? .isSelected : [])
                             .contextMenu {
                                 Button("Détails", systemImage: "info.circle") { selectedCode = code }
                                 Button("Personnaliser", systemImage: "paintbrush") { customizingCode = code }
                                 Menu("Finition de la carte") {
                                     ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { finish in
-                                        Button(finish) { setFinish(finish, for: code) }
+                                        Button(LocalizedStringKey(finish)) { setFinish(finish, for: code) }
                                     }
                                 }
-                                Button(code.isFavorite ? "Retirer des favoris" : "Épingler", systemImage: "star") {
+                                Button(LocalizedStringKey(code.isFavorite ? "Retirer des favoris" : "Épingler"), systemImage: "star") {
                                     code.isFavorite.toggle()
                                     code.updatedAt = .now
                                     try? modelContext.save()
@@ -167,7 +168,7 @@ struct CodesView: View {
                 Spacer(minLength: 4)
                 if back {
                     Text("Informations").font(.headline)
-                    Text(code.type == .wifi ? "Réseau Wi-Fi — données privées" : code.type == .link ? code.payload : "Carte professionnelle")
+                    (code.type == .link ? Text(verbatim: code.payload) : Text(LocalizedStringKey(code.type == .wifi ? "Réseau Wi-Fi — données privées" : "Carte professionnelle")))
                         .font(.subheadline).lineLimit(3).minimumScaleFactor(0.8)
                 } else {
                     HStack {
@@ -181,7 +182,7 @@ struct CodesView: View {
                             Image(uiImage: image).interpolation(.none)
                                 .resizable().scaledToFit().frame(width: qrSide, height: qrSide)
                                 .padding(7).background(.white, in: RoundedRectangle(cornerRadius: 8))
-                                .accessibilityLabel("QR code de " + code.title)
+                                .accessibilityLabel(Text("QR code de \(code.title)"))
                         }
                     }
                 }
@@ -203,7 +204,7 @@ struct CodesView: View {
                 reversedID = reversed ? nil : code.id
             }
         } label: {
-            Label(reversed ? "Recto" : "Verso", systemImage: "rectangle.on.rectangle")
+            Label(LocalizedStringKey(reversed ? "Recto" : "Verso"), systemImage: "rectangle.on.rectangle")
         }
         Button { customizingCode = code } label: { Label("Style", systemImage: "paintbrush") }
         Button { fullScreenCode = code } label: {
@@ -252,7 +253,7 @@ struct CodesView: View {
                         code.updatedAt = .now
                         try? modelContext.save()
                     } label: {
-                        Label(code.isFavorite ? "Retirer" : "Épingler", systemImage: code.isFavorite ? "star.slash" : "star")
+                        Label(LocalizedStringKey(code.isFavorite ? "Retirer" : "Épingler"), systemImage: code.isFavorite ? "star.slash" : "star")
                     }
                     .tint(.yellow)
                 }
@@ -311,7 +312,7 @@ private struct QRCodeRow: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(code.title).font(.headline).foregroundStyle(.primary)
-                Text(code.type == .link ? code.payload : (code.type == .wifi ? "Réseau Wi-Fi" : "Carte Pro"))
+                (code.type == .link ? Text(verbatim: code.payload) : Text(LocalizedStringKey(code.type == .wifi ? "Réseau Wi-Fi" : "Carte Pro")))
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
@@ -334,7 +335,7 @@ private struct WalletFullScreen: View {
                 if let data = code.imageData, let image = UIImage(data: data) {
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                         .padding(24).background(.white, in: RoundedRectangle(cornerRadius: 16))
-                        .accessibilityLabel("QR code de " + code.title)
+                        .accessibilityLabel(Text("QR code de \(code.title)"))
                 }
                 Text("Présentez ce code au scanner").foregroundStyle(.secondary)
             }.padding(24)
@@ -390,7 +391,7 @@ private struct WalletCustomizationView: View {
                 }
                 Section("Finition") {
                     Picker("Style", selection: $finish) {
-                        ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { Text($0).tag($0) }
+                        ForEach(["Bleu", "Titane", "Noir mat", "Vert"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) }
                     }
                 }
                 Section("Pictogramme") {
@@ -400,7 +401,7 @@ private struct WalletCustomizationView: View {
                             symbol = choice.0
                         } label: {
                             HStack {
-                                Label(choice.1, systemImage: choice.0.isEmpty ? defaultSymbol : choice.0)
+                                Label(LocalizedStringKey(choice.1), systemImage: choice.0.isEmpty ? defaultSymbol : choice.0)
                                 Spacer()
                                 if symbol == choice.0 { Image(systemName: "checkmark") }
                             }

@@ -2,11 +2,20 @@ import SwiftUI
 import StoreKit
 
 struct AboutView: View {
+    @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.system.rawValue
     @Environment(\.requestReview) private var requestReview
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        languageSettings
+                    } label: {
+                        settingsRow("Langue", symbol: "globe", color: .blue)
+                    }
+                    .accessibilityIdentifier("settings.language")
+                }
                 Section {
                     NavigationLink {
                         ScrollView {
@@ -42,8 +51,8 @@ struct AboutView: View {
                     settingsRow("Sauvegarde iCloud", symbol: "icloud.fill", color: .blue)
                 }
                 Section("Widget sur l’écran verrouillé") {
-                    LabeledContent("1", value: "Enregistrez votre QR Code")
-                    LabeledContent("2", value: "Ajoutez le widget depuis Personnaliser")
+                    LabeledContent("1") { Text("Enregistrez votre QR Code") }
+                    LabeledContent("2") { Text("Ajoutez le widget depuis Personnaliser") }
                     Text("Le widget sera disponible dans une prochaine version.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
@@ -66,7 +75,40 @@ struct AboutView: View {
         }
     }
 
-    private func settingsRow(_ title: String, symbol: String, color: Color) -> some View {
+    private var languageSettings: some View {
+        List {
+            Section {
+                ForEach(AppLanguage.allCases) { language in
+                    Button {
+                        selectedLanguage = language.rawValue
+                    } label: {
+                        HStack {
+                            if language == .system {
+                                Text("Suivre l’iPhone")
+                            } else {
+                                Text(verbatim: language.endonym)
+                            }
+                            Spacer()
+                            if (AppLanguage(rawValue: selectedLanguage) ?? .system) == language {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .accessibilityAddTraits(selectedLanguage == language.rawValue ? .isSelected : [])
+                    .accessibilityIdentifier("settings.language." + language.rawValue)
+                }
+            } footer: {
+                Text("Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS.")
+            }
+        }
+        .navigationTitle("Langue")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func settingsRow(_ title: LocalizedStringKey, symbol: String, color: Color) -> some View {
         HStack(spacing: 14) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))

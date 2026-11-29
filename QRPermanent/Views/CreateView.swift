@@ -4,6 +4,7 @@ import SwiftData
 struct CreateView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var selectedType: QRCodeType = .wifi
+    @Environment(\.locale) private var locale
     @State private var title = ""
     @State private var linkContent = ""
     @State private var networkName = ""
@@ -184,7 +185,7 @@ struct CreateView: View {
         guard let generatedImage, let imageData = generatedImage.pngData() else { return }
         let fallbackTitle: String
         switch selectedType {
-        case .link: fallbackTitle = "Nouveau lien"
+        case .link: fallbackTitle = AppLanguage.text("Nouveau lien", locale: locale)
         case .wifi: fallbackTitle = networkName
         case .businessCard: fallbackTitle = [businessCard.firstName, businessCard.lastName].filter { !$0.isEmpty }.joined(separator: " ")
         }

@@ -22,13 +22,14 @@ struct RootTabView: View {
                 .tabItem { Label("Studio PDF", systemImage: "doc.text") }
 
             AboutView()
-                .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
+                .tabItem { Label("Réglages", systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }
         .tint(.blue)
     }
 }
 
 private struct PDFStudioView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var importing = false
     @State private var advancedTool: StudioTool?
@@ -51,7 +52,9 @@ private struct PDFStudioView: View {
 
     private var selectedTarget: Int? {
         guard compressionMode == 2 else { return nil }
-        let size = targetKB == 0 ? Int(customTarget.trimmingCharacters(in: .whitespacesAndNewlines)) : targetKB
+        let raw = customTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard targetKB != 0 || raw.allSatisfy({ ($0.wholeNumberValue ?? 10) < 10 }) else { return nil }
+        let size = targetKB == 0 ? Int(raw.compactMap { $0.wholeNumberValue }.map { String($0) }.joined()) : targetKB
         guard let size, (1...50_000).contains(size) else { return nil }
         return size * 1000
     }
@@ -118,7 +121,7 @@ private struct PDFStudioView: View {
                 tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
             }
             Button { compressing = false; extracting = false; merging = false; importing = true } label: {
-                tool("Ouvrir un PDF", "Lire, annoter et partager", "folder")
+                tool("Ouvrir le fichier", "Lire, annoter et partager", "folder")
             }
             Button(action: choosePDFForCompression) {
                 tool("Réduire le poids d’un PDF", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
@@ -134,10 +137,10 @@ private struct PDFStudioView: View {
                     LabeledContent("Avant", value: pdfSize(compressionResult.originalBytes))
                     LabeledContent("Après", value: pdfSize(compressionResult.outputBytes))
                     if compressionResult.savedBytes > 0 {
-                        Text("Économie : " + compressionResult.savedPercent + " · " + pdfSize(compressionResult.savedBytes))
+                        Text("Économie : \(compressionResult.savedPercent) · \(pdfSize(compressionResult.savedBytes))")
                             .foregroundStyle(.green)
                     } else {
-                        Text(compressionResult.alreadyWithinTarget ? "Le PDF respecte déjà la taille maximale. L’original est conservé." : "Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.")
+                        Text(LocalizedStringKey(compressionResult.alreadyWithinTarget ? "Le PDF respecte déjà la taille maximale. L’original est conservé." : "Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé."))
                             .foregroundStyle(.secondary)
                     }
                     if compressionResult.missedTarget {
@@ -145,11 +148,11 @@ private struct PDFStudioView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Button { documentPreview = result } label: {
-                        Label(compressionResult.savedBytes > 0 ? "Voir le PDF compressé" : "Voir le PDF conservé", systemImage: "eye")
+                        Label(LocalizedStringKey(compressionResult.savedBytes > 0 ? "Voir le PDF compressé" : "Voir le PDF conservé"), systemImage: "eye")
                     }
                 }
                 if compressionResult == nil {
-                    Button { openedPDF = StudioOpenedPDF(url: result, title: "Document PDF") } label: {
+                    Button { openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text("Document PDF", locale: locale)) } label: {
                         Label("Ouvrir le document", systemImage: "doc.text.magnifyingglass")
                     }
                 }
@@ -220,7 +223,7 @@ private struct PDFStudioView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(pendingPDF.name).font(.headline).lineLimit(2)
-                        Text("Poids d’origine : " + pdfSize(pendingPDF.bytes))
+                        Text("Poids d’origine : \(pdfSize(pendingPDF.bytes))")
                             .font(.subheadline).foregroundStyle(.secondary)
                         Label("Aperçu du PDF", systemImage: "eye")
                             .font(.footnote)
@@ -235,7 +238,7 @@ private struct PDFStudioView: View {
                     Text("Ce PDF respecte déjà la taille maximale.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button(alreadyWithinLimit ? "Utiliser le PDF tel quel" : "Compresser maintenant", action: startCompression)
+                Button(LocalizedStringKey(alreadyWithinLimit ? "Utiliser le PDF tel quel" : "Compresser maintenant"), action: startCompression)
                     .fontWeight(.semibold)
                     .disabled(compressionMode == 2 && selectedTarget == nil)
                 Button("Annuler la sélection", role: .cancel, action: discardPendingPDF)
@@ -349,14 +352,14 @@ private struct PDFStudioView: View {
                 compressionResult = outcome
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
                 if let result {
-                    let sizes = "Avant : \(pdfSize(outcome.originalBytes)) · Après : \(pdfSize(outcome.outputBytes))"
-                    var details = outcome.savedBytes > 0 ? "Économie : " + outcome.savedPercent + " · " + pdfSize(outcome.savedBytes) : "Aucune réduction : original conservé."
-                    if outcome.alreadyWithinTarget { details = "Le fichier respecte déjà la limite. Original conservé." }
-                    if outcome.missedTarget, let target { details += " Limite de \(pdfSize(target)) non atteinte." }
-                    openedPDF = StudioOpenedPDF(url: result, title: outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", detail: sizes + "\n" + details)
+                    let sizes = AppLanguage.format("Avant : %@ · Après : %@", locale: locale, pdfSize(outcome.originalBytes), pdfSize(outcome.outputBytes))
+                    var details = outcome.savedBytes > 0 ? AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction : original conservé.", locale: locale)
+                    if outcome.alreadyWithinTarget { details = AppLanguage.text("Le fichier respecte déjà la limite. Original conservé.", locale: locale) }
+                    if outcome.missedTarget, let target { details += " " + AppLanguage.format("Limite de %@ non atteinte.", locale: locale, pdfSize(target)) }
+                    openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", locale: locale), detail: sizes + "\n" + details)
                 }
             } catch {
-                self.error = error.localizedDescription
+                self.error = studioError(error, locale: locale)
             }
         }
     }
@@ -394,7 +397,7 @@ private struct PDFStudioView: View {
                 let copy = try StudioConversionEngine.export(data, ext: "pdf", name: title.isEmpty ? "Document" : title)
                 result = copy
                 compressionResult = nil
-                openedPDF = StudioOpenedPDF(url: copy, title: title.isEmpty ? "Document PDF" : title)
+                openedPDF = StudioOpenedPDF(url: copy, title: title.isEmpty ? AppLanguage.text("Document PDF", locale: locale) : title)
                 return
             }
             let output = PDFDocument()
@@ -416,7 +419,7 @@ private struct PDFStudioView: View {
                 }
             }
             try save(output)
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = studioError(error, locale: locale) }
     }
 
     private var scannerSheet: some View {
@@ -437,8 +440,8 @@ private struct PDFStudioView: View {
                 let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-numérisé")
                 result = url
                 compressionResult = nil
-                scannedPDF = StudioOpenedPDF(url: url, title: "Document numérisé")
-            } catch { self.error = error.localizedDescription }
+                scannedPDF = StudioOpenedPDF(url: url, title: AppLanguage.text("Document numérisé", locale: locale))
+            } catch { self.error = studioError(error, locale: locale) }
         } failure: { failure in
             scanning = false
             error = failure.localizedDescription
@@ -451,7 +454,7 @@ private struct PDFStudioView: View {
         openedPDF = scannedPDF
     }
 
-    private func tool(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
+    private func tool(_ title: LocalizedStringKey, _ subtitle: LocalizedStringKey, _ symbol: String) -> some View {
         HStack(spacing: 16) {
             Image(systemName: symbol).font(.title2).foregroundStyle(.blue).frame(width: 32)
             VStack(alignment: .leading, spacing: 4) {
@@ -466,7 +469,7 @@ private struct PDFStudioView: View {
         }
         try saveData(data)
         if let result {
-            openedPDF = StudioOpenedPDF(url: result, title: extracting ? "Pages extraites" : "PDF fusionné")
+            openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(extracting ? "Pages extraites" : "PDF fusionné", locale: locale))
         }
     }
     private func saveData(_ data: Data) throws {
@@ -493,6 +496,7 @@ private struct StudioOpenedPDF: Identifiable {
 }
 
 private struct StudioPDFReader: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIndex = 0
     @State private var editor: StudioOpenedPDF?
@@ -514,8 +518,12 @@ private struct StudioPDFReader: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let detail = isEditedCopy ? "Copie modifiée. Le PDF d’origine reste intact." : file.detail {
-                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                if isEditedCopy {
+                    Text("Copie modifiée. Le PDF d’origine reste intact.").font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                } else if let detail = file.detail {
+                    Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                 }
@@ -532,7 +540,7 @@ private struct StudioPDFReader: View {
                     StudioQuickLookView(url: currentURL)
                 }
             }
-            .navigationTitle(isEditedCopy ? "PDF modifié" : file.title)
+            .navigationTitle(isEditedCopy ? AppLanguage.text("PDF modifié", locale: locale) : file.title)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFTextEditor(file: editing) { editedCopy = $0 }
@@ -546,7 +554,7 @@ private struct StudioPDFReader: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: currentURL) {
-                        Label("Partager", systemImage: "square.and.arrow.up")
+                        Label("Partager le fichier", systemImage: "square.and.arrow.up")
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -573,6 +581,7 @@ private struct StudioPDFReader: View {
 }
 
 private struct StudioPDFTextEditor: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     let file: StudioOpenedPDF
     let onSave: (StudioOpenedPDF) -> Void
@@ -620,7 +629,7 @@ private struct StudioPDFTextEditor: View {
             .onAppear {
                 if document == nil {
                     document = PDFDocument(url: file.url)
-                    if document == nil { error = "Impossible d’ouvrir ce PDF." }
+                    if document == nil { error = AppLanguage.text("Impossible d’ouvrir ce PDF.", locale: locale) }
                 }
             }
             .alert("Modification impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -642,13 +651,14 @@ private struct StudioPDFTextEditor: View {
             applyText()
             guard let data = document?.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
             let output = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-modifie")
-            onSave(StudioOpenedPDF(url: output, title: "PDF modifié"))
+            onSave(StudioOpenedPDF(url: output, title: AppLanguage.text("PDF modifié", locale: locale)))
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = studioError(error, locale: locale) }
     }
 }
 
 private struct StudioPDFPageRewriteView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     let file: StudioOpenedPDF
     let onSave: (StudioOpenedPDF) -> Void
@@ -716,7 +726,7 @@ private struct StudioPDFPageRewriteView: View {
             }.value
             original = source.0
             pages = source.1
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = studioError(error, locale: locale) }
     }
 
     private func loadText() {
@@ -739,7 +749,7 @@ private struct StudioPDFPageRewriteView: View {
                 guard contents.0.utf16.count <= 150_000 else { throw CocoaError(.fileReadTooLarge) }
                 text = contents.0
                 loadedFromScan = contents.1
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = studioError(error, locale: locale) }
         }
     }
 
@@ -772,9 +782,9 @@ private struct StudioPDFPageRewriteView: View {
                     }
                     return try StudioConversionEngine.export(data, ext: "pdf", name: "Texte-recrit")
                 }.value
-                onSave(StudioOpenedPDF(url: url, title: "PDF réécrit"))
+                onSave(StudioOpenedPDF(url: url, title: AppLanguage.text("PDF réécrit", locale: locale)))
                 dismiss()
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = studioError(error, locale: locale) }
         }
     }
 }
@@ -988,7 +998,7 @@ private enum PDFCompressionEngine {
 private enum StudioTool: String, Identifiable, Sendable {
     case ocr, imagesToPDF, pdfToImages, wordToPDF, pdfToWord
     var id: String { rawValue }
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
         case .ocr: return "Extraire le texte"
         case .imagesToPDF: return "Images vers PDF"
@@ -1000,6 +1010,7 @@ private enum StudioTool: String, Identifiable, Sendable {
 }
 
 private struct StudioConversionView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     let mode: StudioTool
     @State private var importing = false
@@ -1034,7 +1045,7 @@ private struct StudioConversionView: View {
                         StudioLibrarySaveButton(urls: outputs)
                         ForEach(outputs, id: \.self) { url in
                             Button {
-                                convertedPreview = StudioOpenedPDF(url: url, title: url.lastPathComponent, detail: sourceName.map { "Original : " + $0 })
+                                convertedPreview = StudioOpenedPDF(url: url, title: url.lastPathComponent, detail: sourceName.map { AppLanguage.format("Original : %@", locale: locale, $0) })
                             } label: { Label(url.lastPathComponent, systemImage: "eye") }
                         }
                     }
@@ -1046,7 +1057,7 @@ private struct StudioConversionView: View {
                 do {
                     let urls = try response.get()
                     guard let first = urls.first, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
-                    let inputLabel = urls.count == 1 ? first.lastPathComponent : "\(urls.count) fichiers"
+                    let inputLabel = urls.count == 1 ? first.lastPathComponent : AppLanguage.format("%lld fichiers", locale: locale, Int64(urls.count))
                     sourceName = inputLabel
                     let operation = mode
                     busy = true
@@ -1062,12 +1073,12 @@ private struct StudioConversionView: View {
                             outputs = outcome.urls
                             if let firstOutput = outcome.urls.first {
                                 convertedPreview = StudioOpenedPDF(url: firstOutput, title: firstOutput.lastPathComponent,
-                                                                   detail: "Original : " + inputLabel,
+                                                                   detail: AppLanguage.format("Original : %@", locale: locale, inputLabel),
                                                                    others: Array(outcome.urls.dropFirst()))
                             }
-                        } catch { self.error = error.localizedDescription }
+                        } catch { self.error = studioError(error, locale: locale) }
                     }
-                } catch { self.error = error.localizedDescription }
+                } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $convertedPreview) { StudioPDFReader(file: $0) }
             .alert("Traitement impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -1202,6 +1213,7 @@ private enum StudioConversionEngine {
 
 
 private struct StudioSignatureView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var importing = false
     @State private var document: PDFDocument?
@@ -1264,7 +1276,7 @@ private struct StudioSignatureView: View {
                         }
                         if let output {
                             Button("Voir la copie signée", systemImage: "eye") {
-                                signedPreview = StudioOpenedPDF(url: output, title: "Copie signée")
+                                signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text("Copie signée", locale: locale))
                             }
                             ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
                             StudioLibrarySaveButton(urls: [output])
@@ -1291,7 +1303,7 @@ private struct StudioSignatureView: View {
                     removePlacement()
                     document = imported
                     drawing = PKDrawing()
-                } catch { self.error = error.localizedDescription }
+                } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
             .alert("Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -1316,8 +1328,8 @@ private struct StudioSignatureView: View {
             }
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
             output = url
-            signedPreview = StudioOpenedPDF(url: url, title: "Copie signée")
-        } catch { self.error = error.localizedDescription }
+            signedPreview = StudioOpenedPDF(url: url, title: AppLanguage.text("Copie signée", locale: locale))
+        } catch { self.error = studioError(error, locale: locale) }
     }
 
     private func resizeSignature(_ annotation: PDFAnnotation, scale: Double) {
@@ -1568,6 +1580,7 @@ private enum StudioLibrary {
 }
 
 private struct StudioLibrarySaveButton: View {
+    @Environment(\.locale) private var locale
     let urls: [URL]
     @State private var busy = false
     @State private var message: String?
@@ -1586,10 +1599,10 @@ private struct StudioLibrarySaveButton: View {
                     }
                     return (count, failed)
                 }.value
-                message = "\(outcome.0) document(s) enregistré(s)." + (outcome.1 > 0 ? " \(outcome.1) échec(s)." : "")
+                message = AppLanguage.format("%lld document(s) enregistré(s).", locale: locale, Int64(outcome.0)) + (outcome.1 > 0 ? " " + AppLanguage.format("%lld échec(s).", locale: locale, Int64(outcome.1)) : "")
             }
         } label: {
-            Label(busy ? "Enregistrement…" : "Ajouter à Mes documents", systemImage: "folder.badge.plus")
+            Label(LocalizedStringKey(busy ? "Enregistrement…" : "Ajouter à Mes documents"), systemImage: "folder.badge.plus")
         }
         .disabled(busy)
         .alert("Bibliothèque", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
@@ -1599,6 +1612,7 @@ private struct StudioLibrarySaveButton: View {
 }
 
 private struct StudioLibraryView: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var documents: [URL] = []
     @State private var search = ""
@@ -1625,7 +1639,7 @@ private struct StudioLibraryView: View {
         NavigationStack {
             List {
                 Picker("Type", selection: $category) {
-                    ForEach(["Tous", "PDF", "Word", "Images", "Texte"], id: \.self) { Text($0).tag($0) }
+                    ForEach(["Tous", "PDF", "Word", "Images", "Texte"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) }
                 }
                 if busy { ProgressView("Importation…") }
                 if filtered.isEmpty {
@@ -1645,7 +1659,7 @@ private struct StudioLibraryView: View {
                         }
                     }
                     .contextMenu {
-                        ShareLink(item: url) { Label("Partager", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: url) { Label("Partager le fichier", systemImage: "square.and.arrow.up") }
                         Button("Renommer", systemImage: "pencil") {
                             newName = url.deletingPathExtension().lastPathComponent
                             renaming = url
@@ -1655,7 +1669,7 @@ private struct StudioLibraryView: View {
                 }
             }
             .navigationTitle("Mes documents")
-            .searchable(text: $search)
+            .searchable(text: $search, prompt: "Rechercher")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) }
                 ToolbarItem(placement: .primaryAction) { Button("Importer", systemImage: "plus") { importing = true }.disabled(busy) }
@@ -1675,9 +1689,9 @@ private struct StudioLibraryView: View {
                             }
                             return failures
                         }.value
-                        if failed > 0 { error = "\(failed) fichier(s) non importé(s). Vérifiez leur format et leur taille." }
+                        if failed > 0 { error = AppLanguage.format("%lld fichier(s) non importé(s). Vérifiez leur format et leur taille.", locale: locale, Int64(failed)) }
                     }
-                } catch { self.error = error.localizedDescription }
+                } catch { self.error = studioError(error, locale: locale) }
             }
             .alert("Renommer le document", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Nom", text: $newName)
@@ -1685,7 +1699,7 @@ private struct StudioLibraryView: View {
                 Button("Enregistrer") {
                     if let source = renaming {
                         do { try StudioLibrary.rename(source, to: newName); reload() }
-                        catch { self.error = error.localizedDescription }
+                        catch { self.error = studioError(error, locale: locale) }
                     }
                     renaming = nil
                 }
@@ -1694,7 +1708,7 @@ private struct StudioLibraryView: View {
                 Button("Supprimer", role: .destructive) {
                     if let source = deleting {
                         do { try FileManager.default.removeItem(at: source); reload() }
-                        catch { self.error = error.localizedDescription }
+                        catch { self.error = studioError(error, locale: locale) }
                     }
                     deleting = nil
                 }
@@ -1710,16 +1724,24 @@ private struct StudioLibraryView: View {
 
     private func reload() {
         do { documents = try StudioLibrary.contents() }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = studioError(error, locale: locale) }
     }
 }
 
 
 // Limited, offline text conversion. This deliberately does not claim to
 // reproduce Word's layout engine or to preserve embedded media.
+private func studioError(_ error: Error, locale: Locale) -> String {
+    if let wordError = error as? StudioWordError {
+        return AppLanguage.text(wordError.messageKey, locale: locale)
+    }
+    return error.localizedDescription
+}
+
 private enum StudioWordError: LocalizedError {
     case unsupported, invalidArchive, noText, tooManyPages
-    var errorDescription: String? {
+    var errorDescription: String? { messageKey }
+    var messageKey: String {
         switch self {
         case .unsupported: return "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé."
         case .invalidArchive: return "Le fichier DOCX est corrompu ou dépasse les limites de sécurité."

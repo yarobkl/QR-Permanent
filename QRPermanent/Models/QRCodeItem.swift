@@ -1,12 +1,13 @@
 import Foundation
 import SwiftData
+import SwiftUI
 
 enum QRCodeType: String, Codable, CaseIterable {
     case link
     case wifi
     case businessCard
 
-    var title: String {
+    var title: LocalizedStringKey {
         switch self {
         case .link: "Lien / Réseau"
         case .wifi: "Wi-Fi"
@@ -14,7 +15,9 @@ enum QRCodeType: String, Codable, CaseIterable {
         }
     }
 
-    var shortTitle: String {
+    var shortTitle: LocalizedStringKey { LocalizedStringKey(shortTitleKey) }
+
+    var shortTitleKey: String {
         switch self {
         case .link: "Lien"
         case .wifi: "Wi-Fi"
