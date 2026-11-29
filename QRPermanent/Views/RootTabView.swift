@@ -289,9 +289,16 @@ private struct PDFStudioView: View {
                     return optimized.count < original.count ? optimized : original
                 }.value
                 try saveData(output)
-                compressionResult = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
-                                                      missedTarget: mode == 2 && output.count > target)
+                let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
+                                                missedTarget: mode == 2 && output.count > target)
+                compressionResult = outcome
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
+                if let result {
+                    let sizes = "Avant : \(pdfSize(outcome.originalBytes)) · Après : \(pdfSize(outcome.outputBytes))"
+                    var details = outcome.savedBytes > 0 ? "Économie : " + pdfSize(outcome.savedBytes) : "Aucune réduction : original conservé."
+                    if outcome.missedTarget { details += " Poids cible non atteint." }
+                    openedPDF = StudioOpenedPDF(url: result, title: outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", detail: sizes + "\n" + details)
+                }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -402,6 +409,9 @@ private struct PDFStudioView: View {
             throw CocoaError(.fileWriteUnknown)
         }
         try saveData(data)
+        if let result {
+            openedPDF = StudioOpenedPDF(url: result, title: extracting ? "Pages extraites" : "PDF fusionné")
+        }
     }
     private func saveData(_ data: Data) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("pdf")
@@ -414,31 +424,94 @@ private struct PDFStudioView: View {
 private struct StudioOpenedPDF: Identifiable {
     let url: URL
     let title: String
+    let detail: String?
+    let others: [URL]
     var id: URL { url }
+
+    init(url: URL, title: String, detail: String? = nil, others: [URL] = []) {
+        self.url = url
+        self.title = title
+        self.detail = detail
+        self.others = others
+    }
 }
 
 private struct StudioPDFReader: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedIndex = 0
     let file: StudioOpenedPDF
+
+    private var files: [URL] { [file.url] + file.others }
+    private var currentURL: URL { files[selectedIndex] }
+
     var body: some View {
         NavigationStack {
-            StudioReadOnlyPDFView(url: file.url)
-                .navigationTitle(file.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Fermer") { dismiss() }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: file.url) {
-                            Label("Partager le PDF", systemImage: "square.and.arrow.up")
+            VStack(spacing: 0) {
+                if let detail = file.detail {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+                if files.count > 1 {
+                    Picker("Document", selection: $selectedIndex) {
+                        ForEach(files.indices, id: \.self) { index in
+                            Text(files[index].lastPathComponent).tag(index)
                         }
-                    }
-                    ToolbarItem(placement: .bottomBar) {
-                        StudioLibrarySaveButton(urls: [file.url])
+                    }.padding(.horizontal)
+                }
+                if currentURL.pathExtension.lowercased() == "pdf" {
+                    StudioReadOnlyPDFView(url: currentURL)
+                } else {
+                    StudioQuickLookView(url: currentURL)
+                }
+            }
+            .navigationTitle(file.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: currentURL) {
+                        Label("Partager", systemImage: "square.and.arrow.up")
                     }
                 }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    StudioLibrarySaveButton(urls: [currentURL])
+                    if files.count > 1 {
+                        Spacer()
+                        ShareLink(items: files) { Text("Tout partager") }
+                    }
+                }
+            }
         }
+    }
+}
+
+private struct StudioQuickLookView: UIViewControllerRepresentable {
+    let url: URL
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+            url as NSURL
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+        guard context.coordinator.url != url else { return }
+        context.coordinator.url = url
+        controller.reloadData()
     }
 }
 
@@ -575,6 +648,8 @@ private struct StudioConversionView: View {
     @State private var error: String?
     @State private var text = ""
     @State private var outputs: [URL] = []
+    @State private var sourceName: String?
+    @State private var convertedPreview: StudioOpenedPDF?
     var body: some View {
         NavigationStack {
             List {
@@ -585,6 +660,7 @@ private struct StudioConversionView: View {
                     }
                 }
                 Button("Choisir les fichiers", systemImage: "folder") { importing = true }.disabled(busy)
+                if let sourceName { LabeledContent("Original", value: sourceName) }
                 if busy { ProgressView("Traitement local…") }
                 if !text.isEmpty {
                     Section("Texte reconnu") {
@@ -598,7 +674,9 @@ private struct StudioConversionView: View {
                         ShareLink(items: outputs) { Label("Partager les fichiers", systemImage: "square.and.arrow.up") }
                         StudioLibrarySaveButton(urls: outputs)
                         ForEach(outputs, id: \.self) { url in
-                            ShareLink(item: url) { Text(url.lastPathComponent) }
+                            Button {
+                                convertedPreview = StudioOpenedPDF(url: url, title: url.lastPathComponent, detail: sourceName.map { "Original : " + $0 })
+                            } label: { Label(url.lastPathComponent, systemImage: "eye") }
                         }
                     }
                 }
@@ -608,7 +686,9 @@ private struct StudioConversionView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: mode == .wordToPDF ? [UTType(filenameExtension: "docx") ?? .data] : mode == .imagesToPDF ? [.image] : mode == .ocr ? [.pdf, .image] : [.pdf], allowsMultipleSelection: mode == .imagesToPDF) { response in
                 do {
                     let urls = try response.get()
-                    guard !urls.isEmpty, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
+                    guard let first = urls.first, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
+                    let inputLabel = urls.count == 1 ? first.lastPathComponent : "\(urls.count) fichiers"
+                    sourceName = inputLabel
                     let operation = mode
                     busy = true
                     outputs = []
@@ -621,10 +701,16 @@ private struct StudioConversionView: View {
                             }.value
                             text = outcome.text
                             outputs = outcome.urls
+                            if let firstOutput = outcome.urls.first {
+                                convertedPreview = StudioOpenedPDF(url: firstOutput, title: firstOutput.lastPathComponent,
+                                                                   detail: "Original : " + inputLabel,
+                                                                   others: Array(outcome.urls.dropFirst()))
+                            }
                         } catch { self.error = error.localizedDescription }
                     }
                 } catch { self.error = error.localizedDescription }
             }
+            .sheet(item: $convertedPreview) { StudioPDFReader(file: $0) }
             .alert("Traitement impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
