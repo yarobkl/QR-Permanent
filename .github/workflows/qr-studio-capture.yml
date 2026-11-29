@@ -1,0 +1,40 @@
+name: Capture QR Permanent Studio PDF
+on:
+  push:
+    branches: [qa/qr-2-screens]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - name: Capture actual iPhone simulator UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; ds=[d for rt,devs in reversed(list(data.items())) if "iOS-" in rt for d in devs if d.get("isAvailable") and d["name"].startswith("iPhone")]; print(next((d["udid"] for d in ds if "Pro" in d["name"]),ds[0]["udid"]))')"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl status_bar "$DEVICE" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100 || true
+          xcodebuild -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -only-testing:QRPermanentUITests/StoreScreenshots/testCapturePDFStudio -resultBundlePath "$RUNNER_TEMP/qr-capture.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Export screenshots
+        if: always()
+        run: |
+          mkdir -p captures
+          if [ -d "$RUNNER_TEMP/qr-capture.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/qr-capture.xcresult" --output-path captures
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-studio-pdf-actual-simulator
+          path: captures/
+          if-no-files-found: error
+          retention-days: 3
