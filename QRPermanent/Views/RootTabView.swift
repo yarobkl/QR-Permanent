@@ -10,19 +10,20 @@ import Compression
 import CoreText
 
 struct RootTabView: View {
+    @Environment(\.locale) private var locale
     var body: some View {
         TabView {
             CreateView()
-                .tabItem { Label("Nouveau Code", systemImage: "plus") }
+                .tabItem { Label(AppLanguage.text("Nouveau Code", locale: locale), systemImage: "plus") }
 
             CodesView()
-                .tabItem { Label("Mes Codes", systemImage: "qrcode") }
+                .tabItem { Label(AppLanguage.text("Mes Codes", locale: locale), systemImage: "qrcode") }
 
             PDFStudioView()
-                .tabItem { Label("Studio PDF", systemImage: "doc.text") }
+                .tabItem { Label(AppLanguage.text("Studio PDF", locale: locale), systemImage: "doc.text") }
 
             AboutView()
-                .tabItem { Label("Réglages", systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
+                .tabItem { Label(AppLanguage.text("Réglages", locale: locale), systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }
         .tint(.blue)
     }
@@ -102,7 +103,7 @@ private struct PDFStudioView: View {
                 else { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo("studio-compression", anchor: .top) } }
             }
         }
-        .navigationTitle("Studio PDF")
+        .navigationTitle(Text(verbatim: AppLanguage.text("Studio PDF", locale: locale)))
     }
 
     @ViewBuilder
@@ -449,7 +450,7 @@ private struct PDFStudioView: View {
             } catch { self.error = studioError(error, locale: locale) }
         } failure: { failure in
             scanning = false
-            error = failure.localizedDescription
+            error = studioError(failure, locale: locale)
         }
     }
 
@@ -1747,7 +1748,20 @@ private func studioError(_ error: Error, locale: Locale) -> String {
     if let wordError = error as? StudioWordError {
         return AppLanguage.text(wordError.messageKey, locale: locale)
     }
-    return error.localizedDescription
+    if let cocoa = error as? CocoaError {
+        switch cocoa.code {
+        case .fileReadTooLarge:
+            return AppLanguage.text("Ce fichier est trop volumineux.", locale: locale)
+        case .fileReadCorruptFile, .fileReadUnknownStringEncoding:
+            return AppLanguage.text("Le fichier est endommagé, protégé ou dans un format non pris en charge.", locale: locale)
+        case .fileReadNoPermission, .fileWriteNoPermission:
+            return AppLanguage.text("Impossible d’accéder au fichier. Vérifiez les autorisations puis réessayez.", locale: locale)
+        case .fileWriteFileExists:
+            return AppLanguage.text("Un fichier porte déjà ce nom.", locale: locale)
+        default: break
+        }
+    }
+    return AppLanguage.text("Le traitement a échoué. Réessayez avec un fichier compatible.", locale: locale)
 }
 
 private enum StudioWordError: LocalizedError {

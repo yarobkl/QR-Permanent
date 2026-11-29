@@ -48,7 +48,7 @@ struct CreateView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Nouveau Code")
+            .navigationTitle(Text(verbatim: AppLanguage.text("Nouveau Code", locale: locale)))
             .onChange(of: payload) { _, _ in draftID = UUID() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -69,7 +69,7 @@ struct CreateView: View {
                                 selectedSymbol = symbol
                                 showingSymbolPicker = false
                             } label: {
-                                Label(symbol, systemImage: symbol)
+                                Label(symbolLabel(symbol), systemImage: symbol)
                             }
                         }
                     }
@@ -81,6 +81,18 @@ struct CreateView: View {
             .alert("QR Code enregistré", isPresented: $showingSaved) {
                 Button("OK", role: .cancel) { }
             }
+        }
+    }
+
+    private func symbolLabel(_ symbol: String) -> LocalizedStringKey {
+        switch symbol {
+        case "link": return "Lien"
+        case "globe": return "Globe"
+        case "wifi": return "Wi-Fi"
+        case "person.fill": return "Contact"
+        case "briefcase.fill": return "Travail"
+        case "house.fill": return "Maison"
+        default: return "Pictogramme"
         }
     }
 
@@ -113,13 +125,13 @@ struct CreateView: View {
                 field("pencil") { TextField("Nom (facultatif)", text: $title) }
                 Menu {
                     ForEach(WiFiSecurity.allCases) { option in
-                        Button(option.rawValue) { security = option }
+                        Button(LocalizedStringKey(option.rawValue)) { security = option }
                     }
                 } label: {
                     HStack {
                         Label("Sécurité", systemImage: "lock.fill")
                         Spacer()
-                        Text(security.rawValue).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(security.rawValue)).foregroundStyle(.secondary)
                         Image(systemName: "chevron.up.chevron.down").font(.caption)
                     }
                 }

@@ -125,6 +125,7 @@ private struct WalletPresenter: UIViewControllerRepresentable {
 
 private struct WalletButton: UIViewRepresentable {
     let action: () -> Void
+    let localizedTitle: String
 
     func makeUIView(context: Context) -> PKAddPassButton {
         let button = PKAddPassButton(addPassButtonStyle: .black)
@@ -132,6 +133,7 @@ private struct WalletButton: UIViewRepresentable {
     }
 
     func updateUIView(_ button: PKAddPassButton, context: Context) {
+        button.accessibilityLabel = localizedTitle
         let id = UIAction.Identifier("qr.addPass")
         button.removeAction(identifiedBy: id, for: .touchUpInside)
         button.addAction(UIAction(identifier: id) { _ in action() }, for: .touchUpInside)
@@ -167,7 +169,10 @@ struct WalletAction: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 290)
             }
-            WalletButton { Task { await prepare() } }
+            if endpoint != nil {
+                Text("Ajouter à Apple Wallet").font(.subheadline.weight(.semibold))
+            }
+            WalletButton(action: { Task { await prepare() } }, localizedTitle: AppLanguage.text("Ajouter à Apple Wallet", locale: locale))
                 .frame(width: 152, height: 44)
                 .disabled(endpoint == nil || !PKAddPassesViewController.canAddPasses() || busy)
             if busy { ProgressView("Préparation de la carte…") }

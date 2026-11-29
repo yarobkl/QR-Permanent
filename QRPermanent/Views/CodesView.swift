@@ -27,7 +27,7 @@ struct CodesView: View {
                 if codes.isEmpty {
                     ContentUnavailableView("Aucun QR Code enregistré", systemImage: "qrcode", description: Text("Créez votre premier code depuis Nouveau Code."))
                 } else if filteredCodes.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
+                    ContentUnavailableView("Aucun résultat", systemImage: "magnifyingglass", description: Text("Essaie un autre terme de recherche."))
                 } else if walletStacked {
                     walletStack
                 } else {
@@ -38,7 +38,7 @@ struct CodesView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Mes Codes")
+            .navigationTitle(Text(verbatim: AppLanguage.text("Mes Codes", locale: locale)))
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Button { walletStacked.toggle() } label: {
                     Image(systemName: walletStacked ? "list.bullet" : "wallet.pass")

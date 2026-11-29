@@ -5,6 +5,10 @@ struct AboutView: View {
     @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.system.rawValue
     @Environment(\.requestReview) private var requestReview
 
+    private var languageLocale: Locale {
+        Locale(identifier: AppLanguage.resolve(selectedLanguage, preferredLanguages: Locale.preferredLanguages).rawValue)
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -71,7 +75,7 @@ struct AboutView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Réglages")
+            .navigationTitle(Text(verbatim: AppLanguage.text("Réglages", locale: languageLocale)))
         }
     }
 
@@ -84,7 +88,7 @@ struct AboutView: View {
                     } label: {
                         HStack {
                             if language == .system {
-                                Text("Suivre l’iPhone")
+                                Text(verbatim: AppLanguage.text("Suivre l’iPhone", locale: languageLocale))
                             } else {
                                 Text(verbatim: language.endonym)
                             }
@@ -100,11 +104,13 @@ struct AboutView: View {
                     .accessibilityAddTraits(selectedLanguage == language.rawValue ? .isSelected : [])
                     .accessibilityIdentifier("settings.language." + language.rawValue)
                 }
+            } header: {
+                Text("Choisir la langue")
             } footer: {
                 Text("Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS.")
             }
         }
-        .navigationTitle("Langue")
+        .navigationTitle(Text(verbatim: AppLanguage.text("Langue", locale: languageLocale)))
         .navigationBarTitleDisplayMode(.inline)
     }
 

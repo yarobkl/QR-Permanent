@@ -30,3 +30,13 @@ for locale in locales:
         assert sorted(re.findall(placeholder, key)) == sorted(re.findall(placeholder, value)), (locale, key)
     print(f"{locale}: {len(catalog)} entries; {sum(catalog[k] == k for k in catalog)} identical to French (includes invariant terms)")
 print("LOCALIZATION_RESOURCES_OK")
+
+# Lingála may retain certain accepted loanwords, product terms, or unit labels.
+# Every other key must have explicit non-French copy.
+ln_catalog = read_strings(root / "ln.lproj/Localizable.strings")
+same_by_design = {
+    "Langue", "Mot de passe", "Lien / Réseau", "Lien", "Wi-Fi", "Réseau Wi-Fi",
+    "500 Ko", "1 Mo", "2 Mo", "Ko", "Web", "Historique",
+}
+assert {key for key, value in ln_catalog.items() if key == value} == same_by_design
+print("LINGALA_NO_UNINTENTIONAL_FRENCH_FALLBACK")

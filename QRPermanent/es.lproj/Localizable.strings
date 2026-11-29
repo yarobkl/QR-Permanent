@@ -12,6 +12,7 @@
 "500 Ko" = "500 kB";
 "Afficher la liste" = "Mostrar lista";
 "Afficher le portefeuille" = "Mostrar vista de cartera";
+"Ajouter à Apple Wallet" = "Añadir a Apple Wallet";
 "Ajouter à Mes documents" = "Añadir a Mis documentos";
 "Ajoutez le widget depuis Personnaliser" = "Añade el widget desde Personalizar";
 "Ajoutez ou modifiez un bloc de texte sur la page. Le texte déjà imprimé dans le PDF et les scans ne sont pas réécrits." = "Añade o edita un bloque de texto. No se reescriben el texto existente ni las páginas escaneadas.";
@@ -27,8 +28,10 @@
 "Aucun QR Code enregistré" = "No hay códigos QR guardados";
 "Aucun document" = "No hay documentos";
 "Aucun pictogramme" = "Sin icono";
+"Aucun résultat" = "No hay resultados";
 "Aucun serveur de redirection" = "Sin servidor de redirección";
 "Aucun texte exploitable n’a été trouvé." = "No se encontró texto utilizable.";
+"Aucune" = "Ninguna";
 "Aucune carte disponible" = "No hay tarjetas disponibles";
 "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible." = "No se recopilan datos. Los códigos se guardan en el iPhone y se sincronizan con tu cuenta privada de iCloud cuando está disponible.";
 "Aucune réduction : original conservé." = "Sin reducción: se conservó el original.";
@@ -44,9 +47,11 @@
 "Carte professionnelle" = "Tarjeta profesional";
 "Ce PDF respecte déjà la taille maximale." = "Este PDF ya está dentro del límite de tamaño.";
 "Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS." = "Esto no cambia el idioma del iPhone. Las pantallas del sistema siguen los ajustes de iOS.";
+"Ce fichier est trop volumineux." = "Este archivo es demasiado grande.";
 "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé." = "Este formato de Word no es compatible. Usa un DOCX sin protección.";
 "Cette option reconstruit la page choisie en texte modifiable, puis l’insère dans une copie du PDF. Images, mise en page et annotations de cette page ne sont pas conservées. Le PDF d’origine reste intact." = "Reconstruye la página elegida como texto editable en una copia. No se conservan sus imágenes, diseño ni anotaciones. El original no cambia.";
 "Charger le texte de la page" = "Cargar texto de la página";
+"Choisir la langue" = "Elige un idioma";
 "Choisir les fichiers" = "Elegir archivos";
 "Choisir un PDF" = "Elegir un PDF";
 "Choisir un PDF à compresser" = "Elegir un PDF para comprimir";
@@ -90,6 +95,7 @@
 "Enregistrez d’abord un QR Code." = "Guarda primero un código QR.";
 "Enregistrez votre QR Code" = "Guarda tu código QR";
 "Entreprise" = "Empresa";
+"Essaie un autre terme de recherche." = "Prueba con otra palabra.";
 "Extraire le texte" = "Extraer texto";
 "Extraire les pages" = "Extraer páginas";
 "Favori" = "Favorito";
@@ -99,6 +105,7 @@
 "Fonction" = "Cargo";
 "Fusionner des PDF" = "Combinar PDF";
 "Globe" = "Globo";
+"Historique" = "Historial";
 "Images" = "Imágenes";
 "Images vers PDF" = "Imágenes a PDF";
 "Importation…" = "Importando…";
@@ -106,6 +113,7 @@
 "Importez un fichier ou ajoutez un résultat du Studio PDF." = "Importa un archivo o añade un resultado del Estudio PDF.";
 "Impossible de préparer la carte. Vérifiez votre connexion et réessayez." = "No se pudo preparar el pase. Revisa tu conexión y vuelve a intentarlo.";
 "Impossible de traiter le document" = "No se pudo procesar el documento";
+"Impossible d’accéder au fichier. Vérifiez les autorisations puis réessayez." = "No se puede acceder al archivo. Revisa los permisos y vuelve a intentarlo.";
 "Impossible d’ouvrir ce PDF." = "No se pudo abrir este PDF.";
 "Informations" = "Información";
 "Ko" = "kB";
@@ -117,9 +125,11 @@
 "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté." = "El contenido se codifica directamente en el código QR. No se añade ningún enlace de seguimiento.";
 "Le contenu est encodé directement dans les pixels du QR Code. Il n’y a aucun lien de redirection ni service qui puisse désactiver votre code." = "El contenido está en el propio código QR. No hay enlaces de redirección ni servicios que puedan desactivarlo.";
 "Le fichier DOCX est corrompu ou dépasse les limites de sécurité." = "El DOCX está dañado o supera los límites de seguridad.";
+"Le fichier est endommagé, protégé ou dans un format non pris en charge." = "El archivo está dañado, protegido o tiene un formato no compatible.";
 "Le fichier respecte déjà la limite. Original conservé." = "El archivo ya está dentro del límite. Se conservó el original.";
 "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte." = "El nombre de la red y su contraseña, si la hay, se envían al servicio de firma para crear el pase.";
 "Le résultat dépasse la limite de 100 pages." = "El resultado supera el límite de 100 páginas.";
+"Le traitement a échoué. Réessayez avec un fichier compatible." = "El procesamiento falló. Vuelve a intentarlo con un archivo compatible.";
 "Le widget sera disponible dans une prochaine version." = "El widget estará disponible en una próxima versión.";
 "Les autres pages restent en place. La page réécrite n’aura pas la mise en page originale." = "Las demás páginas no cambian. La página reescrita no conservará el diseño original.";
 "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte." = "Estos datos de contacto se envían al servicio de firma para crear el pase.";
@@ -132,6 +142,7 @@
 "Maison" = "Casa";
 "Mes Codes" = "Mis códigos";
 "Mes autres apps" = "Mis otras apps";
+"Mes cartes" = "Mis tarjetas";
 "Mes documents" = "Mis documentos";
 "Mode" = "Modo";
 "Modification impossible" = "No se pudo editar el PDF";
@@ -253,6 +264,7 @@
 "Télécharger ce fichier" = "Descargar este archivo";
 "Télécharger le fichier" = "Descargar el archivo";
 "Téléphone" = "Teléfono";
+"Un fichier porte déjà ce nom." = "Ya existe un archivo con ese nombre.";
 "Utiliser le PDF tel quel" = "Usar el PDF sin cambios";
 "Version" = "Versión";
 "Verso" = "Reverso";

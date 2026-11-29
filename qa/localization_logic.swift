@@ -25,7 +25,7 @@ enum LocalizationLogicTests {
         assert(AppLanguage.text("Enregistrer le fichier", locale: ln, bundle: bundle) == "Batela fisyé")
         assert(AppLanguage.text("Ouvrir le fichier", locale: ln, bundle: bundle) == "Fungolá fisyé")
         assert(AppLanguage.text("Télécharger le fichier", locale: ln, bundle: bundle) == "Zwá fisyé")
-        assert(AppLanguage.text("Traitement impossible", locale: ln, bundle: bundle) == "Traitement impossible")
+        assert(AppLanguage.text("Traitement impossible", locale: ln, bundle: bundle) == "Mosala na fisyé elongi té")
         assert(AppLanguage.text("Rechercher un code", locale: ln, bundle: bundle) == "Luka")
         assert(AppLanguage.text("Choisir un PDF", locale: ln, bundle: bundle) == "Poná PDF")
         assert(AppLanguage.text("Scanner un document", locale: ln, bundle: bundle) == "Scanner mokanda")
@@ -50,6 +50,11 @@ enum LocalizationLogicTests {
             ].map { AppLanguage.text($0, locale: locale, bundle: bundle) }
             assert(Set(reasons).count == 3, "Distinct compression outcomes for \(language)")
         }
+        assert(AppLanguage.text("Mes Codes", locale: ln, bundle: bundle) == "Ba code QR na ngai")
+        assert(AppLanguage.text("Mes cartes", locale: ln, bundle: bundle) == "Ba carte na ngai")
+        assert(AppLanguage.text("Ajouter à Apple Wallet", locale: ln, bundle: bundle) == "Tyá na Apple Wallet")
+        assert(AppLanguage.text("Choisir la langue", locale: ln, bundle: bundle) == "Poná langue")
+        assert(AppLanguage.text("Suivre l’iPhone", locale: ln, bundle: bundle) == "Landá langue ya iPhone")
         print("LOCALIZATION_LOGIC_OK")
     }
 }

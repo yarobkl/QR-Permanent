@@ -12,6 +12,7 @@
 "500 Ko" = "500 Ko";
 "Afficher la liste" = "Afficher la liste";
 "Afficher le portefeuille" = "Afficher le portefeuille";
+"Ajouter à Apple Wallet" = "Ajouter à Apple Wallet";
 "Ajouter à Mes documents" = "Ajouter à Mes documents";
 "Ajoutez le widget depuis Personnaliser" = "Ajoutez le widget depuis Personnaliser";
 "Ajoutez ou modifiez un bloc de texte sur la page. Le texte déjà imprimé dans le PDF et les scans ne sont pas réécrits." = "Ajoutez ou modifiez un bloc de texte sur la page. Le texte déjà imprimé dans le PDF et les scans ne sont pas réécrits.";
@@ -27,8 +28,10 @@
 "Aucun QR Code enregistré" = "Aucun QR Code enregistré";
 "Aucun document" = "Aucun document";
 "Aucun pictogramme" = "Aucun pictogramme";
+"Aucun résultat" = "Aucun résultat";
 "Aucun serveur de redirection" = "Aucun serveur de redirection";
 "Aucun texte exploitable n’a été trouvé." = "Aucun texte exploitable n’a été trouvé.";
+"Aucune" = "Aucune";
 "Aucune carte disponible" = "Aucune carte disponible";
 "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible." = "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible.";
 "Aucune réduction : original conservé." = "Aucune réduction : original conservé.";
@@ -44,9 +47,11 @@
 "Carte professionnelle" = "Carte professionnelle";
 "Ce PDF respecte déjà la taille maximale." = "Ce PDF respecte déjà la taille maximale.";
 "Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS." = "Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS.";
+"Ce fichier est trop volumineux." = "Ce fichier est trop volumineux.";
 "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé." = "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé.";
 "Cette option reconstruit la page choisie en texte modifiable, puis l’insère dans une copie du PDF. Images, mise en page et annotations de cette page ne sont pas conservées. Le PDF d’origine reste intact." = "Cette option reconstruit la page choisie en texte modifiable, puis l’insère dans une copie du PDF. Images, mise en page et annotations de cette page ne sont pas conservées. Le PDF d’origine reste intact.";
 "Charger le texte de la page" = "Charger le texte de la page";
+"Choisir la langue" = "Choisir la langue";
 "Choisir les fichiers" = "Choisir les fichiers";
 "Choisir un PDF" = "Choisir un PDF";
 "Choisir un PDF à compresser" = "Choisir un PDF à compresser";
@@ -90,6 +95,7 @@
 "Enregistrez d’abord un QR Code." = "Enregistrez d’abord un QR Code.";
 "Enregistrez votre QR Code" = "Enregistrez votre QR Code";
 "Entreprise" = "Entreprise";
+"Essaie un autre terme de recherche." = "Essaie un autre terme de recherche.";
 "Extraire le texte" = "Extraire le texte";
 "Extraire les pages" = "Extraire les pages";
 "Favori" = "Favori";
@@ -99,6 +105,7 @@
 "Fonction" = "Fonction";
 "Fusionner des PDF" = "Fusionner des PDF";
 "Globe" = "Globe";
+"Historique" = "Historique";
 "Images" = "Images";
 "Images vers PDF" = "Images vers PDF";
 "Importation…" = "Importation…";
@@ -106,6 +113,7 @@
 "Importez un fichier ou ajoutez un résultat du Studio PDF." = "Importez un fichier ou ajoutez un résultat du Studio PDF.";
 "Impossible de préparer la carte. Vérifiez votre connexion et réessayez." = "Impossible de préparer la carte. Vérifiez votre connexion et réessayez.";
 "Impossible de traiter le document" = "Impossible de traiter le document";
+"Impossible d’accéder au fichier. Vérifiez les autorisations puis réessayez." = "Impossible d’accéder au fichier. Vérifiez les autorisations puis réessayez.";
 "Impossible d’ouvrir ce PDF." = "Impossible d’ouvrir ce PDF.";
 "Informations" = "Informations";
 "Ko" = "Ko";
@@ -117,9 +125,11 @@
 "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté." = "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté.";
 "Le contenu est encodé directement dans les pixels du QR Code. Il n’y a aucun lien de redirection ni service qui puisse désactiver votre code." = "Le contenu est encodé directement dans les pixels du QR Code. Il n’y a aucun lien de redirection ni service qui puisse désactiver votre code.";
 "Le fichier DOCX est corrompu ou dépasse les limites de sécurité." = "Le fichier DOCX est corrompu ou dépasse les limites de sécurité.";
+"Le fichier est endommagé, protégé ou dans un format non pris en charge." = "Le fichier est endommagé, protégé ou dans un format non pris en charge.";
 "Le fichier respecte déjà la limite. Original conservé." = "Le fichier respecte déjà la limite. Original conservé.";
 "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte." = "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte.";
 "Le résultat dépasse la limite de 100 pages." = "Le résultat dépasse la limite de 100 pages.";
+"Le traitement a échoué. Réessayez avec un fichier compatible." = "Le traitement a échoué. Réessayez avec un fichier compatible.";
 "Le widget sera disponible dans une prochaine version." = "Le widget sera disponible dans une prochaine version.";
 "Les autres pages restent en place. La page réécrite n’aura pas la mise en page originale." = "Les autres pages restent en place. La page réécrite n’aura pas la mise en page originale.";
 "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte." = "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte.";
@@ -132,6 +142,7 @@
 "Maison" = "Maison";
 "Mes Codes" = "Mes Codes";
 "Mes autres apps" = "Mes autres apps";
+"Mes cartes" = "Mes cartes";
 "Mes documents" = "Mes documents";
 "Mode" = "Mode";
 "Modification impossible" = "Modification impossible";
@@ -253,6 +264,7 @@
 "Télécharger ce fichier" = "Télécharger ce fichier";
 "Télécharger le fichier" = "Télécharger le fichier";
 "Téléphone" = "Téléphone";
+"Un fichier porte déjà ce nom." = "Un fichier porte déjà ce nom.";
 "Utiliser le PDF tel quel" = "Utiliser le PDF tel quel";
 "Version" = "Version";
 "Verso" = "Verso";

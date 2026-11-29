@@ -12,6 +12,7 @@
 "500 Ko" = "٥٠٠ كيلوبايت";
 "Afficher la liste" = "إظهار القائمة";
 "Afficher le portefeuille" = "إظهار عرض المحفظة";
+"Ajouter à Apple Wallet" = "إضافة إلى Apple Wallet";
 "Ajouter à Mes documents" = "إضافة إلى مستنداتي";
 "Ajoutez le widget depuis Personnaliser" = "أضف الأداة من تخصيص";
 "Ajoutez ou modifiez un bloc de texte sur la page. Le texte déjà imprimé dans le PDF et les scans ne sont pas réécrits." = "أضف كتلة نصية على الصفحة أو عدّلها. لا يُعاد كتابة النص الموجود أو الصفحات الممسوحة.";
@@ -27,8 +28,10 @@
 "Aucun QR Code enregistré" = "لا توجد رموز QR محفوظة";
 "Aucun document" = "لا توجد مستندات";
 "Aucun pictogramme" = "بدون أيقونة";
+"Aucun résultat" = "لا توجد نتائج";
 "Aucun serveur de redirection" = "لا يوجد خادم لإعادة التوجيه";
 "Aucun texte exploitable n’a été trouvé." = "لم يُعثر على نص قابل للاستخدام.";
+"Aucune" = "بدون";
 "Aucune carte disponible" = "لا توجد بطاقات متاحة";
 "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible." = "لا تُجمع أي بيانات. تُحفظ الرموز على iPhone وتُزامَن مع حساب iCloud الخاص بك عند توفره.";
 "Aucune réduction : original conservé." = "لم ينخفض الحجم: تم الاحتفاظ بالأصل.";
@@ -44,9 +47,11 @@
 "Carte professionnelle" = "بطاقة عمل";
 "Ce PDF respecte déjà la taille maximale." = "حجم ملف PDF ضمن الحد بالفعل.";
 "Ce choix ne change pas la langue de l’iPhone. Les écrans système suivent les réglages d’iOS." = "لا يغيّر هذا الخيار لغة iPhone. تتبع شاشات النظام إعدادات iOS.";
+"Ce fichier est trop volumineux." = "هذا الملف كبير جدًا.";
 "Ce format Word n’est pas pris en charge. Utilisez un DOCX non protégé." = "تنسيق Word هذا غير مدعوم. استخدم ملف DOCX غير محمي.";
 "Cette option reconstruit la page choisie en texte modifiable, puis l’insère dans une copie du PDF. Images, mise en page et annotations de cette page ne sont pas conservées. Le PDF d’origine reste intact." = "يُعاد إنشاء الصفحة المحددة كنص قابل للتحرير في نسخة. لا تُحفظ الصور أو التخطيط أو التعليقات في تلك الصفحة. يبقى الملف الأصلي كما هو.";
 "Charger le texte de la page" = "تحميل نص الصفحة";
+"Choisir la langue" = "اختر لغة";
 "Choisir les fichiers" = "اختيار الملفات";
 "Choisir un PDF" = "اختيار ملف PDF";
 "Choisir un PDF à compresser" = "اختر ملف PDF لضغطه";
@@ -90,6 +95,7 @@
 "Enregistrez d’abord un QR Code." = "احفظ رمز QR أولاً.";
 "Enregistrez votre QR Code" = "احفظ رمز QR";
 "Entreprise" = "الشركة";
+"Essaie un autre terme de recherche." = "جرّب عبارة بحث أخرى.";
 "Extraire le texte" = "استخراج النص";
 "Extraire les pages" = "استخراج الصفحات";
 "Favori" = "مفضّل";
@@ -99,6 +105,7 @@
 "Fonction" = "المسمى الوظيفي";
 "Fusionner des PDF" = "دمج ملفات PDF";
 "Globe" = "كرة أرضية";
+"Historique" = "السجل";
 "Images" = "الصور";
 "Images vers PDF" = "صور إلى PDF";
 "Importation…" = "جارٍ الاستيراد…";
@@ -106,6 +113,7 @@
 "Importez un fichier ou ajoutez un résultat du Studio PDF." = "استورد ملفًا أو أضف نتيجة من استوديو PDF.";
 "Impossible de préparer la carte. Vérifiez votre connexion et réessayez." = "تعذّر إعداد البطاقة. تحقّق من اتصالك وحاول مرة أخرى.";
 "Impossible de traiter le document" = "تعذّرت معالجة المستند";
+"Impossible d’accéder au fichier. Vérifiez les autorisations puis réessayez." = "لا يمكن الوصول إلى الملف. تحقّق من الأذونات وحاول مرة أخرى.";
 "Impossible d’ouvrir ce PDF." = "تعذّر فتح ملف PDF هذا.";
 "Informations" = "المعلومات";
 "Ko" = "كيلوبايت";
@@ -117,9 +125,11 @@
 "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté." = "يُشفَّر المحتوى مباشرةً في رمز QR. لا يُضاف أي رابط تتبّع.";
 "Le contenu est encodé directement dans les pixels du QR Code. Il n’y a aucun lien de redirection ni service qui puisse désactiver votre code." = "يُخزَّن المحتوى داخل رمز QR نفسه. لا يوجد رابط إعادة توجيه أو خدمة يمكنها تعطيله.";
 "Le fichier DOCX est corrompu ou dépasse les limites de sécurité." = "ملف DOCX تالف أو يتجاوز حدود الأمان.";
+"Le fichier est endommagé, protégé ou dans un format non pris en charge." = "الملف تالف أو محمي أو بتنسيق غير مدعوم.";
 "Le fichier respecte déjà la limite. Original conservé." = "حجم الملف ضمن الحد بالفعل. تم الاحتفاظ بالأصل.";
 "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte." = "يُرسَل اسم الشبكة وكلمة سرها إن وُجدت إلى خدمة التوقيع لإنشاء البطاقة فقط.";
 "Le résultat dépasse la limite de 100 pages." = "تتجاوز النتيجة الحد الأقصى البالغ ١٠٠ صفحة.";
+"Le traitement a échoué. Réessayez avec un fichier compatible." = "فشلت المعالجة. حاول مرة أخرى باستخدام ملف مدعوم.";
 "Le widget sera disponible dans une prochaine version." = "ستتوفر الأداة في إصدار لاحق.";
 "Les autres pages restent en place. La page réécrite n’aura pas la mise en page originale." = "تبقى الصفحات الأخرى في مكانها. لن تحتفظ الصفحة المعاد كتابتها بتخطيطها الأصلي.";
 "Les coordonnées de cette carte seront transmises au service de signature, le temps de créer la carte." = "تُرسَل بيانات الاتصال إلى خدمة التوقيع لإنشاء البطاقة فقط.";
@@ -132,6 +142,7 @@
 "Maison" = "المنزل";
 "Mes Codes" = "رموزي";
 "Mes autres apps" = "تطبيقاتي الأخرى";
+"Mes cartes" = "بطاقاتي";
 "Mes documents" = "مستنداتي";
 "Mode" = "الوضع";
 "Modification impossible" = "تعذّر تعديل ملف PDF";
@@ -253,6 +264,7 @@
 "Télécharger ce fichier" = "تنزيل هذا الملف";
 "Télécharger le fichier" = "تنزيل الملف";
 "Téléphone" = "الهاتف";
+"Un fichier porte déjà ce nom." = "يوجد ملف بهذا الاسم بالفعل.";
 "Utiliser le PDF tel quel" = "استخدام الملف كما هو";
 "Version" = "الإصدار";
 "Verso" = "الوجه الخلفي";

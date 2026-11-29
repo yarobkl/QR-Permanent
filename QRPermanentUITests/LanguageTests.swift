@@ -25,8 +25,8 @@ final class LanguageTests: XCTestCase {
         app.launch()
         openLanguages(app, labels: ["Bobongisi"])
         assertTitle("Langue", app: app)
-        XCTAssertTrue(app.staticTexts["Landa lokótá ya iPhone"].waitForExistence(timeout: 5))
-        select("system", title: "Landa lokótá ya iPhone", app: app)
+        XCTAssertTrue(app.staticTexts["Landá langue ya iPhone"].waitForExistence(timeout: 5))
+        select("system", title: "Landá langue ya iPhone", app: app)
         assertTitle("Language", app: app)
     }
 

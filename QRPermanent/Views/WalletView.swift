@@ -17,7 +17,7 @@ struct WalletView: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle("Wallet")
+            .navigationTitle("Mes cartes")
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
         }
     }
