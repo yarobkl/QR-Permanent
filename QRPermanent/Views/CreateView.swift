@@ -81,6 +81,14 @@ struct CreateView: View {
             .alert("QR Code enregistré", isPresented: $showingSaved) {
                 Button("OK", role: .cancel) { }
             }
+            .task {
+                guard StoreScreenshotFixture.scene == "create" else { return }
+                selectedType = .link
+                linkContent = "https://example.com/atelier"
+                title = "Atelier Nova"
+                selectedSymbol = "link"
+                StoreScreenshotFixture.mark(generatedImage == nil ? "failed: QR generation" : "ready")
+            }
         }
     }
 

@@ -2,11 +2,12 @@ import SwiftUI
 import StoreKit
 
 struct AboutView: View {
+    @State private var screenshotLanguages = false
     @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.system.rawValue
     @Environment(\.requestReview) private var requestReview
 
     private var languageLocale: Locale {
-        Locale(identifier: AppLanguage.resolve(selectedLanguage, preferredLanguages: Locale.preferredLanguages).rawValue)
+        Locale(identifier: AppLanguage.resolve(StoreScreenshotFixture.language ?? selectedLanguage, preferredLanguages: Locale.preferredLanguages).rawValue)
     }
 
     var body: some View {
@@ -76,6 +77,12 @@ struct AboutView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(Text(verbatim: AppLanguage.text("Réglages", locale: languageLocale)))
+            .navigationDestination(isPresented: $screenshotLanguages) { languageSettings }
+            .task {
+                guard StoreScreenshotFixture.scene == "languages" else { return }
+                screenshotLanguages = true
+                StoreScreenshotFixture.mark()
+            }
         }
     }
 

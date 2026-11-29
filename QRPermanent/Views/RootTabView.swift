@@ -11,18 +11,30 @@ import CoreText
 
 struct RootTabView: View {
     @Environment(\.locale) private var locale
+    @State private var activeTab: Int = {
+        switch StoreScreenshotFixture.scene {
+        case "cards", "customize": return 1
+        case "studio", "compression": return 2
+        case "languages": return 3
+        default: return 0
+        }
+    }()
     var body: some View {
-        TabView {
+        TabView(selection: $activeTab) {
             CreateView()
+                .tag(0)
                 .tabItem { Label(AppLanguage.text("Nouveau Code", locale: locale), systemImage: "plus") }
 
             CodesView()
+                .tag(1)
                 .tabItem { Label(AppLanguage.text("Mes Codes", locale: locale), systemImage: "qrcode") }
 
             PDFStudioView()
+                .tag(2)
                 .tabItem { Label(AppLanguage.text("Studio PDF", locale: locale), systemImage: "doc.text") }
 
             AboutView()
+                .tag(3)
                 .tabItem { Label(AppLanguage.text("Réglages", locale: locale), systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }
         .tint(.blue)
@@ -77,6 +89,20 @@ private struct PDFStudioView: View {
                     Button("OK") { error = nil; compressionFailed = false }
                 } message: {
                     Text(error ?? "")
+                }
+                .task {
+                    if StoreScreenshotFixture.scene == "studio" {
+                        StoreScreenshotFixture.mark()
+                    } else if StoreScreenshotFixture.scene == "compression", pendingPDF == nil, compressionResult == nil {
+                        do {
+                            try prepareCompression(StoreScreenshotFixture.pdfFixture)
+                            compressionMode = 2
+                            targetKB = 1000
+                            startCompression()
+                        } catch {
+                            StoreScreenshotFixture.mark("failed: fixture import")
+                        }
+                    }
                 }
         }
     }
@@ -360,11 +386,16 @@ private struct PDFStudioView: View {
                     if outcome.alreadyWithinTarget { details = AppLanguage.text("Le PDF respecte déjà la taille maximale. L’original est conservé.", locale: locale) }
                     if outcome.missedTarget, let target { details += " " + AppLanguage.format("Limite de %@ non atteinte.", locale: locale, pdfSize(target)) }
                     openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", locale: locale), detail: sizes + "\n" + details)
+                    if StoreScreenshotFixture.scene == "compression" {
+                        StoreScreenshotFixture.mark(outcome.savedBytes > 0 && !outcome.missedTarget ?
+                            "ready: \(outcome.originalBytes) -> \(outcome.outputBytes) bytes" : "failed: sample did not meet target")
+                    }
                 }
             } catch is CancellationError {
                 return
             } catch {
                 compressionFailed = true
+                if StoreScreenshotFixture.scene == "compression" { StoreScreenshotFixture.mark("failed: compressor error") }
                 self.error = AppLanguage.text("La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez.", locale: locale)
             }
         }

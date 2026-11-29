@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct CodesView: View {
     @Environment(\.locale) private var locale
@@ -58,7 +59,40 @@ struct CodesView: View {
                 }
             }
             .fullScreenCover(item: $fullScreenCode) { code in WalletFullScreen(code: code) }
+            .task {
+                guard StoreScreenshotFixture.scene == "cards" || StoreScreenshotFixture.scene == "customize" else { return }
+                try? await Task.sleep(for: .milliseconds(450))
+                walletStacked = true
+                if codes.isEmpty { seedScreenshotCards() }
+                try? await Task.sleep(for: .milliseconds(450))
+                if let primary = codes.first(where: { $0.title == "Atelier Nova" }) {
+                    expandedID = primary.id
+                    if StoreScreenshotFixture.scene == "customize" { customizingCode = primary }
+                    StoreScreenshotFixture.mark()
+                } else {
+                    StoreScreenshotFixture.mark("failed: QR fixtures were not loaded")
+                }
+            }
         }
+    }
+
+    private func seedScreenshotCards() {
+        let entries: [(String, QRCodeType, String, String)] = [
+            (StoreScreenshotFixture.isFrench ? "Wi-Fi invités" : "Guest Wi-Fi", .wifi, "WIFI:T:nopass;S:NOVA-Demonstration;;", "276BBD"),
+            (StoreScreenshotFixture.isFrench ? "Carte contact" : "Contact Card", .businessCard,
+             "BEGIN:VCARD\nVERSION:3.0\nFN:Camille Nova\nORG:Atelier Nova\nEMAIL:camille@example.com\nEND:VCARD", "257369"),
+            ("Atelier Nova", .link, "https://example.com/atelier", "253760")
+        ]
+        for (index, entry) in entries.enumerated() {
+            let image = try? QRCodeGenerator().makeImage(payload: entry.2, foregroundColor: .black)
+            let code = QRCodeItem(title: entry.0, type: entry.1, payload: entry.2, foregroundColorHex: entry.3,
+                                  symbolName: nil, imageData: image?.pngData())
+            code.createdAt = Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+            code.isFavorite = index == 2
+            modelContext.insert(code)
+            setFinish(index == 0 ? "Bleu" : index == 1 ? "Vert" : "Titane", for: code)
+        }
+        try? modelContext.save()
     }
 
     private var walletStack: some View {
