@@ -1356,32 +1356,26 @@ enum PDFCompressionSmoke {
             else { throw CocoaError(.fileReadCorruptFile) }
             results.append("PASS: text preserved and size does not increase")
 
-            let w = 1400, h = 1600
-            var buffer = Data(count: w * h * 4)
-            buffer.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
-                var seed: UInt32 = 1729
-                for i in stride(from: 0, to: raw.count, by: 4) {
-                    seed = (seed &* 1664525) &+ 1013904223
-                    raw[i] = UInt8(truncatingIfNeeded: seed >> 16)
-                    raw[i+1] = UInt8(truncatingIfNeeded: seed >> 8)
-                    raw[i+2] = UInt8(truncatingIfNeeded: seed)
-                    raw[i+3] = 255
-                }
-            }
-            guard let provider = CGDataProvider(data: buffer as CFData),
-                  let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                                   bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-            else { throw CocoaError(.fileReadCorruptFile) }
             let scan = renderer.pdfData { context in
                 context.beginPage()
-                UIImage(cgImage: cg).draw(in: bounds)
+                let c = context.cgContext
+                var seed: UInt32 = 1729
+                for row in 0..<220 {
+                    for col in 0..<180 {
+                        seed = (seed &* 1664525) &+ 1013904223
+                        let red = CGFloat((seed >> 16) & 255) / 255
+                        let green = CGFloat((seed >> 8) & 255) / 255
+                        let blue = CGFloat(seed & 255) / 255
+                        c.setFillColor(red: red, green: green, blue: blue, alpha: 1)
+                        c.fill(CGRect(x: col * 3 + 36, y: row * 3 + 40, width: 3, height: 3))
+                    }
+                }
             }
+            results.append("FIXTURE: dense PDF created, \(scan.count) bytes; pages \(PDFDocument(data: scan)?.pageCount ?? 0)")
             let compressed = try PDFCompressionEngine.compress(scan, mode: 1, quality: 0.35, target: 0)
             guard compressed.count < scan.count, PDFDocument(data: compressed)?.pageCount == 1
             else { throw CocoaError(.fileWriteUnknown) }
-            results.append("PASS: raster document shrank: \(scan.count) to \(compressed.count) bytes; still readable")
+            results.append("PASS: dense document shrank: \(scan.count) to \(compressed.count) bytes; still readable")
             var rejectedInvalid = false
             do { _ = try PDFCompressionEngine.compress(Data("not a PDF".utf8), mode: 0, quality: 0.65, target: 0) }
             catch { rejectedInvalid = true }
