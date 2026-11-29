@@ -56,6 +56,7 @@
 "Compression en cours…" = "Compressing…";
 "Compression et pages" = "Compression and Pages";
 "Compression forte · objectif −80 %" = "Strong Compression · 80% Reduction Target";
+"Compression impossible" = "Could Not Compress PDF";
 "Compression recommandée" = "Recommended Compression";
 "Confidentialité" = "Privacy";
 "Contact" = "Contact";
@@ -66,6 +67,7 @@
 "Copie signée" = "Signed Copy";
 "Copier" = "Copy";
 "Copier le contenu" = "Copy Content";
+"Copier le lien" = "Copy Link";
 "Couleur %lld" = "Color %lld";
 "Créer la copie" = "Create Copy";
 "Créer un nouveau PDF" = "Create a new PDF";
@@ -107,6 +109,7 @@
 "Impossible d’ouvrir ce PDF." = "Could not open this PDF.";
 "Informations" = "Information";
 "Ko" = "KB";
+"La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez." = "Compression failed. Your original PDF was not changed. Check the file and try again.";
 "La limite de %@ n’a pas été atteinte." = "The %@ limit was not met.";
 "Langue" = "Language";
 "Le PDF respecte déjà la taille maximale. L’original est conservé." = "The PDF is already within the size limit. The original was kept.";
@@ -164,6 +167,7 @@
 "Partager" = "Share";
 "Partager ce fichier" = "Share This File";
 "Partager le fichier" = "Share File";
+"Partager le lien" = "Share Link";
 "Partager le texte" = "Share Text";
 "Partager les fichiers" = "Share Files";
 "Partager ou enregistrer" = "Share or Save";
@@ -174,6 +178,7 @@
 "Pictogramme" = "Icon";
 "Pictogramme central" = "Center Icon";
 "Plein écran" = "Full Screen";
+"Poids du PDF réduit" = "PDF File Size Reduced";
 "Poids d’origine : %@" = "Original size: %@";
 "Pourquoi vos QR Codes n’expirent jamais" = "Why your QR codes never expire";
 "Pourquoi ça n’expire jamais" = "Why codes don’t expire";
@@ -210,6 +215,7 @@
 "Saisissez votre texte puis touchez la page." = "Type your text, then tap the page.";
 "Sauvegarde iCloud" = "iCloud backup";
 "Sauvegarder" = "Save";
+"Scanner un code QR" = "Scan QR Code";
 "Scanner un document" = "Scan a Document";
 "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique." = "If needed, pages may become images. Quality may drop and selectable text, links, and forms may be lost. Compression may invalidate digital signatures.";
 "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte." = "If you choose Apple Wallet, the content required to create the pass is temporarily sent to the signing service.";

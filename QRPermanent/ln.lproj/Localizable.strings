@@ -31,8 +31,8 @@
 "Aucun texte exploitable n’a été trouvé." = "Aucun texte exploitable n’a été trouvé.";
 "Aucune carte disponible" = "Karte ezali te";
 "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible." = "Aucune donnée n’est collectée. Vos codes sont enregistrés sur l’iPhone et synchronisés avec votre compte iCloud privé lorsque celui-ci est disponible.";
-"Aucune réduction : original conservé." = "Kilo ekiti te: fisyé ya ebandeli ebombami.";
-"Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé." = "Kilo ya PDF ekiti te. Fisyé ya ebandeli ebombami.";
+"Aucune réduction : original conservé." = "Kilo ya PDF ekiti té. Compression ebimisi fisyé ya kilo moke té. Tobateli fisyé ya ebandeli.";
+"Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé." = "Kilo ya PDF ekiti té. Compression ebimisi fisyé ya kilo moke té. Tobateli fisyé ya ebandeli.";
 "Autre" = "Mosusu";
 "Avant" = "Liboso";
 "Avant : %@ · Après : %@" = "Liboso: %@ · Nsima: %@";
@@ -53,9 +53,10 @@
 "Commerce" = "Mombongo";
 "Complétez les informations pour afficher votre code." = "Tondisa makambo mpo na komona kode na yo.";
 "Compresser maintenant" = "Kitisa kilo sik’oyo";
-"Compression en cours…" = "Kilo ezali kokita…";
+"Compression en cours…" = "Tozali kokitisa kilo ya PDF";
 "Compression et pages" = "Kokitisá kilo mpe nkásá";
 "Compression forte · objectif −80 %" = "Kitisa kilo makasi · mokano −80 %";
+"Compression impossible" = "Tokoki kokitisa kilo ya PDF te";
 "Compression recommandée" = "Kitisa kilo ndenge tosɛngi";
 "Confidentialité" = "Bobateli ya makambo ya moto";
 "Contact" = "Bokutani";
@@ -66,6 +67,7 @@
 "Copie signée" = "Kɔpi oyo ezali na sinyatíre";
 "Copier" = "Kɔpya";
 "Copier le contenu" = "Kɔpya makambo";
+"Copier le lien" = "Copier lien";
 "Couleur %lld" = "Langi %lld";
 "Créer la copie" = "Salá kɔpi";
 "Créer un nouveau PDF" = "Salá PDF ya sika";
@@ -107,8 +109,9 @@
 "Impossible d’ouvrir ce PDF." = "Impossible d’ouvrir ce PDF.";
 "Informations" = "Nsango";
 "Ko" = "Ko";
+"La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez." = "Compression elongi té. Fisyé ya ebandeli ebongwani té. Talá fisyé mpe meká lisusu.";
 "La limite de %@ n’a pas été atteinte." = "Tokoki kokita na ndelo ya %@ te.";
-"Langue" = "Lokótá";
+"Langue" = "Langue";
 "Le PDF respecte déjà la taille maximale. L’original est conservé." = "Kilo ya PDF eleki ndelo te. Fisyé ya ebandeli ebombami.";
 "Le contenu de ce QR Code sera transmis au service de signature, le temps de créer la carte." = "Le contenu de ce QR Code sera transmis au service de signature, le temps de créer la carte.";
 "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté." = "Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté.";
@@ -164,6 +167,7 @@
 "Partager" = "Kaba";
 "Partager ce fichier" = "Kaba fisyé oyo";
 "Partager le fichier" = "Kaba fisyé";
+"Partager le lien" = "Kaba lien";
 "Partager le texte" = "Kaba makomi";
 "Partager les fichiers" = "Kaba bafisyé";
 "Partager ou enregistrer" = "Kaba to batela";
@@ -173,7 +177,8 @@
 "Photo vers PDF" = "Foto na PDF";
 "Pictogramme" = "Elembo";
 "Pictogramme central" = "Pictogramme central";
-"Plein écran" = "Ekran mobimba";
+"Plein écran" = "Lakisá code QR na ngai";
+"Poids du PDF réduit" = "Kilo ya PDF ekiti";
 "Poids d’origine : %@" = "Kilo ya ebandeli: %@";
 "Pourquoi vos QR Codes n’expirent jamais" = "Mpo na nini bakode QR na yo esilaka te";
 "Pourquoi ça n’expire jamais" = "Pourquoi ça n’expire jamais";
@@ -210,7 +215,8 @@
 "Saisissez votre texte puis touchez la page." = "Saisissez votre texte puis touchez la page.";
 "Sauvegarde iCloud" = "Sauvegarde iCloud";
 "Sauvegarder" = "Bomba";
-"Scanner un document" = "Skana mokanda";
+"Scanner un code QR" = "Scanner code QR";
+"Scanner un document" = "Scanner mokanda";
 "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique." = "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.";
 "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte." = "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte.";
 "Signature impossible" = "Signature impossible";
@@ -232,7 +238,7 @@
 "Texte" = "Makomi";
 "Texte lu à partir du scan. Vérifie les erreurs avant de continuer." = "Texte lu à partir du scan. Vérifie les erreurs avant de continuer.";
 "Texte reconnu" = "Makomi oyo tozwaki";
-"Texte à ajouter" = "Makomi ya kobakisa";
+"Texte à ajouter" = "Komá texte";
 "Texte à modifier" = "Makomi ya kobongola";
 "Texte éditable DOCX" = "Makomi ya DOCX oyo okoki kobongola";
 "Titane" = "Titane";
@@ -258,7 +264,7 @@
 "Wi-Fi" = "Wi-Fi";
 "Widget sur l’écran verrouillé" = "Widget sur l’écran verrouillé";
 "Word vers PDF" = "Word na PDF";
-"https://exemple.com" = "https://example.com";
+"https://exemple.com" = "Tyá lien";
 "Économie : %@ · %@" = "Okitisi: %@ · %@";
 "Épingler" = "Kangisa";
 "Étoile" = "Monzoto";

@@ -26,10 +26,11 @@ jobs:
           cp -R QRPermanent/*.lproj "$pkg/"
           xcrun --sdk macosx swiftc QRPermanent/Utilities/AppLanguage.swift qa/localization_logic.swift -o "$RUNNER_TEMP/localization-logic"
           "$RUNNER_TEMP/localization-logic" "$pkg"
+      - name: Compile QR Permanent for iOS Simulator
+        run: xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/QRDerivedData" CODE_SIGNING_ALLOWED=NO
       - name: Verify Settings language picker, Arabic and Lingála, and persistence
+        timeout-minutes: 12
         run: |
           set -e
           device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; a=json.load(sys.stdin)["devices"]; print(next(d["udid"] for v in a.values() for d in v if d.get("isAvailable") and d["name"].startswith("iPhone 16")))')"
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:QRPermanentUITests/LanguageTests
+          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/QRDerivedData" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:QRPermanentUITests/LanguageTests

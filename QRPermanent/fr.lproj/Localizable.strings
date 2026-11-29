@@ -56,6 +56,7 @@
 "Compression en cours…" = "Compression en cours…";
 "Compression et pages" = "Compression et pages";
 "Compression forte · objectif −80 %" = "Compression forte · objectif −80 %";
+"Compression impossible" = "Compression impossible";
 "Compression recommandée" = "Compression recommandée";
 "Confidentialité" = "Confidentialité";
 "Contact" = "Contact";
@@ -66,6 +67,7 @@
 "Copie signée" = "Copie signée";
 "Copier" = "Copier";
 "Copier le contenu" = "Copier le contenu";
+"Copier le lien" = "Copier le lien";
 "Couleur %lld" = "Couleur %lld";
 "Créer la copie" = "Créer la copie";
 "Créer un nouveau PDF" = "Créer un nouveau PDF";
@@ -107,6 +109,7 @@
 "Impossible d’ouvrir ce PDF." = "Impossible d’ouvrir ce PDF.";
 "Informations" = "Informations";
 "Ko" = "Ko";
+"La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez." = "La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez.";
 "La limite de %@ n’a pas été atteinte." = "La limite de %@ n’a pas été atteinte.";
 "Langue" = "Langue";
 "Le PDF respecte déjà la taille maximale. L’original est conservé." = "Le PDF respecte déjà la taille maximale. L’original est conservé.";
@@ -164,6 +167,7 @@
 "Partager" = "Partager";
 "Partager ce fichier" = "Partager ce fichier";
 "Partager le fichier" = "Partager le fichier";
+"Partager le lien" = "Partager le lien";
 "Partager le texte" = "Partager le texte";
 "Partager les fichiers" = "Partager les fichiers";
 "Partager ou enregistrer" = "Partager ou enregistrer";
@@ -174,6 +178,7 @@
 "Pictogramme" = "Pictogramme";
 "Pictogramme central" = "Pictogramme central";
 "Plein écran" = "Plein écran";
+"Poids du PDF réduit" = "Poids du PDF réduit";
 "Poids d’origine : %@" = "Poids d’origine : %@";
 "Pourquoi vos QR Codes n’expirent jamais" = "Pourquoi vos QR Codes n’expirent jamais";
 "Pourquoi ça n’expire jamais" = "Pourquoi ça n’expire jamais";
@@ -210,6 +215,7 @@
 "Saisissez votre texte puis touchez la page." = "Saisissez votre texte puis touchez la page.";
 "Sauvegarde iCloud" = "Sauvegarde iCloud";
 "Sauvegarder" = "Sauvegarder";
+"Scanner un code QR" = "Scanner un code QR";
 "Scanner un document" = "Scanner un document";
 "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique." = "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.";
 "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte." = "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte.";

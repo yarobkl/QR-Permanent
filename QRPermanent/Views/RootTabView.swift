@@ -61,6 +61,7 @@ private struct PDFStudioView: View {
     @State private var processing = false
     @State private var result: URL?
     @State private var error: String?
+    @State private var compressionFailed = false
     var body: some View {
         NavigationStack {
             studioList
@@ -71,8 +72,8 @@ private struct PDFStudioView: View {
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
                 .quickLookPreview($documentPreview)
-                .alert("Impossible de traiter le document", isPresented: errorPresented) {
-                    Button("OK") { error = nil }
+                .alert(LocalizedStringKey(compressionFailed ? "Compression impossible" : "Impossible de traiter le document"), isPresented: errorPresented) {
+                    Button("OK") { error = nil; compressionFailed = false }
                 } message: {
                     Text(error ?? "")
                 }
@@ -80,7 +81,7 @@ private struct PDFStudioView: View {
     }
 
     private var errorPresented: Binding<Bool> {
-        Binding(get: { error != nil }, set: { if !$0 { error = nil } })
+        Binding(get: { error != nil }, set: { if !$0 { error = nil; compressionFailed = false } })
     }
 
     private var studioList: some View {
@@ -137,6 +138,7 @@ private struct PDFStudioView: View {
                     LabeledContent("Avant", value: pdfSize(compressionResult.originalBytes))
                     LabeledContent("Après", value: pdfSize(compressionResult.outputBytes))
                     if compressionResult.savedBytes > 0 {
+                        Text("Poids du PDF réduit").font(.subheadline.weight(.semibold))
                         Text("Économie : \(compressionResult.savedPercent) · \(pdfSize(compressionResult.savedBytes))")
                             .foregroundStyle(.green)
                     } else {
@@ -353,13 +355,16 @@ private struct PDFStudioView: View {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
                 if let result {
                     let sizes = AppLanguage.format("Avant : %@ · Après : %@", locale: locale, pdfSize(outcome.originalBytes), pdfSize(outcome.outputBytes))
-                    var details = outcome.savedBytes > 0 ? AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction : original conservé.", locale: locale)
-                    if outcome.alreadyWithinTarget { details = AppLanguage.text("Le fichier respecte déjà la limite. Original conservé.", locale: locale) }
+                    var details = outcome.savedBytes > 0 ? AppLanguage.text("Poids du PDF réduit", locale: locale) + "\n" + AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.", locale: locale)
+                    if outcome.alreadyWithinTarget { details = AppLanguage.text("Le PDF respecte déjà la taille maximale. L’original est conservé.", locale: locale) }
                     if outcome.missedTarget, let target { details += " " + AppLanguage.format("Limite de %@ non atteinte.", locale: locale, pdfSize(target)) }
                     openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", locale: locale), detail: sizes + "\n" + details)
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                self.error = studioError(error, locale: locale)
+                compressionFailed = true
+                self.error = AppLanguage.text("La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez.", locale: locale)
             }
         }
     }
@@ -927,15 +932,22 @@ private enum PDFCompressionEngine {
         let aimsForTarget = mode == 2 || mode == 3
         var best = aimsForTarget ? optimizedWithText(document, original: original) : original
         if aimsForTarget && best.count <= target { return best }
+        var firstRasterError: Error?
+        var hadValidRaster = false
         for (limit, q) in attempts {
             try Task.checkCancellation()
             let candidate: Data
             do { candidate = try rasterize(document, limit: limit, quality: q) }
             catch is CancellationError { throw CancellationError() }
-            catch { continue }
+            catch {
+                if firstRasterError == nil { firstRasterError = error }
+                continue
+            }
+            hadValidRaster = true
             if candidate.count < best.count { best = candidate }
-            if (mode == 2 || mode == 3) && best.count <= target { break }
+            if aimsForTarget && best.count <= target { break }
         }
+        if !hadValidRaster && best.count >= original.count, let firstRasterError { throw firstRasterError }
         return best
     }
 

@@ -56,6 +56,7 @@
 "Compression en cours…" = "جارٍ الضغط…";
 "Compression et pages" = "الضغط والصفحات";
 "Compression forte · objectif −80 %" = "ضغط قوي · خفض الحجم بنسبة ٨٠٪ مستهدف";
+"Compression impossible" = "تعذّر ضغط ملف PDF";
 "Compression recommandée" = "الضغط الموصى به";
 "Confidentialité" = "الخصوصية";
 "Contact" = "التواصل";
@@ -66,6 +67,7 @@
 "Copie signée" = "النسخة الموقّعة";
 "Copier" = "نسخ";
 "Copier le contenu" = "نسخ المحتوى";
+"Copier le lien" = "نسخ الرابط";
 "Couleur %lld" = "اللون %lld";
 "Créer la copie" = "إنشاء النسخة";
 "Créer un nouveau PDF" = "إنشاء ملف PDF جديد";
@@ -107,6 +109,7 @@
 "Impossible d’ouvrir ce PDF." = "تعذّر فتح ملف PDF هذا.";
 "Informations" = "المعلومات";
 "Ko" = "كيلوبايت";
+"La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez." = "فشل الضغط. لم يُعدّل ملف PDF الأصلي. تحقّق من الملف وحاول مرة أخرى.";
 "La limite de %@ n’a pas été atteinte." = "لم يتحقق الحد البالغ %@.";
 "Langue" = "اللغة";
 "Le PDF respecte déjà la taille maximale. L’original est conservé." = "حجم ملف PDF ضمن الحد بالفعل. تم الاحتفاظ بالأصل.";
@@ -164,6 +167,7 @@
 "Partager" = "مشاركة";
 "Partager ce fichier" = "مشاركة هذا الملف";
 "Partager le fichier" = "مشاركة الملف";
+"Partager le lien" = "مشاركة الرابط";
 "Partager le texte" = "مشاركة النص";
 "Partager les fichiers" = "مشاركة الملفات";
 "Partager ou enregistrer" = "مشاركة أو حفظ";
@@ -174,6 +178,7 @@
 "Pictogramme" = "الأيقونة";
 "Pictogramme central" = "الأيقونة الوسطى";
 "Plein écran" = "ملء الشاشة";
+"Poids du PDF réduit" = "تم تقليل حجم ملف PDF";
 "Poids d’origine : %@" = "الحجم الأصلي: %@";
 "Pourquoi vos QR Codes n’expirent jamais" = "لماذا لا تنتهي صلاحية رموز QR؟";
 "Pourquoi ça n’expire jamais" = "لماذا لا تنتهي صلاحية الرموز؟";
@@ -210,6 +215,7 @@
 "Saisissez votre texte puis touchez la page." = "اكتب النص ثم المس الصفحة.";
 "Sauvegarde iCloud" = "نسخة احتياطية على iCloud";
 "Sauvegarder" = "حفظ";
+"Scanner un code QR" = "مسح رمز QR";
 "Scanner un document" = "مسح مستند";
 "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique." = "قد تتحول الصفحات إلى صور عند الحاجة. قد تنخفض الجودة ويُفقد النص القابل للتحديد والروابط والنماذج. قد يؤدي الضغط إلى إبطال التوقيعات الرقمية.";
 "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte." = "إذا اخترت Apple Wallet، يُرسَل المحتوى اللازم مؤقتًا إلى خدمة التوقيع لإنشاء البطاقة.";

@@ -56,6 +56,7 @@
 "Compression en cours…" = "Comprimindo…";
 "Compression et pages" = "Compressão e páginas";
 "Compression forte · objectif −80 %" = "Compressão forte · meta de 80% de redução";
+"Compression impossible" = "Não foi possível comprimir o PDF";
 "Compression recommandée" = "Compressão recomendada";
 "Confidentialité" = "Privacidade";
 "Contact" = "Contato";
@@ -66,6 +67,7 @@
 "Copie signée" = "Cópia assinada";
 "Copier" = "Copiar";
 "Copier le contenu" = "Copiar conteúdo";
+"Copier le lien" = "Copiar link";
 "Couleur %lld" = "Cor %lld";
 "Créer la copie" = "Criar cópia";
 "Créer un nouveau PDF" = "Criar um novo PDF";
@@ -107,6 +109,7 @@
 "Impossible d’ouvrir ce PDF." = "Não foi possível abrir este PDF.";
 "Informations" = "Informações";
 "Ko" = "KB";
+"La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez." = "A compressão falhou. O PDF original não foi alterado. Verifique o arquivo e tente novamente.";
 "La limite de %@ n’a pas été atteinte." = "O limite de %@ não foi atingido.";
 "Langue" = "Idioma";
 "Le PDF respecte déjà la taille maximale. L’original est conservé." = "O PDF já está dentro do limite. O original foi mantido.";
@@ -164,6 +167,7 @@
 "Partager" = "Compartilhar";
 "Partager ce fichier" = "Compartilhar este arquivo";
 "Partager le fichier" = "Compartilhar o arquivo";
+"Partager le lien" = "Compartilhar link";
 "Partager le texte" = "Compartilhar texto";
 "Partager les fichiers" = "Compartilhar arquivos";
 "Partager ou enregistrer" = "Compartilhar ou salvar";
@@ -174,6 +178,7 @@
 "Pictogramme" = "Ícone";
 "Pictogramme central" = "Ícone central";
 "Plein écran" = "Tela cheia";
+"Poids du PDF réduit" = "Tamanho do PDF reduzido";
 "Poids d’origine : %@" = "Tamanho original: %@";
 "Pourquoi vos QR Codes n’expirent jamais" = "Por que seus códigos QR nunca expiram";
 "Pourquoi ça n’expire jamais" = "Por que os códigos não expiram";
@@ -210,6 +215,7 @@
 "Saisissez votre texte puis touchez la page." = "Digite o texto e depois toque na página.";
 "Sauvegarde iCloud" = "Backup do iCloud";
 "Sauvegarder" = "Salvar";
+"Scanner un code QR" = "Ler código QR";
 "Scanner un document" = "Digitalizar um documento";
 "Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique." = "Se necessário, as páginas podem virar imagens. A qualidade pode cair e textos selecionáveis, links e formulários podem ser perdidos. A compressão pode invalidar assinaturas digitais.";
 "Si vous choisissez Apple Wallet, le contenu nécessaire est transmis temporairement au service de signature afin de créer la carte." = "Se você escolher o Apple Wallet, o conteúdo necessário será enviado temporariamente ao serviço de assinatura para criar o passe.";

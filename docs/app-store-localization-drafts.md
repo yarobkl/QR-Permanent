@@ -4,37 +4,52 @@ Il s’agit de textes à relire, pas d’une mise à jour de la fiche ni des ter
 
 ## Français (fr-FR)
 
-**Nom** : QR Permanent  
-**Sous-titre** : Créez des QR et gérez vos PDF  
-**Description** : Créez des codes QR pour vos liens, vos réseaux Wi-Fi ou vos cartes de visite. Vos informations sont encodées dans le QR lui-même, sans lien de redirection intermédiaire. Le code reste lisible, mais sa destination doit toujours être active si c’est un lien.  
+**Nom** : QR Permanent
+
+**Sous-titre** : Créez des QR et gérez vos PDF
+
+**Description** : Créez des codes QR pour vos liens, vos réseaux Wi-Fi ou vos cartes de visite. Vos informations sont encodées dans le QR lui-même, sans lien de redirection intermédiaire. Le code reste lisible, mais sa destination doit toujours être active si c’est un lien.
+
 Le Studio PDF permet de numériser des documents, fusionner des PDF, extraire des pages et réduire le poids d'un fichier. Prévisualisez le résultat avant de le partager.
 
 ## English (US: en-US; UK: en-GB)
 
-**Name**: QR Permanent  
-**Subtitle**: Create QR Codes & Manage PDFs  
-**Description**: Create QR codes for links, Wi-Fi networks, and contact cards. Your information is encoded in the QR code itself, without a redirect link. The code remains readable, but the original destination must stay available if it is a link.  
+**Name**: QR Permanent
+
+**Subtitle**: Create QR Codes & Manage PDFs
+
+**Description**: Create QR codes for links, Wi-Fi networks, and contact cards. Your information is encoded in the QR code itself, without a redirect link. The code remains readable, but the original destination must stay available if it is a link.
+
 Use PDF Studio to scan documents, merge PDFs, extract pages, and reduce file size. Preview your result before sharing it.
 
 ## Español (España: es-ES; México: es-MX)
 
-**Nombre**: QR Permanent  
-**Subtítulo**: Crea códigos QR y gestiona PDF  
-**Descripción**: Crea códigos QR para enlaces, redes Wi-Fi y tarjetas de contacto. Los datos están en el propio código QR, sin un enlace intermedio de redirección. Si el código contiene un enlace, su destino debe seguir disponible.  
+**Nombre**: QR Permanent
+
+**Subtítulo**: Crea códigos QR y gestiona PDF
+
+**Descripción**: Crea códigos QR para enlaces, redes Wi-Fi y tarjetas de contacto. Los datos están en el propio código QR, sin un enlace intermedio de redirección. Si el código contiene un enlace, su destino debe seguir disponible.
+
 En Estudio PDF puedes escanear documentos, combinar PDF, extraer páginas y reducir el tamaño de los archivos. Revisa el resultado antes de compartirlo.
 
 ## Português (Brasil: pt-BR)
 
-**Nome**: QR Permanent  
-**Subtítulo**: Crie códigos QR e gerencie PDF  
-**Descrição**: Crie códigos QR para links, redes Wi-Fi e cartões de contato. Os dados ficam no próprio código QR, sem um link intermediário de redirecionamento. Se o código contiver um link, o destino precisa continuar disponível.  
+**Nome**: QR Permanent
+
+**Subtítulo**: Crie códigos QR e gerencie PDF
+
+**Descrição**: Crie códigos QR para links, redes Wi-Fi e cartões de contato. Os dados ficam no próprio código QR, sem um link intermediário de redirecionamento. Se o código contiver um link, o destino precisa continuar disponível.
+
 No Estúdio PDF, você pode digitalizar documentos, mesclar PDFs, extrair páginas e reduzir o tamanho dos arquivos. Veja o resultado antes de compartilhar.
 
 ## العربية (ar-SA)
 
-**الاسم**: QR Permanent  
-**العنوان الفرعي**: أنشئ رموز QR وأدر ملفات PDF  
-**الوصف**: أنشئ رموز QR للروابط وشبكات Wi-Fi وبطاقات الاتصال. تُخزَّن المعلومات داخل رمز QR نفسه دون رابط وسيط لإعادة التوجيه. إذا احتوى الرمز على رابط، فيجب أن تظل وجهته متاحة.  
+**الاسم**: QR Permanent
+
+**العنوان الفرعي**: أنشئ رموز QR وأدر ملفات PDF
+
+**الوصف**: أنشئ رموز QR للروابط وشبكات Wi-Fi وبطاقات الاتصال. تُخزَّن المعلومات داخل رمز QR نفسه دون رابط وسيط لإعادة التوجيه. إذا احتوى الرمز على رابط، فيجب أن تظل وجهته متاحة.
+
 يتيح لك استوديو PDF مسح المستندات ضوئيًا ودمج ملفات PDF واستخراج الصفحات وتقليل حجم الملفات. عاين النتيجة قبل مشاركتها.
 
 ## Ordre proposé et couverture

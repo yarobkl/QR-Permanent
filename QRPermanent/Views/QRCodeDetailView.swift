@@ -39,7 +39,7 @@ struct QRCodeDetailView: View {
                     Button {
                         UIPasteboard.general.string = code.payload
                     } label: {
-                        Label("Copier le contenu", systemImage: "doc.on.doc")
+                        Label(LocalizedStringKey(code.type == .link ? "Copier le lien" : "Copier le contenu"), systemImage: "doc.on.doc")
                     }
                     .font(.subheadline)
                 }

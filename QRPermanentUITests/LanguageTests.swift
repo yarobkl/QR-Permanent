@@ -15,7 +15,7 @@ final class LanguageTests: XCTestCase {
             ("pt-BR", "Português (Brasil)", "Idioma"),
             ("ar", "العربية", "اللغة"),
             ("fr", "Français", "Langue"),
-            ("ln", "Lingála", "Lokótá")
+            ("ln", "Lingála", "Langue")
         ] {
             select(code, title: endonym, app: app)
             assertTitle(title, app: app)
@@ -24,7 +24,8 @@ final class LanguageTests: XCTestCase {
         app.terminate()
         app.launch()
         openLanguages(app, labels: ["Bobongisi"])
-        assertTitle("Lokótá", app: app)
+        assertTitle("Langue", app: app)
+        XCTAssertTrue(app.staticTexts["Landa lokótá ya iPhone"].waitForExistence(timeout: 5))
         select("system", title: "Landa lokótá ya iPhone", app: app)
         assertTitle("Language", app: app)
     }

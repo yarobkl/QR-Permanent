@@ -28,9 +28,28 @@ enum LocalizationLogicTests {
         assert(AppLanguage.text("Traitement impossible", locale: ln, bundle: bundle) == "Traitement impossible")
         assert(AppLanguage.text("Rechercher un code", locale: ln, bundle: bundle) == "Luka")
         assert(AppLanguage.text("Choisir un PDF", locale: ln, bundle: bundle) == "Poná PDF")
-        assert(AppLanguage.text("Scanner un document", locale: ln, bundle: bundle) == "Skana mokanda")
+        assert(AppLanguage.text("Scanner un document", locale: ln, bundle: bundle) == "Scanner mokanda")
         assert(AppLanguage.text("Signer un document", locale: ln, bundle: bundle) == "Tya sinyatire")
         assert(AppLanguage.text("Réduire le poids d’un PDF", locale: ln, bundle: bundle) == "Kitisa kilo ya PDF")
+        assert(AppLanguage.text("Langue", locale: ln, bundle: bundle) == "Langue")
+        assert(AppLanguage.text("Scanner un code QR", locale: ln, bundle: bundle) == "Scanner code QR")
+        assert(AppLanguage.text("Copier le lien", locale: ln, bundle: bundle) == "Copier lien")
+        assert(AppLanguage.text("Partager le lien", locale: ln, bundle: bundle) == "Kaba lien")
+        assert(AppLanguage.text("Texte à ajouter", locale: ln, bundle: bundle) == "Komá texte")
+        assert(AppLanguage.text("https://exemple.com", locale: ln, bundle: bundle) == "Tyá lien")
+        assert(AppLanguage.text("Plein écran", locale: ln, bundle: bundle) == "Lakisá code QR na ngai")
+        assert(AppLanguage.text("Compression en cours…", locale: ln, bundle: bundle) == "Tozali kokitisa kilo ya PDF")
+        assert(AppLanguage.text("Poids du PDF réduit", locale: ln, bundle: bundle) == "Kilo ya PDF ekiti")
+        assert(AppLanguage.text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.", locale: ln, bundle: bundle) == "Kilo ya PDF ekiti té. Compression ebimisi fisyé ya kilo moke té. Tobateli fisyé ya ebandeli.")
+        for language in ["fr", "en", "es", "pt-BR", "ar", "ln"] {
+            let locale = Locale(identifier: language)
+            let reasons = [
+                "Le PDF respecte déjà la taille maximale. L’original est conservé.",
+                "Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.",
+                "La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez."
+            ].map { AppLanguage.text($0, locale: locale, bundle: bundle) }
+            assert(Set(reasons).count == 3, "Distinct compression outcomes for \(language)")
+        }
         print("LOCALIZATION_LOGIC_OK")
     }
 }
