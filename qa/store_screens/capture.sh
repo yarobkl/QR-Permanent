@@ -8,9 +8,9 @@ bundle=com.yaroconsulting.qrpermanent
 [ -n "$app" ]
 xcrun simctl ui "$device" appearance light
 if [ "$platform" = iphone-6-9 ]; then
-  xcrun simctl status_bar "$device" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+  xcrun simctl status_bar "$device" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
 else
-  xcrun simctl status_bar "$device" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+  xcrun simctl status_bar "$device" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState discharging --batteryLevel 100
 fi
 xcrun simctl install "$device" "$app"
 container="$(xcrun simctl get_app_container "$device" "$bundle" data)"
@@ -57,3 +57,23 @@ PY
         python3 qa/store_screens/check_png.py "$file" "$expected" | tee -a "output/$platform/verified.txt"
     done
 done
+python3 - "output/$platform" <<'PY'
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+import base64, sys
+root=Path(sys.argv[1]); thumb_w,thumb_h=132,282
+sheet=Image.new("RGB",(5*thumb_w+6*14,2*(thumb_h+30)+18),"#e8edf4")
+draw=ImageDraw.Draw(sheet)
+for row,locale in enumerate(("fr","en")):
+    for col,path in enumerate(sorted((root/locale).glob("*.png"))):
+        im=Image.open(path).convert("RGB")
+        im.thumbnail((thumb_w,thumb_h),Image.Resampling.LANCZOS)
+        x=14+col*(thumb_w+14);y=12+row*(thumb_h+30)
+        sheet.paste(im,(x+(thumb_w-im.width)//2,y))
+        draw.text((x+4,y+thumb_h+3),f"{locale.upper()} · {path.stem}",fill="#1a2946")
+path=root/"contact-sheet.jpg"
+sheet.save(path,"JPEG",quality=76,optimize=True)
+data=base64.b64encode(path.read_bytes()).decode()
+for i in range(0,len(data),2200):
+    print(f"QR_CONTACT_{i//2200:03d}: {data[i:i+2200]}")
+PY
