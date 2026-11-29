@@ -325,7 +325,7 @@ private struct PDFStudioView: View {
                 return
             }
             if !merging && !extracting {
-                let data = try StudioConversionEngine.read([first], remaining: 50_000_000)
+                let data = try StudioConversionEngine.read(first, remaining: 50_000_000)
                 _ = try StudioConversionEngine.pdf(data)
                 let title = first.deletingPathExtension().lastPathComponent
                 let copy = try StudioConversionEngine.export(data, ext: "pdf", name: title.isEmpty ? "Document" : title)
