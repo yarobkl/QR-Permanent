@@ -3,7 +3,7 @@ name: iOS Build
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/qr-permanent-2.0]
+    branches: [main, feature/qr-permanent-2.0, feature/document-qr-prototype]
   pull_request:
     branches: [main]
 

@@ -45,6 +45,7 @@ private struct PDFStudioView: View {
     @State private var documentPreview: URL?
     @State private var openedPDF: StudioOpenedPDF?
     @State private var scannedPDF: StudioOpenedPDF?
+    @State private var documentQRSharing = false
     @State private var quality = 0.65
     @State private var compressionMode = 0
     @State private var targetKB = 1000
@@ -60,6 +61,7 @@ private struct PDFStudioView: View {
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
+                .sheet(isPresented: $documentQRSharing) { DocumentQRView() }
                 .quickLookPreview($documentPreview)
                 .alert("Impossible de traiter le document", isPresented: errorPresented) {
                     Button("OK") { error = nil }
@@ -115,6 +117,9 @@ private struct PDFStudioView: View {
             }
             Button(action: choosePDFForCompression) {
                 tool("Réduire le poids d’un PDF", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
+            }
+            Button { documentQRSharing = true } label: {
+                tool("Document par QR", "Partager un PDF pendant 15 jours", "qrcode")
             }
         }
     }
