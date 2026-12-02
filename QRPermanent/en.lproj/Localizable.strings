@@ -280,3 +280,13 @@
 "Économie : %@ · %@" = "Saved: %@ · %@";
 "Épingler" = "Pin";
 "Étoile" = "Star";
+
+/* QR Permanent 2.1 */
+"Nom du QR" = "QR name";
+"Le contenu du QR ne change pas. Pour actualiser une carte déjà dans Wallet, ajoutez-la de nouveau." = "The QR content stays the same. Add an existing Wallet pass again to update its name.";
+"Impossible d’enregistrer le nom." = "Couldn't save the name.";
+"Vérifier le contenu du QR" = "Review QR content";
+"Contenu du QR" = "QR content";
+"Le nom affiché sur la carte sera également transmis." = "The name shown on the pass will also be sent.";
+"Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "Tap a page to sign. Drag the signature to move it and pinch it to resize.";
+"Comparer la compression" = "Compare compression";

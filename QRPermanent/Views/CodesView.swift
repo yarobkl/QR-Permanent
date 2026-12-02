@@ -14,6 +14,7 @@ struct CodesView: View {
     @State private var customizingCode: QRCodeItem?
     @State private var fullScreenCode: QRCodeItem?
     @State private var reversedID: UUID?
+    @State private var renamingCode: QRCodeItem?
     @State private var selectedCode: QRCodeItem?
 
     private var filteredCodes: [QRCodeItem] {
@@ -45,6 +46,7 @@ struct CodesView: View {
                 }.accessibilityLabel(Text(LocalizedStringKey(walletStacked ? "Afficher la liste" : "Afficher le portefeuille")))
             } }
             .searchable(text: $searchText, prompt: "Rechercher un code")
+            .sheet(item: $renamingCode) { QRRenameSheet(code: $0) }
             .sheet(item: $selectedCode) { code in QRCodeDetailView(code: code) }
             .sheet(item: $customizingCode) { code in
                 WalletCustomizationView(
@@ -96,6 +98,7 @@ struct CodesView: View {
                             .accessibilityValue(Text(LocalizedStringKey(expanded ? (reversed ? "Verso" : "Recto") : "Carte empilée")))
                             .accessibilityAddTraits(expanded ? .isSelected : [])
                             .contextMenu {
+                                Button("Renommer", systemImage: "pencil") { renamingCode = code }
                                 Button("Détails", systemImage: "info.circle") { selectedCode = code }
                                 Button("Personnaliser", systemImage: "paintbrush") { customizingCode = code }
                                 Menu("Finition de la carte") {
@@ -116,7 +119,7 @@ struct CodesView: View {
                                 }
                                 .font(.subheadline)
                                 .buttonStyle(.bordered)
-                                WalletAction(serial: code.id, payload: code.payload, category: code.type)
+                                WalletAction(serial: code.id, payload: code.payload, category: code.type, title: code.title)
                                     .padding(.bottom, 30)
                             }
                         }
@@ -257,6 +260,7 @@ struct CodesView: View {
                     }
                     .tint(.yellow)
                 }
+                .contextMenu { Button("Renommer", systemImage: "pencil") { renamingCode = code } }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         modelContext.delete(code)
@@ -424,5 +428,55 @@ private struct WalletCustomizationView: View {
         case "Vert": return [Color(red: 0.1, green: 0.48, blue: 0.38), Color(red: 0.03, green: 0.2, blue: 0.16)]
         default: return [.blue, Color(red: 0.03, green: 0.15, blue: 0.35)]
         }
+    }
+}
+
+struct QRRenameSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @FocusState private var focused: Bool
+    @State private var draft: String
+    @State private var failed = false
+    let code: QRCodeItem
+
+    init(code: QRCodeItem) {
+        self.code = code
+        _draft = State(initialValue: code.title)
+    }
+
+    private var name: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Nom du QR", text: $draft)
+                    .focused($focused)
+                    .accessibilityIdentifier("qr-rename-input")
+                    .submitLabel(.done).onSubmit(save)
+                Text("Le contenu du QR ne change pas. Pour actualiser une carte déjà dans Wallet, ajoutez-la de nouveau.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if failed { Text("Impossible d’enregistrer le nom.").foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Renommer")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer", action: save).disabled(name.isEmpty || name.count > 80)
+                        .accessibilityIdentifier("qr-rename-save")
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        guard !name.isEmpty, name.count <= 80 else { return }
+        guard name != code.title else { dismiss(); return }
+        let previous = code.title
+        let date = code.updatedAt
+        code.title = name
+        code.updatedAt = .now
+        do { try context.save(); dismiss() }
+        catch { code.title = previous; code.updatedAt = date; failed = true }
     }
 }

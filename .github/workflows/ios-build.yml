@@ -3,7 +3,7 @@ name: iOS Build
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/qr-permanent-2.0]
+    branches: [main, feature/qr-permanent-2.0, feature/qr-permanent-2.1]
   pull_request:
     branches: [main]
 
@@ -35,3 +35,5 @@ jobs:
           python3 -m py_compile wallet_service/app.py
           python3 -m venv .venv
           .venv/bin/python -m pip install --disable-pip-version-check -r wallet_service/requirements.txt
+          .venv/bin/python -m unittest qa.wallet_21_test
+          .venv/bin/python qa/validate_localization.py

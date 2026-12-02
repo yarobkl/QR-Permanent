@@ -87,11 +87,18 @@ def parse_request(body):
     finish = req.get("finish", "blue")
     if not isinstance(finish, str) or finish not in PASS_PALETTES:
         raise ValueError("Unsupported finish")
+    title = req.get("title")
+    if title is not None:
+        if not isinstance(title, str) or len(title.encode("utf-8")) > 2048:
+            raise ValueError("Invalid title")
+        title = " ".join(title.split())[:80]
+        if any(ord(c) < 32 or ord(c) == 127 for c in title):
+            raise ValueError("Invalid title")
     return serial, {"format": "PKBarcodeFormatQR", "message": message,
-                    "messageEncoding": encoding}, finish
+                    "messageEncoding": encoding}, finish, title
 
 
-def pass_assets(serial, barcode, finish, pass_id, team):
+def pass_assets(serial, barcode, finish, pass_id, team, title=None):
     background, label, _ = PASS_PALETTES[finish]
     document = {"formatVersion": 1, "organizationName": "QR Permanent",
                 "description": "QR Code permanent", "logoText": "QR Permanent",
@@ -99,8 +106,13 @@ def pass_assets(serial, barcode, finish, pass_id, team):
                 "teamIdentifier": team, "backgroundColor": background,
                 "foregroundColor": "rgb(255,255,255)", "labelColor": label,
                 "generic": {"primaryFields": [{"key": "code", "label": "QR PERMANENT",
-                                                  "value": "Votre QR Code"}]},
+                                                  "value": title or "Votre QR Code"}]},
                 "barcodes": [barcode]}
+    # Older installs omit title and continue receiving the unchanged Generic pass.
+    # Wallet chooses the presentation and barcode size; the QR payload never changes.
+    if title is not None:
+        document["posterGeneric"] = {"primaryFields": [
+            {"key": "code", "label": "QR PERMANENT", "value": title or "Votre QR Code"}]}
     files = {"pass.json": encode(document), "icon.png": icon(1),
              "icon@2x.png": icon(2), "icon@3x.png": icon(3)}
     for scale, suffix in ((1, ""), (2, "@2x"), (3, "@3x")):
@@ -108,12 +120,12 @@ def pass_assets(serial, barcode, finish, pass_id, team):
     return files
 
 
-def make_pass(serial, barcode, finish):
+def make_pass(serial, barcode, finish, title=None):
     key, cert, issuer, pass_id, team = identity()
     now = datetime.now(timezone.utc)
     if any(not (c.not_valid_before_utc <= now <= c.not_valid_after_utc) for c in (cert, issuer)):
         raise ValueError("Certificate expired or not yet valid")
-    files = pass_assets(serial, barcode, finish, pass_id, team)
+    files = pass_assets(serial, barcode, finish, pass_id, team, title)
     manifest = encode({name: hashlib.sha1(data).hexdigest() for name, data in files.items()})
     files["manifest.json"] = manifest
     files["signature"] = (pkcs7.PKCS7SignatureBuilder().set_data(manifest)
@@ -180,11 +192,11 @@ def application(env, start_response):
             return error("413 Payload Too Large", "PAYLOAD_TOO_LARGE")
         if length <= 0:
             raise ValueError()
-        serial, barcode, finish = parse_request(env["wsgi.input"].read(length))
+        serial, barcode, finish, title = parse_request(env["wsgi.input"].read(length))
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return error("400 Bad Request", "INVALID_PAYLOAD")
     try:
-        data = make_pass(serial, barcode, finish)
+        data = make_pass(serial, barcode, finish, title)
     except Exception:
         return error("503 Service Unavailable", "SIGNING_SERVICE_UNAVAILABLE")
     return reply("200 OK", data, "application/vnd.apple.pkpass",

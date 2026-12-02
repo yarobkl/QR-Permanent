@@ -5,6 +5,8 @@ import PassKit
 struct QRCodeDetailView: View {
     let code: QRCodeItem
     @Environment(\.dismiss) private var dismiss
+    @State private var renaming = false
+    @State private var showContent = false
     @State private var previousBrightness = UIScreen.main.brightness
 
     private var image: UIImage? { code.imageData.flatMap { UIImage(data: $0) } }
@@ -25,7 +27,10 @@ struct QRCodeDetailView: View {
                         Text(code.title).font(.headline)
                         Text(code.type.shortTitle).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    WalletAction(serial: code.id, payload: code.payload, category: code.type)
+                    WalletAction(serial: code.id, payload: code.payload, category: code.type, title: code.title)
+                    Button("Vérifier le contenu du QR", systemImage: "checkmark.viewfinder") { showContent = true }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("qr-review-payload")
                     if let data = code.imageData, let image {
                         HStack(spacing: 14) {
                             ShareLink(item: QRCodeExport(data: data), preview: SharePreview(code.title, image: Image(uiImage: image))) {
@@ -48,7 +53,25 @@ struct QRCodeDetailView: View {
             .background(Color(uiColor: .systemBackground))
             .navigationTitle(code.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } } }
+             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Renommer", systemImage: "pencil") { renaming = true }
+                        .accessibilityIdentifier("qr-rename")
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Fermer") { dismiss() } }
+            }
+            .sheet(isPresented: $renaming) { QRRenameSheet(code: code) }
+            .sheet(isPresented: $showContent) {
+                NavigationStack {
+                    ScrollView {
+                        Text(verbatim: code.payload).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                    .navigationTitle("Contenu du QR")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showContent = false } } }
+                }
+            }
             .onAppear {
                 previousBrightness = UIScreen.main.brightness
                 UIScreen.main.brightness = 1
@@ -145,6 +168,7 @@ struct WalletAction: View {
     let serial: UUID
     let payload: String
     let category: QRCodeType
+    let title: String
     @AppStorage("walletCardFinishes") private var finishesJSON = ""
     @State private var showingConsent = false
     @State private var busy = false
@@ -185,7 +209,10 @@ struct WalletAction: View {
             Button("Ajouter à Apple Wallet") { Task { await prepare() } }
             Button("Annuler", role: .cancel) {}
         } message: {
-            Text(notice)
+            VStack {
+                Text(notice)
+                Text("Le nom affiché sur la carte sera également transmis.")
+            }
         }
         .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
     }
@@ -206,7 +233,7 @@ struct WalletAction: View {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let finish = WalletPassFinish.resolve(serial: serial, finishesJSON: finishesJSON, isWiFi: category == .wifi)
-            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish))
+            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish, title: title))
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   response.mimeType == "application/vnd.apple.pkpass" else { throw URLError(.badServerResponse) }

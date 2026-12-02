@@ -44,6 +44,8 @@ private struct PDFStudioView: View {
     @State private var lastPage = 1
     @State private var pendingPDF: PendingPDF?
     @State private var compressionResult: CompressionResult?
+    @State private var compressionComparison: StudioCompressionComparison?
+    @State private var comparisonInput: URL?
     @State private var documentPreview: URL?
     @State private var openedPDF: StudioOpenedPDF?
     @State private var scannedPDF: StudioOpenedPDF?
@@ -72,6 +74,9 @@ private struct PDFStudioView: View {
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
+                .sheet(item: $compressionComparison, onDismiss: cleanComparisonInput) {
+                    StudioCompressionCompareView(comparison: $0)
+                }
                 .quickLookPreview($documentPreview)
                 .alert(LocalizedStringKey(compressionFailed ? "Compression impossible" : "Impossible de traiter le document"), isPresented: errorPresented) {
                     Button("OK") { error = nil; compressionFailed = false }
@@ -334,6 +339,12 @@ private struct PDFStudioView: View {
         pendingPDF = nil
     }
 
+    private func cleanComparisonInput() {
+        guard let comparisonInput else { return }
+        try? FileManager.default.removeItem(at: comparisonInput.deletingLastPathComponent())
+        self.comparisonInput = nil
+    }
+
     private func startCompression() {
         guard let pendingPDF, !processing else { return }
         let input = pendingPDF.url
@@ -353,13 +364,17 @@ private struct PDFStudioView: View {
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
                                                 targetBytes: target)
                 compressionResult = outcome
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { discardPendingPDF() }
                 if let result {
                     let sizes = AppLanguage.format("Avant : %@ · Après : %@", locale: locale, pdfSize(outcome.originalBytes), pdfSize(outcome.outputBytes))
                     var details = outcome.savedBytes > 0 ? AppLanguage.text("Poids du PDF réduit", locale: locale) + "\n" + AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.", locale: locale)
                     if outcome.alreadyWithinTarget { details = AppLanguage.text("Le PDF respecte déjà la taille maximale. L’original est conservé.", locale: locale) }
                     if outcome.missedTarget, let target { details += " " + AppLanguage.format("Limite de %@ non atteinte.", locale: locale, pdfSize(target)) }
-                    openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", locale: locale), detail: sizes + "\n" + details)
+                    cleanComparisonInput()
+                    comparisonInput = input
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { self.pendingPDF = nil }
+                    compressionComparison = StudioCompressionComparison(original: input, output: result,
+                        title: AppLanguage.text(outcome.savedBytes > 0 ? "PDF compressé" : "PDF conservé", locale: locale),
+                        detail: sizes + "\n" + details)
                 }
             } catch is CancellationError {
                 return
@@ -483,6 +498,83 @@ private struct PDFStudioView: View {
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         result = url
         compressionResult = nil
+    }
+}
+
+private struct StudioCompressionComparison: Identifiable {
+    let original: URL
+    let output: URL
+    let title: String
+    let detail: String
+    var id: URL { output }
+}
+
+private struct StudioCompressionCompareView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var after = true
+    @State private var page = 0
+    private let original: PDFDocument?
+    private let output: PDFDocument?
+    let comparison: StudioCompressionComparison
+
+    init(comparison: StudioCompressionComparison) {
+        self.comparison = comparison
+        original = PDFDocument(url: comparison.original)
+        output = PDFDocument(url: comparison.output)
+    }
+
+    private var pageCount: Int { min(original?.pageCount ?? 0, output?.pageCount ?? 0) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                Text(verbatim: comparison.detail)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                Picker("Comparer la compression", selection: $after) {
+                    Text("Avant").tag(false)
+                    Text("Après").tag(true)
+                }
+                .pickerStyle(.segmented).padding(.horizontal)
+                .accessibilityIdentifier("qr-compression-compare")
+                if let document = after ? output : original, pageCount > 0 {
+                    Stepper(value: $page, in: 0...(pageCount - 1)) {
+                        Text("Page \(page + 1) sur \(pageCount)")
+                    }.padding(.horizontal)
+                    StudioCompressionPage(document: document, page: page)
+                } else {
+                    ContentUnavailableView("Impossible de traiter le document", systemImage: "doc")
+                }
+                StudioLibrarySaveButton(urls: [comparison.output]).padding(.bottom)
+            }
+            .navigationTitle(comparison.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: comparison.output) {
+                        Label("Partager le fichier", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct StudioCompressionPage: UIViewRepresentable {
+    let document: PDFDocument
+    let page: Int
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePage
+        view.autoScales = true
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document !== document {
+            view.document = document
+            view.autoScales = true
+        }
+        if let target = document.page(at: page), view.currentPage !== target { view.go(to: target) }
     }
 }
 
@@ -1232,6 +1324,7 @@ private struct StudioSignatureView: View {
     @State private var document: PDFDocument?
     @State private var drawing = PKDrawing()
     @State private var placed: PDFAnnotation?
+    @State private var placements: [PDFAnnotation] = []
     @State private var output: URL?
     @State private var signedPreview: StudioOpenedPDF?
     @State private var signatureScale = 1.0
@@ -1254,26 +1347,32 @@ private struct StudioSignatureView: View {
                             .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
                         Button("Effacer le tracé", systemImage: "eraser") {
                             drawing = PKDrawing()
-                            removePlacement()
                         }
                         Text("2. Placez et déplacez votre signature").font(.headline)
-                        StudioSignaturePDFView(document: document, drawing: drawing, placement: placed) { annotation, page in
-                            removePlacement()
+                        StudioSignaturePDFView(document: document, drawing: drawing, placements: placements,
+                                               onPlace: { annotation, page in
                             page.addAnnotation(annotation)
-                            baseSignatureSize = annotation.bounds.size
-                            signatureScale = 1
-                            placed = annotation
-                        } onMove: {
+                            placements.append(annotation)
+                            select(annotation)
                             output = nil
-                        }
+                        }, onSelect: { annotation in
+                            if placed !== annotation { select(annotation) }
+                            return signatureScale
+                        }, onScale: { scale in
+                            signatureScale = min(max(scale, 0.3), 3)
+                            if let placed { resizeSignature(placed, scale: signatureScale) }
+                        }, onMove: { output = nil })
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Text("Touchez une page, puis faites glisser la signature. Utilisez le curseur pour changer sa taille sans modifier le zoom du document.")
+                        Text("Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille.")
                             .font(.caption).foregroundStyle(.secondary)
-                        if let placed {
+                        if placed != nil {
                             VStack(alignment: .leading, spacing: 8) {
-                                Slider(value: $signatureScale, in: 0.3...3, step: 0.05) {
+                                Slider(value: Binding(get: { signatureScale }, set: { scale in
+                                    signatureScale = scale
+                                    if let selected = self.placed { resizeSignature(selected, scale: scale) }
+                                }), in: 0.3...3, step: 0.05) {
                                     Text("Taille de la signature")
                                 } minimumValueLabel: {
                                     Image(systemName: "minus")
@@ -1281,7 +1380,6 @@ private struct StudioSignatureView: View {
                                     Image(systemName: "plus")
                                 }
                                 .accessibilityValue("\(Int(signatureScale * 100)) %")
-                                .onChange(of: signatureScale) { _, scale in resizeSignature(placed, scale: scale) }
                                 Button("Retirer la signature du PDF", systemImage: "trash", role: .destructive) {
                                     removePlacement()
                                 }
@@ -1302,7 +1400,7 @@ private struct StudioSignatureView: View {
                 if document != nil {
                     Button("Créer une copie signée", systemImage: "checkmark.seal", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
-                        .disabled(placed == nil)
+                        .disabled(placements.isEmpty)
                         .frame(maxWidth: .infinity)
                         .padding(12)
                         .background(.regularMaterial)
@@ -1313,7 +1411,7 @@ private struct StudioSignatureView: View {
                 do {
                     let data = try StudioConversionEngine.read(response.get(), remaining: 50_000_000)
                     let imported = try StudioConversionEngine.pdf(data)
-                    removePlacement()
+                    clearPlacements()
                     document = imported
                     drawing = PKDrawing()
                 } catch { self.error = studioError(error, locale: locale) }
@@ -1323,11 +1421,27 @@ private struct StudioSignatureView: View {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
         }
-        .onChange(of: drawing) { _, _ in removePlacement() }
+    }
+
+    private func select(_ annotation: PDFAnnotation) {
+        placed = annotation
+        baseSignatureSize = annotation.bounds.size
+        signatureScale = 1
     }
 
     private func removePlacement() {
-        if let placed { placed.page?.removeAnnotation(placed) }
+        guard let placed else { return }
+        placed.page?.removeAnnotation(placed)
+        placements.removeAll { $0 === placed }
+        self.placed = nil
+        baseSignatureSize = nil
+        signatureScale = 1
+        output = nil
+    }
+
+    private func clearPlacements() {
+        for annotation in placements { annotation.page?.removeAnnotation(annotation) }
+        placements.removeAll()
         placed = nil
         baseSignatureSize = nil
         signatureScale = 1
@@ -1336,7 +1450,7 @@ private struct StudioSignatureView: View {
 
     private func exportSignedCopy() {
         do {
-            guard let document, placed != nil, let data = document.dataRepresentation() else {
+            guard let document, !placements.isEmpty, let data = document.dataRepresentation() else {
                 throw CocoaError(.fileWriteUnknown)
             }
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
@@ -1373,6 +1487,7 @@ private struct StudioSignatureView: View {
         guard replacement.paths?.isEmpty == false else { return }
         page.removeAnnotation(annotation)
         page.addAnnotation(replacement)
+        if let index = placements.firstIndex(where: { $0 === annotation }) { placements[index] = replacement }
         placed = replacement
         output = nil
     }
@@ -1407,8 +1522,10 @@ private struct StudioSignatureCanvas: UIViewRepresentable {
 private struct StudioSignaturePDFView: UIViewRepresentable {
     let document: PDFDocument
     let drawing: PKDrawing
-    let placement: PDFAnnotation?
+    let placements: [PDFAnnotation]
     let onPlace: (PDFAnnotation, PDFPage) -> Void
+    let onSelect: (PDFAnnotation) -> Double
+    let onScale: (Double) -> Void
     let onMove: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> PDFView {
@@ -1422,10 +1539,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         drag.maximumNumberOfTouches = 1
         drag.delegate = context.coordinator
         view.addGestureRecognizer(drag)
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinched(_:)))
+        pinch.delegate = context.coordinator
+        view.addGestureRecognizer(pinch)
         tap.require(toFail: drag)
+        tap.require(toFail: pinch)
         view.addGestureRecognizer(tap)
         view.layoutIfNeeded()
-        context.coordinator.prioritizeDrag(drag, in: view)
+        context.coordinator.prioritizeGestures(drag, pinch: pinch, in: view)
         return view
     }
     func updateUIView(_ view: PDFView, context: Context) {
@@ -1440,28 +1561,59 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: StudioSignaturePDFView
         private var dragOrigin: CGRect?
+        private var draggedAnnotation: PDFAnnotation?
+        private var pinchBase: Double?
         init(_ parent: StudioSignaturePDFView) { self.parent = parent }
 
-        func prioritizeDrag(_ drag: UIPanGestureRecognizer, in view: UIView) {
+        func prioritizeGestures(_ drag: UIPanGestureRecognizer, pinch: UIPinchGestureRecognizer, in view: UIView) {
             for child in view.subviews {
-                if let scroll = child as? UIScrollView { scroll.panGestureRecognizer.require(toFail: drag) }
-                prioritizeDrag(drag, in: child)
+                if let scroll = child as? UIScrollView {
+                    scroll.panGestureRecognizer.require(toFail: drag)
+                    scroll.pinchGestureRecognizer?.require(toFail: pinch)
+                }
+                prioritizeGestures(drag, pinch: pinch, in: child)
+            }
+        }
+
+        private func hit(_ point: CGPoint, in view: PDFView, margin: CGFloat = 12) -> PDFAnnotation? {
+            parent.placements.reversed().first { annotation in
+                guard let page = annotation.page else { return false }
+                return view.convert(annotation.bounds, from: page).standardized
+                    .insetBy(dx: -margin, dy: -margin).contains(point)
             }
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard let view = gesture.view as? PDFView, let annotation = parent.placement,
-                  let page = annotation.page else { return false }
-            let touch = gesture.location(in: view)
-            let translation = (gesture as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
-            let start = CGPoint(x: touch.x - translation.x, y: touch.y - translation.y)
-            let hit = view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -16, dy: -16)
-            return hit.contains(start)
+            guard let view = gesture.view as? PDFView else { return false }
+            let point = gesture.location(in: view)
+            let delta = (gesture as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
+            return hit(CGPoint(x: point.x - delta.x, y: point.y - delta.y), in: view) != nil
+        }
+
+        @objc func pinched(_ gesture: UIPinchGestureRecognizer) {
+            guard let view = gesture.view as? PDFView else { return }
+            switch gesture.state {
+            case .began:
+                guard let annotation = hit(gesture.location(in: view), in: view) else { return }
+                pinchBase = parent.onSelect(annotation)
+            case .ended:
+                // Apply once on release so annotation replacement doesn't disrupt the gesture.
+                if let pinchBase { parent.onScale(pinchBase * Double(gesture.scale)) }
+                pinchBase = nil
+            case .failed, .cancelled: pinchBase = nil
+            default: break
+            }
         }
 
         @objc func dragged(_ gesture: UIPanGestureRecognizer) {
-            guard let view = gesture.view as? PDFView, let annotation = parent.placement,
-                  let page = annotation.page else { return }
+            guard let view = gesture.view as? PDFView else { return }
+            if gesture.state == .began {
+                let p = gesture.location(in: view)
+                let delta = gesture.translation(in: view)
+                draggedAnnotation = hit(CGPoint(x: p.x - delta.x, y: p.y - delta.y), in: view)
+                if let draggedAnnotation { _ = parent.onSelect(draggedAnnotation) }
+            }
+            guard let annotation = draggedAnnotation, let page = annotation.page else { return }
             switch gesture.state {
             case .began:
                 dragOrigin = annotation.bounds
@@ -1481,12 +1633,13 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                     view.documentView?.setNeedsDisplay()
                     parent.onMove()
                 }
-                if gesture.state == .ended { dragOrigin = nil }
+                if gesture.state == .ended { dragOrigin = nil; draggedAnnotation = nil }
             case .cancelled, .failed:
                 if let dragOrigin { annotation.bounds = dragOrigin }
                 view.annotationsChanged(on: page)
                 view.documentView?.setNeedsDisplay()
                 dragOrigin = nil
+                draggedAnnotation = nil
             default: break
             }
         }
@@ -1494,6 +1647,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? PDFView, !parent.drawing.strokes.isEmpty else { return }
             let tap = gesture.location(in: view)
+            if let annotation = hit(tap, in: view, margin: 0) { _ = parent.onSelect(annotation); return }
             guard let page = view.page(for: tap, nearest: false) else { return }
             let source = parent.drawing.bounds
             guard !source.isEmpty, !source.isInfinite, source.width > 0, source.height > 0 else { return }

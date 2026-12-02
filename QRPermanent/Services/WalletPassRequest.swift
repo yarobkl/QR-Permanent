@@ -24,6 +24,7 @@ struct WalletPassRequest: Encodable {
     let passType = "qrCode"
     let serialNumber: String
     let finish: String
+    let title: String?
     let barcode: Barcode
 
     struct Barcode: Encodable {
@@ -32,9 +33,10 @@ struct WalletPassRequest: Encodable {
         let messageEncoding = "utf-8"
     }
 
-    init(serial: UUID, payload: String, finish: WalletPassFinish) {
+    init(serial: UUID, payload: String, finish: WalletPassFinish, title: String? = nil) {
         serialNumber = serial.uuidString
         self.finish = finish.rawValue
+        self.title = title.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)) }
         barcode = Barcode(message: payload)
     }
 }

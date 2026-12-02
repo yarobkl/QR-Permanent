@@ -280,3 +280,13 @@
 "Économie : %@ · %@" = "Okitisi: %@ · %@";
 "Épingler" = "Kangisa";
 "Étoile" = "Monzoto";
+
+/* QR Permanent 2.1 */
+"Nom du QR" = "Nkombo ya QR";
+"Le contenu du QR ne change pas. Pour actualiser une carte déjà dans Wallet, ajoutez-la de nouveau." = "Makambo ya QR ebongwani te. Bakisá karte na Wallet lisusu mpo na kobongola nkombo.";
+"Impossible d’enregistrer le nom." = "Tokoki kobatela nkombo te.";
+"Vérifier le contenu du QR" = "Talá makambo ya QR";
+"Contenu du QR" = "Makambo ya QR";
+"Le nom affiché sur la carte sera également transmis." = "Nkombo oyo ezali na karte ekotindama mpe.";
+"Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "Finá lokasa mpo na kotya sinyatire. Bendá sinyatire mpo na komema yango, salelá misapi mibale mpo na kobongola bonene.";
+"Comparer la compression" = "Kokanisa kilo ya PDF";

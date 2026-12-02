@@ -35,7 +35,7 @@ struct CreateView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!isValid)
                     if isValid {
-                        WalletAction(serial: draftID, payload: payload, category: selectedType)
+                        WalletAction(serial: draftID, payload: payload, category: selectedType, title: title)
                     }
                     Text("Le contenu est encodé directement dans le QR Code. Aucun lien de suivi n’est ajouté.")
                         .font(.footnote)
