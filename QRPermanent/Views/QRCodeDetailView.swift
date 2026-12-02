@@ -1,12 +1,14 @@
 import SwiftUI
 import UIKit
 import PassKit
+import Vision
 
 struct QRCodeDetailView: View {
     let code: QRCodeItem
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
     @State private var showContent = false
+    @State private var contentMatches: Bool?
     @State private var previousBrightness = UIScreen.main.brightness
 
     private var image: UIImage? { code.imageData.flatMap { UIImage(data: $0) } }
@@ -28,7 +30,10 @@ struct QRCodeDetailView: View {
                         Text(code.type.shortTitle).font(.subheadline).foregroundStyle(.secondary)
                     }
                     WalletAction(serial: code.id, payload: code.payload, category: code.type, title: code.title)
-                    Button("Vérifier le contenu du QR", systemImage: "checkmark.viewfinder") { showContent = true }
+                    Button("Vérifier le contenu du QR", systemImage: "checkmark.viewfinder") {
+                        contentMatches = nil
+                        showContent = true
+                    }
                         .buttonStyle(.bordered)
                         .accessibilityIdentifier("qr-review-payload")
                     if let data = code.imageData, let image {
@@ -64,8 +69,28 @@ struct QRCodeDetailView: View {
             .sheet(isPresented: $showContent) {
                 NavigationStack {
                     ScrollView {
-                        Text(verbatim: code.payload).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let contentMatches {
+                                Label(LocalizedStringKey(contentMatches ? "Le QR correspond au contenu enregistré."
+                                                         : "Lecture du QR non confirmée. Essayez de le scanner."),
+                                      systemImage: contentMatches ? "checkmark.circle" : "exclamationmark.circle")
+                                    .font(.subheadline)
+                            }
+                            Text(verbatim: code.payload).textSelection(.enabled)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                    .task {
+                        guard let data = code.imageData else { contentMatches = false; return }
+                        let payload = code.payload
+                        let matches = await Task.detached(priority: .userInitiated) {
+                            let request = VNDetectBarcodesRequest()
+                            request.symbologies = [.qr]
+                            do {
+                                try VNImageRequestHandler(data: data).perform([request])
+                                return request.results?.contains { $0.payloadStringValue == payload } ?? false
+                            } catch { return false }
+                        }.value
+                        if !Task.isCancelled { contentMatches = matches }
                     }
                     .navigationTitle("Contenu du QR")
                     .navigationBarTitleDisplayMode(.inline)

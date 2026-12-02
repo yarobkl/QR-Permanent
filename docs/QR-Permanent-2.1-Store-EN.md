@@ -15,4 +15,4 @@ Keep the existing name and French localization. English US/UK draft:
 2. On two supported iOS versions, check the signed Wallet pass title, QR scan and re-adding a renamed pass. Production signer deployment is **not** bundled with this branch. Apple Wallet controls barcode dimensions.
 3. On a two-page synthetic PDF, place the same signature on both pages; drag, pinch, then remove only the selected annotation. Verify the exported copy, compare on a rotated page and ensure the original is untouched.
 4. Compress a two-page synthetic PDF; switch between input/output on page 2 and zoom. Verify reported bytes and that Share exports the output.
-5. The signature is a handwritten visual mark, not a certificate-based digital signature. No signature storage across documents by default.
+5. The signature is a handwritten visual mark, not a certificate-based digital signature. Saving a reusable signature is opt-in and device-only; test remove and relaunch.

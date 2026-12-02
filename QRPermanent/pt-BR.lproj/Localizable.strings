@@ -290,3 +290,9 @@
 "Le nom affiché sur la carte sera également transmis." = "O nome exibido no cartão também será enviado.";
 "Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "Toque em uma página para assinar. Arraste a assinatura para movê-la e faça o gesto de pinça para ajustar seu tamanho.";
 "Comparer la compression" = "Comparar compactação";
+"Signature sur cet iPhone" = "Assinatura neste iPhone";
+"Enregistrer ce tracé" = "Salvar esta assinatura";
+"Réutiliser le tracé" = "Usar a assinatura salva";
+"Oublier le tracé" = "Esquecer a assinatura salva";
+"Le QR correspond au contenu enregistré." = "O QR corresponde ao conteúdo salvo.";
+"Lecture du QR non confirmée. Essayez de le scanner." = "A leitura do QR não foi confirmada. Tente escaneá-lo.";

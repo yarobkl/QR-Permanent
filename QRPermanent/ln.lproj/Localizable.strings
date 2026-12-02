@@ -290,3 +290,9 @@
 "Le nom affiché sur la carte sera également transmis." = "Nkombo oyo ezali na karte ekotindama mpe.";
 "Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "Finá lokasa mpo na kotya sinyatire. Bendá sinyatire mpo na komema yango, salelá misapi mibale mpo na kobongola bonene.";
 "Comparer la compression" = "Kokanisa kilo ya PDF";
+"Signature sur cet iPhone" = "Sinyatire na iPhone oyo";
+"Enregistrer ce tracé" = "Batela sinyatire oyo";
+"Réutiliser le tracé" = "Salelá sinyatire oyo ebatelami";
+"Oublier le tracé" = "Longolá sinyatire oyo ebatelami";
+"Le QR correspond au contenu enregistré." = "QR ekokani na makambo oyo ebatelami.";
+"Lecture du QR non confirmée. Essayez de le scanner." = "Kotanga QR endimami te. Meká kosala scanner code QR.";

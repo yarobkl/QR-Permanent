@@ -290,3 +290,9 @@
 "Le nom affiché sur la carte sera également transmis." = "سيُرسل أيضًا الاسم الذي يظهر على البطاقة.";
 "Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "اضغط على صفحة للتوقيع. اسحب التوقيع لتحريكه وقرّب إصبعين أو باعد بينهما لتغيير حجمه.";
 "Comparer la compression" = "مقارنة الضغط";
+"Signature sur cet iPhone" = "التوقيع على هذا الـ iPhone";
+"Enregistrer ce tracé" = "حفظ هذا التوقيع";
+"Réutiliser le tracé" = "استخدام التوقيع المحفوظ";
+"Oublier le tracé" = "نسيان التوقيع المحفوظ";
+"Le QR correspond au contenu enregistré." = "رمز QR يطابق المحتوى المحفوظ.";
+"Lecture du QR non confirmée. Essayez de le scanner." = "لم تتأكد قراءة الرمز. حاول مسحه ضوئيًا.";

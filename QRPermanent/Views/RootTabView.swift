@@ -8,6 +8,7 @@ import PencilKit
 import QuickLook
 import Compression
 import CoreText
+import Security
 
 struct RootTabView: View {
     @Environment(\.locale) private var locale
@@ -1323,6 +1324,7 @@ private struct StudioSignatureView: View {
     @State private var importing = false
     @State private var document: PDFDocument?
     @State private var drawing = PKDrawing()
+    @State private var hasSavedSignature = false
     @State private var placed: PDFAnnotation?
     @State private var placements: [PDFAnnotation] = []
     @State private var output: URL?
@@ -1345,8 +1347,22 @@ private struct StudioSignatureView: View {
                             .frame(height: 130)
                             .background(.white, in: RoundedRectangle(cornerRadius: 12))
                             .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Button("Effacer le tracé", systemImage: "eraser") {
-                            drawing = PKDrawing()
+                        Button("Effacer le tracé", systemImage: "eraser") { drawing = PKDrawing() }
+                        Menu("Signature sur cet iPhone", systemImage: "lock") {
+                            Button("Enregistrer ce tracé", systemImage: "square.and.arrow.down") {
+                                do { try StudioSignatureVault.save(drawing); hasSavedSignature = true }
+                                catch { self.error = studioError(error, locale: locale) }
+                            }.disabled(drawing.strokes.isEmpty)
+                            if hasSavedSignature {
+                                Button("Réutiliser le tracé", systemImage: "signature") {
+                                    do { drawing = try StudioSignatureVault.load() }
+                                    catch { self.error = studioError(error, locale: locale) }
+                                }
+                                Button("Oublier le tracé", systemImage: "trash", role: .destructive) {
+                                    do { try StudioSignatureVault.remove(); hasSavedSignature = false }
+                                    catch { self.error = studioError(error, locale: locale) }
+                                }
+                            }
                         }
                         Text("2. Placez et déplacez votre signature").font(.headline)
                         StudioSignaturePDFView(document: document, drawing: drawing, placements: placements,
@@ -1396,6 +1412,7 @@ private struct StudioSignatureView: View {
                 }.padding()
             }
             .navigationTitle("Signer un PDF")
+            .onAppear { hasSavedSignature = (try? StudioSignatureVault.load()) != nil }
             .safeAreaInset(edge: .bottom) {
                 if document != nil {
                     Button("Créer une copie signée", systemImage: "checkmark.seal", action: exportSignedCopy)
@@ -1490,6 +1507,44 @@ private struct StudioSignatureView: View {
         if let index = placements.firstIndex(where: { $0 === annotation }) { placements[index] = replacement }
         placed = replacement
         output = nil
+    }
+}
+
+private enum StudioSignatureVault {
+    private static let key: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.yaroconsulting.qrpermanent.signature",
+        kSecAttrAccount as String: "local-handwritten-signature",
+        kSecAttrSynchronizable as String: false
+    ]
+
+    static func save(_ drawing: PKDrawing) throws {
+        let bytes = drawing.dataRepresentation()
+        guard !drawing.strokes.isEmpty, bytes.count <= 256_000 else { throw CocoaError(.fileWriteUnknown) }
+        let attributes: [String: Any] = [
+            kSecValueData as String: bytes,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let status = SecItemUpdate(key as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            let item = key.merging(attributes) { _, new in new }
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
+        } else if status != errSecSuccess { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    static func load() throws -> PKDrawing {
+        var query = key
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let bytes = item as? Data, bytes.count <= 256_000 else { throw CocoaError(.fileReadUnknown) }
+        return try PKDrawing(data: bytes)
+    }
+
+    static func remove() throws {
+        let status = SecItemDelete(key as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw CocoaError(.fileWriteUnknown) }
     }
 }
 

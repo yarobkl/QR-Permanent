@@ -290,3 +290,9 @@
 "Le nom affiché sur la carte sera également transmis." = "The name shown on the pass will also be sent.";
 "Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille." = "Tap a page to sign. Drag the signature to move it and pinch it to resize.";
 "Comparer la compression" = "Compare compression";
+"Signature sur cet iPhone" = "Signature on this iPhone";
+"Enregistrer ce tracé" = "Save this signature";
+"Réutiliser le tracé" = "Use saved signature";
+"Oublier le tracé" = "Forget saved signature";
+"Le QR correspond au contenu enregistré." = "The QR matches the saved content.";
+"Lecture du QR non confirmée. Essayez de le scanner." = "QR reading not confirmed. Try scanning it.";
