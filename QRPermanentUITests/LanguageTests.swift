@@ -113,3 +113,34 @@ final class QRDocumentComposerTests: XCTestCase {
         add(attachment)
     }
 }
+
+final class PDFFormTests: XCTestCase {
+    func testNativeFieldSurvivesSavingAndReopeningAPDFCopy() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 10))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 10))
+        fill.tap()
+        let fields = app.buttons["studio-form-field-menu"]
+        XCTAssertTrue(fields.waitForExistence(timeout: 10))
+        fields.tap()
+        let field = app.buttons["Nom de démonstration"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let value = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 10))
+        value.tap()
+        value.typeText("Camille Test")
+        app.buttons["Appliquer"].tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12),
+                      "The app only opens the preview after rereading the expected native field value.")
+    }
+}

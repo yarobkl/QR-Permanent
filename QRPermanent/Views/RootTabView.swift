@@ -1479,6 +1479,11 @@ private struct StudioSignatureView: View {
             .onAppear {
                 let saved = try? StudioSignatureVault.load()
                 hasSavedSignature = saved != nil
+                #if DEBUG
+                if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                    makeFormFixture()
+                }
+                #endif
                 if document == nil, let startingPDF {
                     do { try openPDF(startingPDF) }
                     catch { self.error = studioError(error, locale: locale) }
@@ -1679,12 +1684,42 @@ private struct StudioSignatureView: View {
         output = nil
     }
 
+    #if DEBUG
+    private func makeFormFixture() {
+        let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            ("Formulaire de démonstration" as NSString).draw(at: CGPoint(x: 32, y: 32),
+                                                               withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+        }
+        guard let pdf = PDFDocument(data: bytes), let page = pdf.page(at: 0) else { return }
+        let field = PDFAnnotation(bounds: CGRect(x: 35, y: 445, width: 300, height: 26), forType: .widget,
+                                  withProperties: nil)
+        field.widgetFieldType = .text
+        field.fieldName = "Nom de démonstration"
+        field.widgetStringValue = ""
+        field.font = .systemFont(ofSize: 12)
+        field.fontColor = .black
+        field.backgroundColor = .white
+        page.addAnnotation(field)
+        document = pdf
+    }
+    #endif
+
     private func exportSignedCopy() {
         do {
             guard let document, (!placements.isEmpty || editedForm || !manualAnnotations.isEmpty),
                   let data = document.dataRepresentation() else {
                 throw CocoaError(.fileWriteUnknown)
             }
+            #if DEBUG
+            if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                guard let reopened = PDFDocument(data: data),
+                      reopened.page(at: 0)?.annotations.contains(where: {
+                          $0.fieldName == "Nom de démonstration" && $0.widgetStringValue == "Camille Test"
+                      }) == true else { throw CocoaError(.fileWriteUnknown) }
+            }
+            #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
             if fillMode { formOutputs.append(url) }
             output = url
