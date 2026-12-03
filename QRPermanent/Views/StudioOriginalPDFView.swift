@@ -1,0 +1,455 @@
+import PDFKit
+import SwiftUI
+import UniformTypeIdentifiers
+import Vision
+
+private struct OriginalPDFBlock: Identifiable {
+    let id: Int
+    let box: CGRect
+    let size: Float
+    let text: String
+}
+
+private final class OriginalPDFScan {
+    var blocks: [OriginalPDFBlock] = []
+    static func read(_ bytes: Data, page: Int) -> (UInt32, [OriginalPDFBlock]) {
+        let own = OriginalPDFScan()
+        let status = bytes.withUnsafeBytes { raw in
+            qrpdf_inspect(raw.baseAddress, raw.count, Int32(page), { context, block, text, count in
+                guard let context, let text else { return }
+                let own = Unmanaged<OriginalPDFScan>.fromOpaque(context).takeUnretainedValue()
+                let b = block.bounds
+                let box = CGRect(x: CGFloat(b.left), y: CGFloat(b.bottom),
+                                 width: CGFloat(b.right-b.left), height: CGFloat(b.top-b.bottom))
+                let value = String(decoding: UnsafeBufferPointer(start: text, count: count), as: UTF16.self)
+                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    own.blocks.append(OriginalPDFBlock(id: Int(block.index), box: box, size: block.point_size, text: value))
+                }
+            }, Unmanaged.passUnretained(own).toOpaque())
+        }
+        return (UInt32(status.rawValue), own.blocks)
+    }
+}
+
+struct StudioOriginalPDFView: View {
+    @Environment(\.dismiss) private var dismiss
+    var source: URL? = nil
+    var onExport: ((URL) -> Void)? = nil
+
+    @State private var bytes: Data?
+    @State private var pdf: PDFDocument?
+    @State private var page = 0
+    @State private var blocks: [OriginalPDFBlock] = []
+    @State private var selection: OriginalPDFBlock?
+    @State private var editing: OriginalPDFBlock?
+    @State private var draft = ""
+    @State private var size = 12.0
+    @State private var alignment = 0
+    @State private var recolor = false
+    @State private var ink: Color = .primary
+    @State private var undo: [Data] = []
+    @State private var redo: [Data] = []
+    @State private var importing = false
+    @State private var pagePicker = false
+    @State private var ocrOutput: String?
+    @State private var showOCR = false
+    @State private var recognizing = false
+    @State private var failure: String?
+    @State private var export: URL?
+    @State private var initial: Data?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let pdf {
+                    VStack(spacing: 0) {
+                        StudioOriginalCanvas(document: pdf, index: page, blocks: blocks, selected: selection,
+                            onSelect: { candidate in
+                                if selection?.id == candidate?.id, let candidate { startEditing(candidate) }
+                                else { selection = candidate; if candidate != nil { UISelectionFeedbackGenerator().selectionChanged() } }
+                            }, onGesture: { block, delta, resize in
+                                apply(block, dx: resize ? 0 : Float(delta.width), dy: resize ? 0 : Float(delta.height),
+                                      points: resize ? min(144, max(5, block.size * Float(1 + delta.width / max(10, block.box.width)))) : 0)
+                            })
+                        if let selection {
+                            HStack {
+                                Button("Modifier", systemImage: "square.and.pencil") { startEditing(selection) }
+                                Spacer()
+                                Button("Supprimer", systemImage: "trash", role: .destructive) { apply(selection, remove: true) }
+                            }.padding(12)
+                        } else {
+                            Text(blocks.isEmpty ? "Aucun bloc de texte éditable sur cette page." : "Touchez un bloc pour le sélectionner. Touchez-le à nouveau pour modifier son texte.")
+                                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        }
+                        if export != nil {
+                            Label("Copie créée", systemImage: "checkmark.circle")
+                                .font(.footnote).accessibilityIdentifier("original-pdf-exported")
+                        }
+                        HStack(spacing: 18) {
+                            Button("Page précédente", systemImage: "chevron.left") { go(page - 1) }.labelStyle(.iconOnly).disabled(page == 0)
+                            Button("\(page + 1) / \(pdf.pageCount)") { pagePicker = true }.accessibilityIdentifier("original-pdf-page")
+                            Button("Page suivante", systemImage: "chevron.right") { go(page + 1) }.labelStyle(.iconOnly).disabled(page + 1 >= pdf.pageCount)
+                            Spacer()
+                            Button("OCR local", systemImage: "text.viewfinder") { recognize() }.disabled(recognizing)
+                        }.padding(12).background(.bar)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label("Modifier le PDF", systemImage: "doc.text")
+                    } description: {
+                        Text("Modifiez le texte original lorsque la structure du document le permet.")
+                    } actions: {
+                        Button("Choisir un PDF") { importing = true }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle("Modifier le PDF")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if pdf != nil {
+                        Menu {
+                            Button("Annuler", systemImage: "arrow.uturn.backward") { travel(back: true) }.disabled(undo.isEmpty)
+                            Button("Rétablir", systemImage: "arrow.uturn.forward") { travel(back: false) }.disabled(redo.isEmpty)
+                            Button("Créer une copie", systemImage: "square.and.arrow.down") { save() }.disabled(bytes == initial)
+                            if let export { ShareLink(item: export) { Label("Partager la copie", systemImage: "square.and.arrow.up") } }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+                do { try load(result.get()) } catch { failure = error.localizedDescription }
+            }
+            .task {
+                #if DEBUG && targetEnvironment(simulator)
+                if bytes == nil, ProcessInfo.processInfo.arguments.contains("--qr-original-pdf-fixture") {
+                    let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
+                    let sample = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+                        context.beginPage()
+                        let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20)]
+                        ("DATE 2026" as NSString).draw(at: CGPoint(x: 72, y: 148), withAttributes: style)
+                        ("UNTOUCHED 0123456789" as NSString).draw(at: CGPoint(x: 72, y: 360), withAttributes: style)
+                    }
+                    initial = sample
+                    loadSnapshot(sample)
+                    return
+                }
+                #endif
+                if let source, bytes == nil {
+                    do { try load(source) } catch { failure = error.localizedDescription }
+                }
+            }
+            .sheet(item: $editing) { block in
+                NavigationStack {
+                    Form {
+                        Section("Texte original") {
+                            TextField("Texte", text: $draft, axis: .vertical)
+                                .lineLimit(4...9).textInputAutocapitalization(.never).accessibilityIdentifier("original-pdf-input")
+                        }
+                        Section("Mise en forme") {
+                            Stepper("Taille : \(Int(size)) pt", value: $size, in: 5...144)
+                            Picker("Alignement", selection: $alignment) {
+                                Text("Gauche").tag(0); Text("Centré").tag(1); Text("Droite").tag(2)
+                            }
+                            Toggle("Changer la couleur", isOn: $recolor)
+                            if recolor { ColorPicker("Couleur", selection: $ink, supportsOpacity: false) }
+                            Text("La police d’origine est conservée. Certaines polices incorporées n’acceptent pas de nouveaux caractères.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .navigationTitle("Modifier le bloc")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Annuler") { editing = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Valider") {
+                                editing = nil
+                                apply(block, text: draft, points: size == Double(block.size) ? 0 : Float(size),
+                                      align: alignment, color: recolor ? UIColor(ink) : nil)
+                            }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.contains("\n"))
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $pagePicker) {
+                NavigationStack {
+                    List(0..<(pdf?.pageCount ?? 0), id: \.self) { i in Button("Page \(i + 1)") { go(i); pagePicker = false } }
+                        .navigationTitle("Pages").toolbar { Button("Fermer") { pagePicker = false } }
+                }
+            }
+            .sheet(isPresented: $showOCR) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Texte reconnu, non éditable dans l’image du PDF.").font(.subheadline.weight(.semibold))
+                            Text(ocrOutput ?? "Aucun texte reconnu.").textSelection(.enabled)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }.navigationTitle("Reconnaissance locale").toolbar { Button("Fermer") { showOCR = false } }
+                }
+            }
+            .alert("Édition PDF", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK") { failure = nil }
+            } message: { Text(failure ?? "") }
+        }
+    }
+
+    private func load(_ url: URL) throws {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 50 * 1024 * 1024 {
+            throw CocoaError(.fileReadTooLarge)
+        }
+        let data = try Data(contentsOf: url)
+        guard data.count <= 50 * 1024 * 1024, let document = PDFDocument(data: data), !document.isLocked else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        initial = data
+        loadSnapshot(data, document: document)
+    }
+
+    private func loadSnapshot(_ data: Data, document: PDFDocument? = nil) {
+        bytes = data
+        pdf = document ?? PDFDocument(data: data)
+        export = nil
+        scan()
+    }
+
+    private func scan() {
+        guard let bytes else { return }
+        let (code, found) = OriginalPDFScan.read(bytes, page: page)
+        blocks = found
+        selection = nil
+        if code != 0 { showFailure(code) }
+    }
+
+    private func startEditing(_ block: OriginalPDFBlock) {
+        draft = block.text
+        size = min(144, max(5, Double(block.size)))
+        alignment = 0; recolor = false; editing = block
+    }
+
+    private func go(_ index: Int) {
+        guard let pdf, (0..<pdf.pageCount).contains(index) else { return }
+        page = index; scan()
+    }
+
+    private func apply(_ block: OriginalPDFBlock, text: String? = nil, remove: Bool = false,
+                       dx: Float = 0, dy: Float = 0, points: Float = 0, align: Int = 0, color: UIColor? = nil) {
+        guard let old = bytes else { return }
+        var cmd = QRPDFEdit()
+        cmd.index = Int32(block.id); cmd.remove = remove ? 1 : 0
+        cmd.replace = (text != nil && text != block.text) ? 1 : 0
+        cmd.dx = dx; cmd.dy = dy; cmd.point_size = points; cmd.alignment = Int32(align)
+        if let color {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                cmd.set_color = 1; cmd.red = UInt32(min(255, max(0, r*255)).rounded())
+                cmd.green = UInt32(min(255, max(0, g*255)).rounded()); cmd.blue = UInt32(min(255, max(0, b*255)).rounded())
+            }
+        }
+        guard remove || cmd.replace != 0 || points > 0 || cmd.set_color != 0 || dx != 0 || dy != 0 else { return }
+        let units = Array((text ?? "").utf16) + [0]
+        var rawOutput: UnsafeMutablePointer<UInt8>?
+        var count = 0
+        let status = units.withUnsafeBufferPointer { t in
+            cmd.text = t.baseAddress
+            return old.withUnsafeBytes { raw in qrpdf_edit(raw.baseAddress, raw.count, Int32(page), &cmd, &rawOutput, &count) }
+        }
+        guard status.rawValue == 0, let rawOutput else { showFailure(UInt32(status.rawValue)); return }
+        defer { qrpdf_free(rawOutput) }
+        let updated = Data(bytes: rawOutput, count: count)
+        guard let doc = PDFDocument(data: updated), doc.pageCount == pdf?.pageCount else { showFailure(5); return }
+        undo.append(old); if undo.count > 3 { undo.removeFirst() }; redo.removeAll()
+        loadSnapshot(updated, document: doc)
+        selection = remove ? nil : blocks.first { $0.id == block.id }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    private func travel(back: Bool) {
+        guard let current = bytes else { return }
+        if back, let previous = undo.popLast() { redo.append(current); loadSnapshot(previous) }
+        if !back, let next = redo.popLast() { undo.append(current); loadSnapshot(next) }
+    }
+
+    private func save() {
+        guard let bytes, bytes != initial else { return }
+        do {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let url = folder.appendingPathComponent("PDF-modifie.pdf")
+            try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+            if let onExport { onExport(url); dismiss() }
+            else { export = url }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func recognize() {
+        guard let source = pdf?.page(at: page), !recognizing else { return }
+        let thumbnail = source.thumbnail(of: CGSize(width: 1600, height: 1900), for: .cropBox)
+        guard let image = thumbnail.cgImage else { return }
+        recognizing = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                do {
+                    try VNImageRequestHandler(cgImage: image).perform([request])
+                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                } catch { return nil as String? }
+            }.value
+            ocrOutput = result.flatMap { $0.isEmpty ? nil : $0 }
+            recognizing = false; showOCR = true
+        }
+    }
+
+    private func showFailure(_ code: UInt32) {
+        switch code {
+        case 2: failure = "Ce PDF est protégé ou contient une signature numérique. Il n’a pas été modifié."
+        case 3: failure = "Ce bloc ou ces caractères ne peuvent pas être modifiés sans altérer le document."
+        case 4: failure = "Ce changement ferait déborder ou chevaucher le texte. Réduisez la taille ou changez la position."
+        case 5: failure = "La modification n’a pas pu être confirmée à la réouverture. Le document est inchangé."
+        default: failure = "Impossible de lire ce PDF dans le mode d’édition."
+        }
+    }
+}
+
+private struct StudioOriginalCanvas: UIViewRepresentable {
+    let document: PDFDocument
+    let index: Int
+    let blocks: [OriginalPDFBlock]
+    let selected: OriginalPDFBlock?
+    let onSelect: (OriginalPDFBlock?) -> Void
+    let onGesture: (OriginalPDFBlock, CGSize, Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePage
+        view.displayBox = .cropBox
+        view.document = document
+        view.autoScales = true
+        view.accessibilityIdentifier = "original-pdf-canvas"
+        let c = context.coordinator
+        c.view = view
+        view.addSubview(c.border); view.addSubview(c.handle)
+        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tapped(_:)))
+        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.drag(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = c
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(tap); view.addGestureRecognizer(pan)
+        for event in [Notification.Name.PDFViewScaleChanged, .PDFViewPageChanged] {
+            NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.viewport(_:)), name: event, object: view)
+        }
+        c.attachScroll(in: view, prioritize: pan)
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        let changed = view.document !== document
+        context.coordinator.parent = self
+        let priorScale = view.scaleFactor
+        if changed { view.document = document; view.autoScales = true }
+        if let target = document.page(at: index), view.currentPage !== target { view.go(to: target) }
+        if changed && priorScale > view.scaleFactorForSizeToFit && priorScale <= view.maxScaleFactor {
+            view.scaleFactor = priorScale
+        }
+        context.coordinator.render()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: StudioOriginalCanvas
+        weak var view: PDFView?
+        let border = UIView(), handle = UIView()
+        var observer: NSKeyValueObservation?
+        var origin: CGRect?
+        var resizing = false
+
+        init(_ value: StudioOriginalCanvas) {
+            parent = value
+            super.init()
+            border.layer.borderWidth = 1
+            border.layer.borderColor = UIColor.systemTeal.cgColor
+            border.isUserInteractionEnabled = false
+            handle.backgroundColor = .systemTeal
+            handle.layer.cornerRadius = 5
+            handle.frame.size = CGSize(width: 10, height: 10)
+            handle.isUserInteractionEnabled = false
+            border.isHidden = true; handle.isHidden = true
+        }
+
+        deinit { NotificationCenter.default.removeObserver(self) }
+
+        func attachScroll(in view: UIView, prioritize pan: UIPanGestureRecognizer) {
+            for subview in view.subviews {
+                if let scroll = subview as? UIScrollView, observer == nil {
+                    scroll.panGestureRecognizer.require(toFail: pan)
+                    observer = scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in self?.render() }
+                }
+                attachScroll(in: subview, prioritize: pan)
+            }
+        }
+
+        @objc func viewport(_ n: Notification) { render() }
+
+        func render() {
+            guard origin == nil, let view, let selected = parent.selected, let page = view.currentPage else {
+                if origin == nil { border.isHidden = true; handle.isHidden = true }
+                return
+            }
+            let frame = view.convert(selected.box, from: page).standardized
+            border.isHidden = !frame.intersects(view.bounds)
+            handle.isHidden = border.isHidden
+            setFrame(frame)
+        }
+
+        private func setFrame(_ frame: CGRect) {
+            guard let view else { return }
+            border.frame = frame
+            handle.center = CGPoint(x: frame.maxX, y: frame.maxY)
+            view.bringSubviewToFront(border); view.bringSubviewToFront(handle)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let view, parent.selected != nil, !border.isHidden else { return false }
+            let p = gestureRecognizer.location(in: view)
+            let delta = (gestureRecognizer as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
+            return border.frame.insetBy(dx: -8, dy: -9).contains(CGPoint(x: p.x-delta.x, y: p.y-delta.y))
+                || handle.frame.insetBy(dx: -14, dy: -14).contains(CGPoint(x: p.x-delta.x, y: p.y-delta.y))
+        }
+
+        @objc func tapped(_ gesture: UITapGestureRecognizer) {
+            guard let view, let page = view.currentPage else { return }
+            let p = view.convert(gesture.location(in: view), to: page)
+            let hit = parent.blocks.filter { $0.box.insetBy(dx: -3, dy: -4).contains(p) }
+                .min { $0.box.width * $0.box.height < $1.box.width * $1.box.height }
+            parent.onSelect(hit)
+        }
+
+        @objc func drag(_ gesture: UIPanGestureRecognizer) {
+            guard let view, let page = view.currentPage, let selected = parent.selected else { return }
+            let delta = gesture.translation(in: view)
+            switch gesture.state {
+            case .began:
+                origin = border.frame
+                let here = gesture.location(in: view)
+                resizing = handle.frame.insetBy(dx: -14, dy: -14).contains(CGPoint(x: here.x-delta.x, y: here.y-delta.y))
+            case .changed:
+                guard let origin else { return }
+                if resizing {
+                    let ratio = max(0.25, 1 + delta.x/max(10, origin.width))
+                    setFrame(CGRect(origin: origin.origin, size: CGSize(width: origin.width*ratio, height: origin.height*ratio)))
+                } else { setFrame(origin.offsetBy(dx: delta.x, dy: delta.y)) }
+            case .ended:
+                let a = view.convert(.zero, to: page)
+                let b = view.convert(CGPoint(x: delta.x, y: delta.y), to: page)
+                origin = nil; render()
+                parent.onGesture(selected, CGSize(width: b.x-a.x, height: b.y-a.y), resizing)
+            case .cancelled, .failed:
+                origin = nil; render()
+            default: break
+            }
+        }
+    }
+}
