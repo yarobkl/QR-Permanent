@@ -1,0 +1,15 @@
+# Studio PDF : édition du texte original
+Base : commit e34c7c15 de QR Permanent 2.1 (26). Branche de développement, hors TestFlight.
+
+## Direction
+Apple PDFKit sélectionne le texte existant, affiche les pages et modifie les annotations et champs, mais n’expose pas d’API réécrivant les objets de texte du contenu de page. PDFium est lié comme moteur natif local et permet de modifier l'objet existant puis de régénérer le flux de contenu. Aucun téléversement de PDF. Vision traite l'image d'une page uniquement pour l’OCR à la demande ; l’image n’écrase jamais le PDF et l’OCR n’est pas présenté comme du texte natif.
+
+## Incrément
+Mode Modifier le PDF distinct de Remplir et signer ; garde la modification d'annotations et la réécriture de page déjà existantes, sous leurs propres libellés. Candidat limité aux objets texte horizontaux visibles de premier niveau pris en charge. Modifier partiellement une chaîne par le champ de texte ; déplacer, ajuster la taille, recolorer, changer l'ancrage et supprimer l'objet. La reconstruction conserve sa police et refuse un résultat non vérifié. Le filtre géométrique bloque les débordements et nouveaux chevauchements détectés avec les autres objets texte et formulaires XObject. Annuler/rétablir garde trois instantanés ; export en copie locale. OCR reconnu dans une vue distincte. Un formulaire à champs est toujours pris en charge par Remplir et signer. Un PDF verrouillé/chiffré ou comportant une signature numérique est refusé pour l’édition de contenu.
+
+Les polices et styles arbitraires, les vrais paragraphes répartis sur plusieurs objets, les écritures complexes, l’italique/gras/souligné substituables, le reflow et l’édition de texte tracé dans des images/XObjects ne sont pas livrés. Ne pas considérer les tests de collision comme une garantie contre tout chevauchement avec un décor complexe.
+
+## Barrières avant distribution
+- Vérifier les en-têtes, licences/mentions et le XCFramework signé, iPhone et simulateur, dépendance épinglée et auditée. Cette branche ne doit pas être distribuée tant que ces points et le contrat utilisateur ne sont pas couverts.
+- Exécuter les tests iOS de non-régression du build 26 ; vérifier les signatures et liens après réouverture ; tester sur un iPhone physique.
+- Tests moteur indépendants dans Tools/OriginalPDF/verify.py sur six profils synthétiques (CV, contrat, facture, formulaire, scan, rapport 25 pages). Le jeu synthétique n’utilise aucun document personnel. Vérifier la non-régression sur des fichiers plus complexes avant une nouvelle archive.
