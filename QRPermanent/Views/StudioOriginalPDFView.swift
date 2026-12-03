@@ -119,7 +119,8 @@ struct StudioOriginalPDFView: View {
                             Button("Rétablir", systemImage: "arrow.uturn.forward") { travel(back: false) }.disabled(redo.isEmpty)
                             Button("Créer une copie", systemImage: "square.and.arrow.down") { save() }.disabled(bytes == initial)
                             if let export { ShareLink(item: export) { Label("Partager la copie", systemImage: "square.and.arrow.up") } }
-                        } label: { Image(systemName: "ellipsis.circle") }
+                        } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Options de modification") }
+                            .accessibilityIdentifier("original-pdf-options")
                     }
                 }
             }
@@ -166,6 +167,9 @@ struct StudioOriginalPDFView: View {
                         Section("Texte original") {
                             TextField("Texte", text: $draft, axis: .vertical)
                                 .lineLimit(4...9).textInputAutocapitalization(.never).accessibilityIdentifier("original-pdf-input")
+                            Button("Vider le champ") { draft = "" }
+                                .disabled(draft.isEmpty)
+                                .accessibilityIdentifier("original-pdf-clear-input")
                         }
                         Section("Mise en forme") {
                             Stepper("Taille : \(Int(size)) pt", value: $size, in: 5...144)
