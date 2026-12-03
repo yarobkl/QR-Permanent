@@ -1635,8 +1635,8 @@ private struct StudioSignatureView: View {
         let value = "\(currentPage + 1) / \(document.pageCount)"
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-verify-multipage") {
-            let page = document.page(at: currentPage)
-            return "\(value) · ink=\(placements.filter { $0.page === page }.count)"
+            let ink = document.page(at: currentPage)?.annotations.filter { $0.type == "Ink" && $0.paths?.isEmpty == false }.count ?? 0
+            return "\(value) · ink=\(ink)"
         }
         #endif
         return value
@@ -2172,8 +2172,17 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         }
         if let pageJump, let page = document.page(at: pageJump) {
             view.go(to: page)
-            DispatchQueue.main.async {
-                if coordinator.parent.pageJump == pageJump { coordinator.parent.pageJump = nil }
+            // In continuous mode PDFKit can consider a sliver of the target page current.
+            // Make its central content visible after the thumbnail sheet releases the canvas.
+            DispatchQueue.main.async { [weak view, weak coordinator] in
+                guard let view, let coordinator, coordinator.parent.pageJump == pageJump,
+                      view.document === document else { return }
+                view.layoutIfNeeded()
+                let box = page.bounds(for: view.displayBox).standardized
+                if !box.isEmpty {
+                    view.go(to: box.insetBy(dx: box.width * 0.30, dy: box.height * 0.30), on: page)
+                }
+                coordinator.parent.pageJump = nil
                 coordinator.reportPage()
             }
         }
@@ -2226,10 +2235,13 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         }
 
         func reportPage() {
-            guard let view, let page = view.currentPage else { return }
-            let index = parent.document.index(for: page)
-            guard (0..<parent.document.pageCount).contains(index) else { return }
-            DispatchQueue.main.async { [weak self] in self?.parent.onPageChange(index) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = self.view, self.parent.pageJump == nil,
+                      view.document === self.parent.document, let page = view.currentPage else { return }
+                let index = self.parent.document.index(for: page)
+                guard (0..<self.parent.document.pageCount).contains(index) else { return }
+                self.parent.onPageChange(index)
+            }
         }
 
         func updateSelection(in view: PDFView) {
