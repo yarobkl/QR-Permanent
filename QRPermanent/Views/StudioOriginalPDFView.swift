@@ -442,7 +442,7 @@ private struct StudioOriginalCanvas: UIViewRepresentable {
                     setFrame(CGRect(origin: origin.origin, size: CGSize(width: origin.width*ratio, height: origin.height*ratio)))
                 } else { setFrame(origin.offsetBy(dx: delta.x, dy: delta.y)) }
             case .ended:
-                let a = view.convert(.zero, to: page)
+                let a = view.convert(CGPoint.zero, to: page)
                 let b = view.convert(CGPoint(x: delta.x, y: delta.y), to: page)
                 origin = nil; render()
                 parent.onGesture(selected, CGSize(width: b.x-a.x, height: b.y-a.y), resizing)
