@@ -1,0 +1,30 @@
+#ifndef QR_ORIGINAL_PDF_H
+#define QR_ORIGINAL_PDF_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef enum {
+    QRPDF_OK = 0, QRPDF_INVALID, QRPDF_PROTECTED, QRPDF_UNSUPPORTED, QRPDF_COLLISION, QRPDF_SAVE_FAILED
+} QRPDFStatus;
+typedef struct { float left, bottom, right, top; } QRPDFBounds;
+typedef struct {
+    int index;
+    QRPDFBounds bounds;
+    float point_size;
+} QRPDFBlock;
+typedef void (*QRPDFVisit)(void *, QRPDFBlock, const uint16_t *, size_t);
+typedef struct {
+    int index, remove, replace, set_color, alignment;
+    float dx, dy, point_size;
+    unsigned red, green, blue;
+    const uint16_t *text;
+} QRPDFEdit;
+QRPDFStatus qrpdf_inspect(const void *, size_t, int, QRPDFVisit, void *);
+QRPDFStatus qrpdf_edit(const void *, size_t, int, const QRPDFEdit *, unsigned char **, size_t *);
+void qrpdf_free(void *);
+#ifdef __cplusplus
+}
+#endif
+#endif
