@@ -270,6 +270,41 @@ final class StudioPDFMultipageTests: XCTestCase {
 }
 
 final class StudioOriginalPDFTests: XCTestCase {
+    func testReplaceOriginalTextAndCreateVerifiedPDFCopy() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let blocks = app.buttons["original-pdf-blocks"]
+        XCTAssertTrue(blocks.waitForExistence(timeout: 10))
+        blocks.tap()
+        let oldBlock = app.buttons["DATE 2026"]
+        XCTAssertTrue(oldBlock.waitForExistence(timeout: 5))
+        oldBlock.tap()
+        let clear = app.buttons["original-pdf-clear-input"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        clear.tap()
+        let input = app.descendants(matching: .any)["original-pdf-input"].firstMatch
+        XCTAssertTrue(input.exists)
+        input.tap()
+        input.typeText("DATE 2020")
+        app.buttons["Valider"].tap()
+        XCTAssertTrue(blocks.waitForExistence(timeout: 10))
+        blocks.tap()
+        XCTAssertTrue(app.buttons["DATE 2020"].waitForExistence(timeout: 5))
+        XCTAssertFalse(oldBlock.exists)
+        XCTAssertTrue(app.buttons["UNTOUCHED 0123456789"].exists)
+        app.buttons["Fermer"].tap()
+        let options = app.buttons["original-pdf-options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        options.tap()
+        app.buttons["Créer une copie"].tap()
+        XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
+    }
+
     func testScanRecognizesTextLocallyWithoutMakingImageEditable() {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-scan-fixture"]
