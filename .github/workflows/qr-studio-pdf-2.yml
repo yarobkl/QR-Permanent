@@ -1,0 +1,63 @@
+name: Studio PDF 2.0 iPhone proof
+on:
+  push:
+    branches: [feature/studio-pdf-2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v5
+      - name: Boot iPhone 17
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/studio-devices.json"
+          device="$(python3 - "$RUNNER_TEMP/studio-devices.json" <<'PY'
+          import json, sys
+          runtimes = json.load(open(sys.argv[1]))["devices"]
+          for runtime in sorted(runtimes, reverse=True):
+              for item in runtimes[runtime]:
+                  if "iOS-" in runtime and item.get("isAvailable") and item["name"] == "iPhone 17":
+                      print(item["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("iPhone 17 Simulator is not installed")
+          PY
+          )"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState discharging --batteryLevel 100
+          echo "QR_STUDIO_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Execute editor and QR/navigation regression tests
+        run: |
+          set -euo pipefail
+          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -destination "platform=iOS Simulator,id=$QR_STUDIO_DEVICE" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/StudioPDF.xcresult" \
+            -only-testing:QRPermanentUITests/PDFFormTests \
+            -only-testing:QRPermanentUITests/StudioPDFMultipageTests \
+            -only-testing:QRPermanentUITests/QRDocumentComposerTests \
+            -only-testing:QRPermanentUITests/LanguageTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/studio-pdf-tests.log"
+      - name: Export result summary and native attachments
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/StudioPDF.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/StudioPDF.xcresult" > "$RUNNER_TEMP/studio-pdf-summary.json" || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/StudioPDF.xcresult" --output-path "$RUNNER_TEMP/studio-pdf-photos" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-pdf-iphone17-proof
+          path: |
+            ${{ runner.temp }}/StudioPDF.xcresult
+            ${{ runner.temp }}/studio-pdf-tests.log
+            ${{ runner.temp }}/studio-pdf-summary.json
+            ${{ runner.temp }}/studio-pdf-photos
+          if-no-files-found: warn
+          retention-days: 14

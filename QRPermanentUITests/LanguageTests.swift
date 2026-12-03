@@ -167,3 +167,96 @@ final class PDFFormTests: XCTestCase {
         add(attachment)
     }
 }
+
+final class StudioPDFMultipageTests: XCTestCase {
+    func testTwoPageRotatedDocumentSignAndReopen() {
+        runMultipageRoundTrip(count: 2, rotatesSecondPage: true)
+    }
+
+    func testFivePageDocumentSignAndReopen() {
+        runMultipageRoundTrip(count: 5)
+    }
+
+    func testTenPageDocumentSignAndReopen() {
+        runMultipageRoundTrip(count: 10)
+    }
+
+    func testFiftyPageDocumentSignAndReopen() {
+        runMultipageRoundTrip(count: 50)
+    }
+
+    private func runMultipageRoundTrip(count: Int, rotatesSecondPage: Bool = false) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr",
+                               "--qr-pdf-form-fixture", "--qr-pdf-gallery", "--qr-pdf-fixture-pages=\(count)",
+                               "--qr-pdf-fixture-verify-multipage"]
+        if rotatesSecondPage { app.launchArguments.append("--qr-pdf-fixture-rotate") }
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 12))
+        XCTAssertFalse(create.isEnabled, "An untouched fixture must not be reported as a modified copy")
+        let signature = app.buttons["Signature"].firstMatch
+        XCTAssertTrue(signature.waitForExistence(timeout: 8))
+        signature.tap()
+        let useSignature = app.buttons["Utiliser ma signature"]
+        XCTAssertTrue(useSignature.waitForExistence(timeout: 8))
+        useSignature.tap()
+
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        var pages = [1, 2]
+        if count > 2 { pages.append(count) }
+        for page in pages {
+            if page != 1 { goToPage(page, in: app) }
+            assertPageCounter(page, total: count, in: app)
+            // A landscape page can be shorter than half the canvas at fit-width.
+            let y = rotatesSecondPage && page == 2 ? 0.30 : 0.46
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: y)).tap()
+            XCTAssertTrue(create.isEnabled, "A signature must make the edited copy available")
+            capture("Studio-\(count)-page-\(page)-signature")
+        }
+        create.tap()
+        let ready = app.navigationBars["PDF modifié"].waitForExistence(timeout: 16)
+        capture(ready ? "Studio-\(count)-copie-reouverte" : "Studio-\(count)-echec-export")
+        XCTAssertTrue(ready, "The app must reopen its PDF output and verify the page count, rotations and ink on every target page.")
+    }
+
+    private func assertPageCounter(_ page: Int, total: Int, in app: XCUIApplication) {
+        let counter = app.descendants(matching: .any)["studio-page-index"].firstMatch
+        XCTAssertTrue(counter.waitForExistence(timeout: 8), "Missing current page indicator")
+        let predicate = NSPredicate { _, _ in
+            return [counter.label, counter.value as? String ?? ""].contains { text in
+                let numbers = text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                return numbers == [page, total]
+            }
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed, "Expected page \(page) / \(total)")
+    }
+
+    private func goToPage(_ page: Int, in app: XCUIApplication) {
+        let index = app.buttons["studio-page-index"]
+        XCTAssertTrue(index.waitForExistence(timeout: 8), "Missing page index")
+        index.tap()
+        let target = app.buttons["studio-page-\(page)"]
+        // Lazy page lists may not instantiate distant rows until reached.
+        for _ in 0..<18 where !target.isHittable { app.swipeUp() }
+        XCTAssertTrue(target.isHittable, "Missing or inaccessible page \(page)")
+        target.tap()
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

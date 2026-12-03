@@ -1356,7 +1356,18 @@ private struct StudioSignatureView: View {
     }
 
     @State private var tool: FillTool = .fields
-    @State private var addedText = ""
+    @State private var currentPage = 0
+    @State private var pageJump: Int?
+    @State private var showingPages = false
+    @State private var undoActions: [StudioEditAction] = []
+    @State private var redoActions: [StudioEditAction] = []
+    @State private var revision = 0
+    @State private var workspaceChanged = false
+
+    private struct StudioEditAction {
+        let undo: () -> Void
+        let redo: () -> Void
+    }
     @State private var date = Date()
     @State private var editedForm = false
     @State private var showingSignaturePad = false
@@ -1384,102 +1395,57 @@ private struct StudioSignatureView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Button("Choisir un PDF", systemImage: "folder") { importing = true }
-                        .buttonStyle(.borderedProminent)
-                    Text("Signature manuscrite modifiable, sans certificat numérique. La modification d’un PDF déjà signé peut invalider ses signatures numériques.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let document {
-                        if fillMode { formToolbar }
-                        if !fillMode || (tool == .signature && showingSignaturePad) {
-                        Text("1. Dessinez votre signature").font(.headline)
-                        StudioSignatureCanvas(drawing: $drawing)
-                            .frame(height: 130)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Button("Effacer le tracé", systemImage: "eraser") { drawing = PKDrawing() }
-                        Menu("Signature sur cet iPhone", systemImage: "lock") {
-                            Button("Enregistrer ce tracé", systemImage: "square.and.arrow.down") {
-                                do { try StudioSignatureVault.save(drawing); hasSavedSignature = true }
-                                catch { self.error = studioError(error, locale: locale) }
-                            }.disabled(drawing.strokes.isEmpty)
-                            if hasSavedSignature {
-                                Button("Réutiliser le tracé", systemImage: "signature") {
-                                    do { drawing = try StudioSignatureVault.load() }
-                                    catch { self.error = studioError(error, locale: locale) }
-                                }
-                                Button("Oublier le tracé", systemImage: "trash", role: .destructive) {
-                                    do { try StudioSignatureVault.remove(); hasSavedSignature = false }
-                                    catch { self.error = studioError(error, locale: locale) }
-                                }
-                            }
-                        }
-                        }
-                        if !fillMode { Text("2. Placez et déplacez votre signature").font(.headline) }
-                        StudioSignaturePDFView(document: document, drawing: drawing, placements: placements,
+            Group {
+                if let document {
+                    VStack(spacing: 0) {
+                        StudioSignaturePDFView(document: document, drawing: drawing,
+                                               placements: placements, editableText: manualAnnotations,
+                                               selected: placed, canPlaceSignature: tool == .signature,
+                                               revision: revision, pageJump: $pageJump,
+                                               onPageChange: { currentPage = $0 },
                                                onPlace: { annotation, page in
-                            page.addAnnotation(annotation)
-                            placements.append(annotation)
-                            select(annotation)
-                            output = nil
+                            add(annotation, to: page, signature: true)
                         }, onSelect: { annotation in
                             if placed !== annotation { select(annotation) }
-                            return signatureScale
-                        }, onScale: { scale in
-                            signatureScale = min(max(scale, 0.3), 3)
-                            if let placed { resizeSignature(placed, scale: signatureScale) }
-                        }, onMove: { output = nil }, onOtherTap: fillMode && tool != .signature ? formTap : nil)
-                        .frame(height: 340)
+                        }, onMove: { annotation, original, changed in
+                            register(undo: { annotation.bounds = original },
+                                     redo: { annotation.bounds = changed })
+                        }, onResize: { annotation, width in
+                            guard annotation.bounds.width > 0 else { return }
+                            if annotation.type == "Ink" {
+                                select(annotation)
+                                resizeSignature(annotation, scale: Double(width / annotation.bounds.width))
+                            } else if let page = annotation.page {
+                                let previous = annotation.bounds
+                                let newWidth = max(28, min(width, page.bounds(for: .cropBox).standardized.maxX - previous.minX))
+                                let next = CGRect(x: previous.minX, y: previous.minY, width: newWidth, height: previous.height)
+                                guard next != previous else { return }
+                                annotation.bounds = next
+                                register(undo: { annotation.bounds = previous }, redo: { annotation.bounds = next })
+                            }
+                        }, onTextCommit: { value, annotation, page, bounds in
+                            commitText(value, editing: annotation, page: page, bounds: bounds)
+                        }, canAddText: tool == .text, onOtherTap: formTap)
                         .accessibilityIdentifier("studio-form-page")
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        if !fillMode || tool == .signature {
-                            Text("Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else if tool == .fields {
-                            Text("Touchez un champ du formulaire. Pour un PDF scanné, utilisez Texte.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        if fillMode && !manualAnnotations.isEmpty && (tool == .text || tool == .date) {
-                            Button("Annuler le dernier ajout", systemImage: "arrow.uturn.backward") {
-                                guard let annotation = manualAnnotations.popLast() else { return }
-                                annotation.page?.removeAnnotation(annotation)
-                                output = nil
-                            }
-                        }
-                        if placed != nil {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Slider(value: Binding(get: { signatureScale }, set: { scale in
-                                    signatureScale = scale
-                                    if let selected = self.placed { resizeSignature(selected, scale: scale) }
-                                }), in: 0.3...3, step: 0.05) {
-                                    Text("Taille de la signature")
-                                } minimumValueLabel: {
-                                    Image(systemName: "minus")
-                                } maximumValueLabel: {
-                                    Image(systemName: "plus")
-                                }
-                                .accessibilityValue("\(Int(signatureScale * 100)) %")
-                                Button("Retirer la signature du PDF", systemImage: "trash", role: .destructive) {
-                                    removePlacement()
-                                }
-                            }
-                        }
-                        if let output {
-                            Button(fillMode ? LocalizedStringKey("Voir la copie") : "Voir la copie signée", systemImage: "eye") {
-                                signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
-                            }
-                            ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
-                            StudioLibrarySaveButton(urls: [output])
-                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
+                        formToolbar
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.regularMaterial)
                     }
-                }.padding()
+                } else {
+                    ContentUnavailableView {
+                        Label("Studio PDF", systemImage: "doc.viewfinder")
+                    } description: {
+                        Text("Choisissez un PDF")
+                    } actions: {
+                        Button("Choisir un PDF", systemImage: "folder") { importing = true }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
             }
             .navigationTitle(fillMode ? LocalizedStringKey("Remplir et signer") : "Signer un PDF")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 let saved = try? StudioSignatureVault.load()
                 hasSavedSignature = saved != nil
@@ -1488,6 +1454,7 @@ private struct StudioSignatureView: View {
                     makeFormFixture()
                 }
                 #endif
+                if !fillMode { tool = .signature }
                 if document == nil, let startingPDF {
                     do { try openPDF(startingPDF) }
                     catch { self.error = studioError(error, locale: locale) }
@@ -1505,13 +1472,130 @@ private struct StudioSignatureView: View {
                     Button(fillMode ? LocalizedStringKey("Créer une copie") : "Créer une copie signée",
                            systemImage: "checkmark.seal", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
-                        .disabled(placements.isEmpty && !editedForm && manualAnnotations.isEmpty)
+                        .disabled(!workspaceChanged)
                         .frame(maxWidth: .infinity)
                         .padding(12)
                         .background(.regularMaterial)
                 }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let document {
+                        Button {
+                            showingPages = true
+                        } label: {
+                            Label("\(currentPage + 1) / \(document.pageCount)", systemImage: "rectangle.grid.1x2")
+                        }.accessibilityIdentifier("studio-page-index")
+                        .accessibilityValue("\(currentPage + 1) / \(document.pageCount)")
+                        Menu {
+                            Button("Annuler", systemImage: "arrow.uturn.backward", action: undoEdit)
+                                .disabled(undoActions.isEmpty)
+                            Button("Rétablir", systemImage: "arrow.uturn.forward", action: redoEdit)
+                                .disabled(redoActions.isEmpty)
+                            if let placed {
+                                Button("Dupliquer", systemImage: "plus.square.on.square") { duplicate(placed) }
+                                if placed.type == "Ink" {
+                                    Button("Faire pivoter", systemImage: "rotate.right") { rotate(placed) }
+                                } else {
+                                    Menu("Style du texte", systemImage: "textformat") {
+                                        Button("Petit") { style(placed, font: .systemFont(ofSize: 10)) }
+                                        Button("Grand") { style(placed, font: .systemFont(ofSize: 19)) }
+                                        Button("Gras") { style(placed, font: .boldSystemFont(ofSize: placed.font?.pointSize ?? 13)) }
+                                        Button("Police à chasse fixe") {
+                                            style(placed, font: .monospacedSystemFont(ofSize: placed.font?.pointSize ?? 13, weight: .regular))
+                                        }
+                                        Button("Noir") { style(placed, color: .black) }
+                                        Button("Bleu") { style(placed, color: .systemBlue) }
+                                        Button("Rouge") { style(placed, color: .systemRed) }
+                                        Button("Aligner à gauche") { style(placed, alignment: .left) }
+                                        Button("Centrer") { style(placed, alignment: .center) }
+                                        Button("Aligner à droite") { style(placed, alignment: .right) }
+                                    }
+                                }
+                                Button("Supprimer", systemImage: "trash", role: .destructive) { remove(placed) }
+                            }
+                            if let output {
+                                Button("Voir la copie", systemImage: "eye") {
+                                    signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text("PDF modifié", locale: locale))
+                                }
+                                ShareLink(item: output)
+                            }
+                            Button("Choisir un PDF", systemImage: "folder") { importing = true }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showingPages) {
+                if let document {
+                    NavigationStack {
+                        ScrollView {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 16)], spacing: 16) {
+                                ForEach(0..<document.pageCount, id: \.self) { index in
+                                    Button {
+                                        pageJump = index
+                                        showingPages = false
+                                    } label: {
+                                        VStack(spacing: 6) {
+                                            if let page = document.page(at: index) {
+                                                Image(uiImage: page.thumbnail(of: CGSize(width: 84, height: 110), for: .cropBox))
+                                                    .resizable().scaledToFit().frame(width: 84, height: 110)
+                                            }
+                                            Text("\(index + 1)").font(.caption.monospacedDigit())
+                                        }.padding(4)
+                                    }.buttonStyle(.plain)
+                                    .accessibilityLabel("Page \(index + 1)")
+                                    .accessibilityIdentifier("studio-page-\(index + 1)")
+                                    .accessibilityAddTraits(index == currentPage ? .isSelected : [])
+                                }
+                            }.padding()
+                        }
+                        .navigationTitle("Pages")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("Fermer") { showingPages = false } }
+                    }
+                }
+            }
+            .sheet(isPresented: $showingSignaturePad) {
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Signature manuscrite modifiable, sans certificat numérique. La modification d’un PDF déjà signé peut invalider ses signatures numériques.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        StudioSignatureCanvas(drawing: $drawing)
+                            .frame(height: 190)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
+                        HStack {
+                            Button("Effacer le tracé", systemImage: "eraser") { drawing = PKDrawing() }
+                            Spacer()
+                            Button("Enregistrer ce tracé", systemImage: "lock") {
+                                do { try StudioSignatureVault.save(drawing); hasSavedSignature = true }
+                                catch { self.error = studioError(error, locale: locale) }
+                            }.disabled(drawing.strokes.isEmpty)
+                        }
+                        if hasSavedSignature {
+                            Button("Oublier le tracé", systemImage: "trash", role: .destructive) {
+                                do {
+                                    try StudioSignatureVault.remove()
+                                    hasSavedSignature = false
+                                } catch { self.error = studioError(error, locale: locale) }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }.padding()
+                    .navigationTitle("Dessiner une signature")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Fermer") { showingSignaturePad = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Utiliser") { showingSignaturePad = false }
+                                .disabled(drawing.strokes.isEmpty)
+                        }
+                    }
+                }.presentationDetents([.medium, .large])
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { response in
                 do {
                     try openPDF(response.get())
@@ -1543,7 +1627,7 @@ private struct StudioSignatureView: View {
     }
 
     private var formToolbar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             Picker("Outil", selection: $tool) {
                 ForEach(FillTool.allCases, id: \.self) { option in Text(option.title).tag(option) }
             }.pickerStyle(.segmented)
@@ -1566,9 +1650,8 @@ private struct StudioSignatureView: View {
                     }
                 }
             case .text:
-                TextField("Texte à ajouter", text: $addedText, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().lineLimit(1...3)
-                    .accessibilityIdentifier("studio-form-manual-text")
+                Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
+                    .font(.caption).foregroundStyle(.secondary)
             case .date:
                 DatePicker("Date à poser", selection: $date, displayedComponents: .date)
             case .signature:
@@ -1598,12 +1681,16 @@ private struct StudioSignatureView: View {
         clearPlacements()
         manualAnnotations.removeAll()
         output = nil
-        addedText = ""
         editedForm = false
+        workspaceChanged = false
+        undoActions.removeAll()
+        redoActions.removeAll()
+        currentPage = 0
+        pageJump = nil
         document = imported
         drawing = PKDrawing()
         showingSignaturePad = false
-        tool = .fields
+        tool = fillMode ? .fields : .signature
         date = Date()
     }
 
@@ -1612,41 +1699,161 @@ private struct StudioSignatureView: View {
         switch tool {
         case .fields:
             guard let field = page.annotations.reversed().first(where: {
-                $0.type == "Widget" && $0.bounds.contains(point) &&
-                    $0.widgetFieldType == .text && !$0.isReadOnly && !$0.isPasswordField
+                $0.type == "Widget" && $0.bounds.contains(point) && !$0.isReadOnly
             }) else { return }
-            openField(field)
-        case .text, .date:
-            let value = tool == .date
-                ? date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
-                : addedText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !value.isEmpty else { return }
-            let candidate = String(value.prefix(200))
-            let font = UIFont.systemFont(ofSize: 11)
-            let measured = (candidate as NSString).size(withAttributes: [.font: font])
-            let pageFrame = view.convert(page.bounds(for: view.displayBox), from: page).standardized.insetBy(dx: 4, dy: 4)
-            let visible = view.convert(pageFrame, to: page).standardized
-            guard pageFrame.width > 20, pageFrame.height > 20, visible.width > 12 else { return }
-            let zoom = max(0.1, view.scaleFactor)
-            let width = min(pageFrame.width, max(48, min(290, measured.width + 12)) * zoom)
-            let height = min(pageFrame.height, (measured.width > 270 ? 46 : 22) * zoom)
-            let x = min(max(tap.x, pageFrame.minX), pageFrame.maxX - width)
-            let y = min(max(tap.y - height / 2, pageFrame.minY), pageFrame.maxY - height)
-            let rect = view.convert(CGRect(x: x, y: y, width: width, height: height), to: page).standardized
-            let annotation = PDFAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
-            annotation.contents = candidate
-            annotation.font = font
-            annotation.fontColor = .black
-            annotation.color = .clear
-            page.addAnnotation(annotation)
-            manualAnnotations.append(annotation)
-            if tool == .text { addedText = "" }
-            output = nil
-            view.annotationsChanged(on: page)
-            view.documentView?.setNeedsDisplay()
-        case .signature:
+            if field.widgetFieldType == .text && !field.isPasswordField {
+                openField(field)
+            } else if field.widgetFieldType == .button && field.widgetControlType == .checkBoxControl {
+                let previous = field.buttonWidgetState
+                let next: PDFWidgetCellState = previous == .onState ? .offState : .onState
+                field.buttonWidgetState = next
+                register(undo: { field.buttonWidgetState = previous }, redo: { field.buttonWidgetState = next })
+            }
+        case .date:
+            let value = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+            let rect = StudioSignaturePDFView.textBounds(at: tap, in: view, page: page, width: 110, height: 25)
+            commitText(value, editing: nil, page: page, bounds: rect)
+        case .text, .signature:
             break
         }
+    }
+
+    private func commitText(_ value: String, editing annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect) {
+        let text = String(value.prefix(2000))
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              bounds.width > 1, bounds.height > 1 else { return }
+        if let annotation {
+            let previous = annotation.contents
+            guard previous != text else { return }
+            annotation.contents = text
+            register(undo: { annotation.contents = previous }, redo: { annotation.contents = text })
+        } else {
+            let note = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
+            note.contents = text
+            note.font = .systemFont(ofSize: 13)
+            note.fontColor = .black
+            note.color = .clear
+            add(note, to: page, signature: false)
+        }
+    }
+
+    private func style(_ annotation: PDFAnnotation, font: UIFont? = nil,
+                       color: UIColor? = nil, alignment: NSTextAlignment? = nil) {
+        let oldFont = annotation.font
+        let oldColor = annotation.fontColor
+        let oldAlignment = annotation.alignment
+        let change = {
+            annotation.font = font ?? oldFont
+            annotation.fontColor = color ?? oldColor
+            annotation.alignment = alignment ?? oldAlignment
+        }
+        change()
+        register(undo: {
+            annotation.font = oldFont
+            annotation.fontColor = oldColor
+            annotation.alignment = oldAlignment
+        }, redo: change)
+    }
+
+    private func register(undo: @escaping () -> Void, redo: @escaping () -> Void) {
+        undoActions.append(StudioEditAction(undo: undo, redo: redo))
+        if undoActions.count > 80 { undoActions.removeFirst() }
+        redoActions.removeAll()
+        markChanged()
+    }
+
+    private func markChanged() {
+        workspaceChanged = true
+        output = nil
+        revision &+= 1
+    }
+
+    private func undoEdit() {
+        guard let action = undoActions.popLast() else { return }
+        action.undo()
+        redoActions.append(action)
+        markChanged()
+    }
+
+    private func redoEdit() {
+        guard let action = redoActions.popLast() else { return }
+        action.redo()
+        undoActions.append(action)
+        markChanged()
+    }
+
+    private func track(_ annotation: PDFAnnotation, on page: PDFPage, signature: Bool) {
+        page.addAnnotation(annotation)
+        if signature { placements.append(annotation) } else { manualAnnotations.append(annotation) }
+        select(annotation)
+    }
+
+    private func untrack(_ annotation: PDFAnnotation) {
+        annotation.page?.removeAnnotation(annotation)
+        placements.removeAll { $0 === annotation }
+        manualAnnotations.removeAll { $0 === annotation }
+        if placed === annotation { placed = nil }
+    }
+
+    private func add(_ annotation: PDFAnnotation, to page: PDFPage, signature: Bool) {
+        track(annotation, on: page, signature: signature)
+        register(undo: { untrack(annotation) }, redo: { track(annotation, on: page, signature: signature) })
+    }
+
+    private func remove(_ annotation: PDFAnnotation) {
+        guard let page = annotation.page else { return }
+        let signature = annotation.type == "Ink"
+        untrack(annotation)
+        register(undo: { track(annotation, on: page, signature: signature) }, redo: { untrack(annotation) })
+    }
+
+    private func duplicate(_ annotation: PDFAnnotation) {
+        guard let page = annotation.page else { return }
+        let box = page.bounds(for: .cropBox).standardized
+        var rect = annotation.bounds.offsetBy(dx: 14, dy: -14)
+        rect.origin.x = min(max(box.minX, rect.minX), max(box.minX, box.maxX - rect.width))
+        rect.origin.y = min(max(box.minY, rect.minY), max(box.minY, box.maxY - rect.height))
+        if annotation.type == "Ink" {
+            let copy = PDFAnnotation(bounds: rect, forType: .ink, withProperties: nil)
+            copy.color = annotation.color
+            copy.border = annotation.border
+            for path in annotation.paths ?? [] {
+                if let ink = path.copy() as? UIBezierPath { copy.add(ink) }
+            }
+            guard copy.paths?.isEmpty == false else { return }
+            add(copy, to: page, signature: true)
+        } else {
+            commitText(annotation.contents ?? "", editing: nil, page: page, bounds: rect)
+        }
+    }
+
+    private func rotate(_ annotation: PDFAnnotation) {
+        let old = annotation.bounds
+        replaceInk(annotation, size: CGSize(width: old.height, height: old.width),
+                   transform: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: old.width))
+    }
+
+    private func replaceInk(_ source: PDFAnnotation, size: CGSize, transform: CGAffineTransform) {
+        guard let page = source.page, let paths = source.paths, size.width > 0, size.height > 0 else { return }
+        let old = source.bounds
+        let box = page.bounds(for: .cropBox).standardized
+        guard size.width <= box.width, size.height <= box.height else { return }
+        let rect = CGRect(x: min(max(old.midX - size.width / 2, box.minX), box.maxX - size.width),
+                          y: min(max(old.midY - size.height / 2, box.minY), box.maxY - size.height),
+                          width: size.width, height: size.height)
+        let updated = PDFAnnotation(bounds: rect, forType: .ink, withProperties: nil)
+        updated.color = source.color
+        updated.border = source.border
+        for path in paths {
+            guard let converted = path.copy() as? UIBezierPath else { continue }
+            converted.apply(transform)
+            updated.add(converted)
+        }
+        guard updated.paths?.isEmpty == false else { return }
+        untrack(source)
+        track(updated, on: page, signature: true)
+        register(undo: { untrack(updated); track(source, on: page, signature: true) },
+                 redo: { untrack(source); track(updated, on: page, signature: true) })
     }
 
     private func openField(_ field: PDFAnnotation) {
@@ -1666,9 +1873,10 @@ private struct StudioSignatureView: View {
         let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
         let value = String(fieldText.prefix(maximum))
         guard field.widgetStringValue != value else { editingField = nil; return }
+        let previous = field.widgetStringValue
         field.widgetStringValue = value
         editedForm = true
-        output = nil
+        register(undo: { field.widgetStringValue = previous }, redo: { field.widgetStringValue = value })
         editingField = nil
     }
 
@@ -1701,9 +1909,14 @@ private struct StudioSignatureView: View {
     private func makeFormFixture() {
         let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
         let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
-            context.beginPage()
-            ("Formulaire de démonstration" as NSString).draw(at: CGPoint(x: 32, y: 32),
-                                                               withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            let args = ProcessInfo.processInfo.arguments
+            let count = args.first(where: { $0.hasPrefix("--qr-pdf-fixture-pages=") })
+                .flatMap { Int($0.dropFirst("--qr-pdf-fixture-pages=".count)) } ?? 1
+            for pageNumber in 1...max(1, min(50, count)) {
+                context.beginPage()
+                ("Formulaire de démonstration · \(pageNumber)" as NSString).draw(at: CGPoint(x: 32, y: 32),
+                                                                   withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            }
         }
         guard let pdf = PDFDocument(data: bytes), let page = pdf.page(at: 0) else { return }
         let field = PDFAnnotation(bounds: CGRect(x: 35, y: 445, width: 300, height: 26), forType: .widget,
@@ -1715,6 +1928,9 @@ private struct StudioSignatureView: View {
         field.fontColor = .black
         field.backgroundColor = .white
         page.addAnnotation(field)
+        if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-rotate") {
+            pdf.page(at: 1)?.rotation = 90
+        }
         document = pdf
         if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
             #if targetEnvironment(simulator)
@@ -1739,12 +1955,22 @@ private struct StudioSignatureView: View {
 
     private func exportSignedCopy() {
         do {
-            guard let document, (!placements.isEmpty || editedForm || !manualAnnotations.isEmpty),
+            guard let document, workspaceChanged,
                   let data = document.dataRepresentation() else {
                 throw CocoaError(.fileWriteUnknown)
             }
             #if DEBUG
             if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("--qr-pdf-fixture-verify-multipage") {
+                    guard let reopened = PDFDocument(data: data), reopened.pageCount == document.pageCount,
+                          Set([0, min(1, document.pageCount - 1), document.pageCount - 1]).allSatisfy({ index in
+                              reopened.page(at: index)?.annotations.contains {
+                                  $0.type == "Ink" && $0.paths?.isEmpty == false
+                              } == true
+                          }), !args.contains("--qr-pdf-fixture-rotate") || reopened.page(at: 1)?.rotation == 90
+                    else { throw CocoaError(.fileWriteUnknown) }
+                } else {
                 guard let reopened = PDFDocument(data: data),
                       reopened.page(at: 0)?.annotations.contains(where: {
                           $0.fieldName == "Nom de démonstration" && $0.widgetStringValue == "Camille Test"
@@ -1756,6 +1982,7 @@ private struct StudioSignatureView: View {
                           annotations.contains(where: { $0.type == "Ink" && $0.paths?.isEmpty == false })
                     else { throw CocoaError(.fileWriteUnknown) }
                 }
+                }
             }
             #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
@@ -1766,36 +1993,13 @@ private struct StudioSignatureView: View {
     }
 
     private func resizeSignature(_ annotation: PDFAnnotation, scale: Double) {
-        guard let baseSignatureSize, let page = annotation.page, let inkPaths = annotation.paths,
-              baseSignatureSize.width > 0, baseSignatureSize.height > 0 else { return }
+        let size = annotation.bounds.size
+        guard let page = annotation.page, size.width > 0, size.height > 0 else { return }
         let box = page.bounds(for: .cropBox).standardized
-        let old = annotation.bounds
-        let effective = min(CGFloat(scale), box.width * 0.94 / baseSignatureSize.width,
-                            box.height * 0.94 / baseSignatureSize.height)
-        guard effective > 0, old.width > 0, old.height > 0 else { return }
-        let width = baseSignatureSize.width * effective
-        let height = baseSignatureSize.height * effective
-        let x = min(max(old.midX - width / 2, box.minX), box.maxX - width)
-        let y = min(max(old.midY - height / 2, box.minY), box.maxY - height)
-        let replacement = PDFAnnotation(bounds: CGRect(x: x, y: y, width: width, height: height),
-                                        forType: .ink, withProperties: nil)
-        replacement.color = annotation.color
-        let border = PDFBorder()
-        border.lineWidth = max(0.6, min(5, 1.6 * effective))
-        replacement.border = border
-        let transform = CGAffineTransform(scaleX: width / old.width, y: height / old.height)
-        for path in inkPaths {
-            if let copy = path.copy() as? UIBezierPath {
-                copy.apply(transform)
-                replacement.add(copy)
-            }
-        }
-        guard replacement.paths?.isEmpty == false else { return }
-        page.removeAnnotation(annotation)
-        page.addAnnotation(replacement)
-        if let index = placements.firstIndex(where: { $0 === annotation }) { placements[index] = replacement }
-        placed = replacement
-        output = nil
+        let bounded = min(max(CGFloat(scale), 0.3), 3, box.width * 0.94 / size.width, box.height * 0.94 / size.height)
+        guard bounded > 0, abs(bounded - 1) > 0.015 else { return }
+        replaceInk(annotation, size: CGSize(width: size.width * bounded, height: size.height * bounded),
+                   transform: CGAffineTransform(scaleX: bounded, y: bounded))
     }
 }
 
@@ -1867,135 +2071,340 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let document: PDFDocument
     let drawing: PKDrawing
     let placements: [PDFAnnotation]
+    let editableText: [PDFAnnotation]
+    let selected: PDFAnnotation?
+    let canPlaceSignature: Bool
+    let revision: Int
+    @Binding var pageJump: Int?
+    let onPageChange: (Int) -> Void
     let onPlace: (PDFAnnotation, PDFPage) -> Void
-    let onSelect: (PDFAnnotation) -> Double
-    let onScale: (Double) -> Void
-    let onMove: () -> Void
-    var onOtherTap: ((PDFView, PDFPage, CGPoint) -> Void)? = nil
+    let onSelect: (PDFAnnotation) -> Void
+    let onMove: (PDFAnnotation, CGRect, CGRect) -> Void
+    let onResize: (PDFAnnotation, CGFloat) -> Void
+    let onTextCommit: (String, PDFAnnotation?, PDFPage, CGRect) -> Void
+    let canAddText: Bool
+    let onOtherTap: (PDFView, PDFPage, CGPoint) -> Void
+
+    static func textBounds(at tap: CGPoint, in view: PDFView, page: PDFPage,
+                           width: CGFloat, height: CGFloat) -> CGRect {
+        let scale = max(view.scaleFactor, 0.1)
+        let display = view.convert(page.bounds(for: view.displayBox), from: page).standardized
+        let w = min(width * scale, display.width)
+        let h = min(height * scale, display.height)
+        let x = min(max(tap.x, display.minX), display.maxX - w)
+        let y = min(max(tap.y - 7 * scale, display.minY), display.maxY - h)
+        return view.convert(CGRect(x: x, y: y, width: w, height: h), to: page).standardized
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
+        view.backgroundColor = .secondarySystemGroupedBackground
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
-        view.autoScales = true
+        view.displayBox = .cropBox
+        view.displaysPageBreaks = true
         view.document = document
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
-        let drag = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.dragged(_:)))
-        drag.maximumNumberOfTouches = 1
-        drag.delegate = context.coordinator
-        view.addGestureRecognizer(drag)
-        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinched(_:)))
-        pinch.delegate = context.coordinator
-        view.addGestureRecognizer(pinch)
-        tap.require(toFail: drag)
-        tap.require(toFail: pinch)
+        view.autoScales = true
+        let coordinator = context.coordinator
+        coordinator.view = view
+        let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
+        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.doubleTapped(_:)))
+        double.numberOfTapsRequired = 2
+        let move = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.dragged(_:)))
+        move.maximumNumberOfTouches = 1
+        move.delegate = coordinator
+        tap.delegate = coordinator
+        double.delegate = coordinator
+        tap.require(toFail: double)
+        tap.require(toFail: move)
+        view.addGestureRecognizer(move)
+        view.addGestureRecognizer(double)
         view.addGestureRecognizer(tap)
+        coordinator.outline.isUserInteractionEnabled = false
+        coordinator.outline.layer.borderWidth = 1.5
+        coordinator.outline.layer.borderColor = UIColor.systemBlue.cgColor
+        coordinator.outline.isHidden = true
+        coordinator.handle.isUserInteractionEnabled = false
+        coordinator.handle.backgroundColor = .systemBlue
+        coordinator.handle.layer.cornerRadius = 6
+        coordinator.handle.frame.size = CGSize(width: 12, height: 12)
+        coordinator.handle.isHidden = true
+        view.addSubview(coordinator.outline)
+        view.addSubview(coordinator.handle)
+        for notification in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged, .PDFViewVisiblePagesChanged] {
+            NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.viewportChanged(_:)),
+                                                   name: notification, object: view)
+        }
+        // Only a one-finger drag that begins on an editable annotation can win.
+        // Never install a PDF annotation pinch: the document always owns two-finger zoom.
         view.layoutIfNeeded()
-        context.coordinator.prioritizeGestures(drag, pinch: pinch, in: view)
+        coordinator.prioritizeAnnotationDrag(move, in: view)
         return view
     }
+
     func updateUIView(_ view: PDFView, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        coordinator.parent = self
         if view.document !== document {
+            coordinator.cancelText()
             view.document = document
             view.autoScales = true
         }
-        view.documentView?.setNeedsDisplay()
+        if let pageJump, let page = document.page(at: pageJump) {
+            view.go(to: page)
+            DispatchQueue.main.async {
+                if coordinator.parent.pageJump == pageJump { coordinator.parent.pageJump = nil }
+                coordinator.reportPage()
+            }
+        }
+        if coordinator.lastRevision != revision {
+            coordinator.lastRevision = revision
+            view.visiblePages.forEach { view.annotationsChanged(on: $0) }
+            view.documentView?.setNeedsDisplay()
+        }
+        coordinator.updateSelection(in: view)
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: StudioSignaturePDFView
+        weak var view: PDFView?
+        let outline = UIView()
+        let handle = UIView()
+        var lastRevision = -1
         private var dragOrigin: CGRect?
-        private var draggedAnnotation: PDFAnnotation?
-        private var pinchBase: Double?
-        init(_ parent: StudioSignaturePDFView) { self.parent = parent }
+        private var dragging: PDFAnnotation?
+        private var resizing = false
+        private var resizeWidth: CGFloat?
+        private var editor: UITextView?
+        private var textTarget: (PDFAnnotation?, PDFPage, CGRect)?
+        private var observing: NSKeyValueObservation?
 
-        func prioritizeGestures(_ drag: UIPanGestureRecognizer, pinch: UIPinchGestureRecognizer, in view: UIView) {
-            for child in view.subviews {
+        init(_ parent: StudioSignaturePDFView) { self.parent = parent }
+        deinit { NotificationCenter.default.removeObserver(self) }
+
+        func prioritizeAnnotationDrag(_ drag: UIPanGestureRecognizer, in container: UIView) {
+            for child in container.subviews {
                 if let scroll = child as? UIScrollView {
                     scroll.panGestureRecognizer.require(toFail: drag)
-                    scroll.pinchGestureRecognizer?.require(toFail: pinch)
+                    if observing == nil {
+                        observing = scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                            guard let self, let view = self.view else { return }
+                            self.updateSelection(in: view)
+                            self.positionTextEditor(in: view)
+                        }
+                    }
                 }
-                prioritizeGestures(drag, pinch: pinch, in: child)
+                prioritizeAnnotationDrag(drag, in: child)
             }
         }
 
-        private func hit(_ point: CGPoint, in view: PDFView, margin: CGFloat = 12) -> PDFAnnotation? {
-            parent.placements.reversed().first { annotation in
-                guard let page = annotation.page else { return false }
-                return view.convert(annotation.bounds, from: page).standardized
-                    .insetBy(dx: -margin, dy: -margin).contains(point)
+        @objc func viewportChanged(_ notification: Notification) {
+            reportPage()
+            guard let view else { return }
+            updateSelection(in: view)
+            positionTextEditor(in: view)
+        }
+
+        func reportPage() {
+            guard let view, let page = view.currentPage else { return }
+            let index = parent.document.index(for: page)
+            guard (0..<parent.document.pageCount).contains(index) else { return }
+            DispatchQueue.main.async { [weak self] in self?.parent.onPageChange(index) }
+        }
+
+        func updateSelection(in view: PDFView) {
+            guard let annotation = dragging ?? parent.selected, let page = annotation.page,
+                  editor == nil else {
+                outline.isHidden = true
+                handle.isHidden = true
+                return
             }
+            var frame = view.convert(annotation.bounds, from: page).standardized
+            if resizing, let resizeWidth, annotation.bounds.width > 0 {
+                frame.size.width = max(16, frame.width * resizeWidth / annotation.bounds.width)
+                if annotation.type == "Ink" {
+                    frame.size.height *= resizeWidth / annotation.bounds.width
+                }
+            }
+            guard frame.intersects(view.bounds) else {
+                outline.isHidden = true
+                handle.isHidden = true
+                return
+            }
+            outline.frame = frame
+            outline.isHidden = false
+            handle.center = CGPoint(x: frame.maxX, y: frame.maxY)
+            handle.isHidden = false
+            view.bringSubviewToFront(outline)
+            view.bringSubviewToFront(handle)
+        }
+
+        private func hit(_ point: CGPoint, in view: PDFView) -> PDFAnnotation? {
+            guard let page = view.page(for: point, nearest: false) else { return nil }
+            return (parent.placements + parent.editableText).reversed().first { annotation in
+                annotation.page === page &&
+                view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -4, dy: -4).contains(point)
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard editor == nil else { return false }
+            return true
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let view = gesture.view as? PDFView else { return false }
-            let point = gesture.location(in: view)
-            let delta = (gesture as? UIPanGestureRecognizer)?.translation(in: view) ?? .zero
-            return hit(CGPoint(x: point.x - delta.x, y: point.y - delta.y), in: view) != nil
+            guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+            let p = pan.location(in: view)
+            let delta = pan.translation(in: view)
+            let initial = CGPoint(x: p.x - delta.x, y: p.y - delta.y)
+            return (!handle.isHidden && handle.frame.insetBy(dx: -16, dy: -16).contains(initial)) ||
+                hit(initial, in: view) != nil
         }
 
-        @objc func pinched(_ gesture: UIPinchGestureRecognizer) {
+        @objc func doubleTapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? PDFView else { return }
-            switch gesture.state {
-            case .began:
-                guard let annotation = hit(gesture.location(in: view), in: view) else { return }
-                pinchBase = parent.onSelect(annotation)
-            case .ended:
-                // Apply once on release so annotation replacement doesn't disrupt the gesture.
-                if let pinchBase { parent.onScale(pinchBase * Double(gesture.scale)) }
-                pinchBase = nil
-            case .failed, .cancelled: pinchBase = nil
-            default: break
+            let minimum = max(0.1, view.scaleFactorForSizeToFit)
+            let target = view.scaleFactor > minimum * 1.3 ? minimum : min(view.maxScaleFactor, minimum * 2)
+            let point = gesture.location(in: view)
+            let page = view.page(for: point, nearest: true)
+            let pagePoint = page.map { view.convert(point, to: $0) }
+            view.scaleFactor = target
+            if target > minimum, let page, let pagePoint {
+                let w = max(20, view.bounds.width / target * 0.80)
+                let h = max(20, view.bounds.height / target * 0.80)
+                view.go(to: CGRect(x: pagePoint.x - w / 2, y: pagePoint.y - h / 2, width: w, height: h), on: page)
             }
         }
 
         @objc func dragged(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view as? PDFView else { return }
-            if gesture.state == .began {
-                let p = gesture.location(in: view)
-                let delta = gesture.translation(in: view)
-                draggedAnnotation = hit(CGPoint(x: p.x - delta.x, y: p.y - delta.y), in: view)
-                if let draggedAnnotation { _ = parent.onSelect(draggedAnnotation) }
-            }
-            guard let annotation = draggedAnnotation, let page = annotation.page else { return }
+            let p = gesture.location(in: view)
+            let delta = gesture.translation(in: view)
             switch gesture.state {
             case .began:
-                dragOrigin = annotation.bounds
+                let initial = CGPoint(x: p.x - delta.x, y: p.y - delta.y)
+                resizing = !handle.isHidden && handle.frame.insetBy(dx: -16, dy: -16).contains(initial)
+                dragging = resizing ? parent.selected : hit(initial, in: view)
+                dragOrigin = dragging?.bounds
+                if let dragging { parent.onSelect(dragging) }
             case .changed, .ended:
-                guard let origin = dragOrigin else { return }
-                let screen = view.convert(CGPoint(x: origin.midX, y: origin.midY), from: page)
-                let movement = gesture.translation(in: view)
-                let position = view.convert(CGPoint(x: screen.x + movement.x, y: screen.y + movement.y), to: page)
+                guard let annotation = dragging, let page = annotation.page, let original = dragOrigin else { return }
                 let box = page.bounds(for: view.displayBox).standardized
-                let x = min(max(position.x - origin.width * 0.5, box.minX), max(box.minX, box.maxX - origin.width))
-                let y = min(max(position.y - origin.height * 0.5, box.minY), max(box.minY, box.maxY - origin.height))
-                let moved = CGRect(origin: CGPoint(x: x, y: y), size: origin.size)
-                if moved != annotation.bounds {
-                    // Ink paths remain annotation-local when its page-space bounds move.
-                    annotation.bounds = moved
+                if resizing {
+                    let display = view.convert(original, from: page).standardized
+                    let ratio = max(0.3, min(3, (display.width + delta.x) / max(1, display.width)))
+                    resizeWidth = original.width * ratio
+                    if gesture.state == .ended, let resizeWidth { parent.onResize(annotation, resizeWidth) }
+                } else {
+                    let center = view.convert(CGPoint(x: original.midX, y: original.midY), from: page)
+                    let new = view.convert(CGPoint(x: center.x + delta.x, y: center.y + delta.y), to: page)
+                    let x = min(max(new.x - original.width / 2, box.minX), max(box.minX, box.maxX - original.width))
+                    let y = min(max(new.y - original.height / 2, box.minY), max(box.minY, box.maxY - original.height))
+                    annotation.bounds = CGRect(origin: CGPoint(x: x, y: y), size: original.size)
                     view.annotationsChanged(on: page)
-                    view.documentView?.setNeedsDisplay()
-                    parent.onMove()
+                    if gesture.state == .ended, annotation.bounds != original {
+                        parent.onMove(annotation, original, annotation.bounds)
+                    }
                 }
-                if gesture.state == .ended { dragOrigin = nil; draggedAnnotation = nil }
+                if gesture.state == .ended { clearDrag() }
+                updateSelection(in: view)
             case .cancelled, .failed:
-                if let dragOrigin { annotation.bounds = dragOrigin }
-                view.annotationsChanged(on: page)
-                view.documentView?.setNeedsDisplay()
-                dragOrigin = nil
-                draggedAnnotation = nil
+                if let dragging, let dragOrigin, let page = dragging.page {
+                    dragging.bounds = dragOrigin
+                    view.annotationsChanged(on: page)
+                }
+                clearDrag()
+                updateSelection(in: view)
             default: break
             }
         }
 
+        private func clearDrag() {
+            dragOrigin = nil
+            dragging = nil
+            resizing = false
+            resizeWidth = nil
+        }
+
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view as? PDFView else { return }
-            let tap = gesture.location(in: view)
-            guard let page = view.page(for: tap, nearest: false) else { return }
-            if let handler = parent.onOtherTap { handler(view, page, tap); return }
+            let p = gesture.location(in: view)
+            guard let page = view.page(for: p, nearest: false) else { return }
+            if let annotation = hit(p, in: view) {
+                parent.onSelect(annotation)
+                if parent.canAddText, annotation.type == "FreeText" {
+                    openText(annotation.contents ?? "", annotation: annotation, page: page, bounds: annotation.bounds, in: view)
+                }
+                return
+            }
+            if parent.canAddText {
+                let bounds = StudioSignaturePDFView.textBounds(at: p, in: view, page: page, width: 220, height: 84)
+                openText("", annotation: nil, page: page, bounds: bounds, in: view)
+            } else if parent.canPlaceSignature {
+                placeSignature(at: p, in: view, page: page)
+            } else {
+                parent.onOtherTap(view, page, p)
+            }
+        }
+
+        private func positionTextEditor(in view: PDFView) {
+            guard let edit = textTarget, let editor else { return }
+            let bounds = view.convert(edit.2, from: edit.1).standardized
+            editor.frame = bounds
+            if let font = edit.0?.font {
+                editor.font = font.withSize(max(10, font.pointSize * view.scaleFactor))
+            } else {
+                editor.font = .systemFont(ofSize: max(10, 13 * view.scaleFactor))
+            }
+        }
+
+        private func openText(_ value: String, annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect, in view: PDFView) {
+            cancelText()
+            let textView = UITextView()
+            textView.text = value
+            textView.accessibilityLabel = NSLocalizedString("Texte à ajouter", comment: "")
+            textView.accessibilityIdentifier = "studio-form-manual-text"
+            textView.textColor = .label
+            textView.backgroundColor = .systemBackground
+            textView.layer.borderWidth = 1.5
+            textView.layer.borderColor = UIColor.systemBlue.cgColor
+            textView.layer.cornerRadius = 6
+            textView.textContainerInset = UIEdgeInsets(top: 5, left: 4, bottom: 5, right: 4)
+            let toolbar = UIToolbar()
+            toolbar.items = [
+                UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancelText)),
+                UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+                UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(commitText))
+            ]
+            toolbar.sizeToFit()
+            textView.inputAccessoryView = toolbar
+            editor = textView
+            textTarget = (annotation, page, bounds)
+            view.addSubview(textView)
+            positionTextEditor(in: view)
+            updateSelection(in: view)
+            textView.becomeFirstResponder()
+        }
+
+        @objc func cancelText() {
+            editor?.resignFirstResponder()
+            editor?.removeFromSuperview()
+            editor = nil
+            textTarget = nil
+            if let view { updateSelection(in: view) }
+        }
+
+        @objc private func commitText() {
+            guard let target = textTarget, let value = editor?.text else { return }
+            cancelText()
+            parent.onTextCommit(value, target.0, target.1, target.2)
+        }
+
+        private func placeSignature(at tap: CGPoint, in view: PDFView, page: PDFPage) {
             guard !parent.drawing.strokes.isEmpty else { return }
-            if let annotation = hit(tap, in: view, margin: 0) { _ = parent.onSelect(annotation); return }
             let source = parent.drawing.bounds
             guard !source.isEmpty, !source.isInfinite, source.width > 0, source.height > 0 else { return }
             let pageRect = view.convert(page.bounds(for: view.displayBox), from: page).standardized.insetBy(dx: 4, dy: 4)
@@ -2005,8 +2414,8 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             let height = source.height * scale
             let origin = CGPoint(x: min(max(tap.x - width / 2, pageRect.minX), pageRect.maxX - width),
                                  y: min(max(tap.y - height / 2, pageRect.minY), pageRect.maxY - height))
-            let target = CGRect(origin: origin, size: CGSize(width: width, height: height))
-            let bounds = view.convert(target, to: page).standardized.insetBy(dx: -3, dy: -3)
+            let rect = CGRect(origin: origin, size: CGSize(width: width, height: height))
+            let bounds = view.convert(rect, to: page).standardized.insetBy(dx: -2, dy: -2)
             let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
             annotation.color = .black
             let border = PDFBorder()
@@ -2031,7 +2440,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             }
             parent.onPlace(annotation, page)
             view.annotationsChanged(on: page)
-            view.documentView?.setNeedsDisplay()
+            UISelectionFeedbackGenerator().selectionChanged()
         }
     }
 }
