@@ -37,11 +37,3 @@ jobs:
           .venv/bin/python -m pip install --disable-pip-version-check -r wallet_service/requirements.txt
           .venv/bin/python -m unittest qa.wallet_21_test
           .venv/bin/python qa/validate_localization.py
-
-      - name: Fill a native PDF field and reopen the saved copy
-        if: github.ref_name == 'feature/qr-pdf-fill-sign'
-        timeout-minutes: 12
-        run: |
-          set -o pipefail
-          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for v in json.load(sys.stdin)["devices"].values() for d in v if d.get("isAvailable") and d["name"] == "iPhone 16"))')"
-          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:QRPermanentUITests/PDFFormTests

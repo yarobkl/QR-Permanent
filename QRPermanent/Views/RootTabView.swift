@@ -1428,6 +1428,7 @@ private struct StudioSignatureView: View {
                             if let placed { resizeSignature(placed, scale: signatureScale) }
                         }, onMove: { output = nil }, onOtherTap: fillMode && tool != .signature ? formTap : nil)
                         .frame(height: 340)
+                        .accessibilityIdentifier("studio-form-page")
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
                         if !fillMode || tool == .signature {
@@ -1703,6 +1704,22 @@ private struct StudioSignatureView: View {
         field.backgroundColor = .white
         page.addAnnotation(field)
         document = pdf
+        if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
+            #if targetEnvironment(simulator)
+            let points = [CGPoint(x: 8, y: 29), CGPoint(x: 22, y: 6), CGPoint(x: 29, y: 32),
+                          CGPoint(x: 40, y: 10), CGPoint(x: 45, y: 28), CGPoint(x: 71, y: 15),
+                          CGPoint(x: 88, y: 24), CGPoint(x: 104, y: 14)]
+            let controlPoints = points.enumerated().map { index, point in
+                PKStrokePoint(location: point, timeOffset: Double(index) * 0.06,
+                              size: CGSize(width: 2, height: 2), opacity: 1, force: 0.5,
+                              azimuth: 0, altitude: .pi / 2)
+            }
+            let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                                  path: PKStrokePath(controlPoints: controlPoints, creationDate: Date()))
+            let sample = PKDrawing(strokes: [stroke])
+            if (try? StudioSignatureVault.save(sample)) != nil { hasSavedSignature = true }
+            #endif
+        }
     }
     #endif
 
@@ -1718,6 +1735,13 @@ private struct StudioSignatureView: View {
                       reopened.page(at: 0)?.annotations.contains(where: {
                           $0.fieldName == "Nom de démonstration" && $0.widgetStringValue == "Camille Test"
                       }) == true else { throw CocoaError(.fileWriteUnknown) }
+                if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
+                    let annotations = reopened.page(at: 0)?.annotations ?? []
+                    let expectedDate = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+                    guard annotations.contains(where: { $0.type == "FreeText" && $0.contents == expectedDate }),
+                          annotations.contains(where: { $0.type == "Ink" && $0.paths?.isEmpty == false })
+                    else { throw CocoaError(.fileWriteUnknown) }
+                }
             }
             #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")

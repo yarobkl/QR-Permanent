@@ -1,7 +1,7 @@
 name: QR document iPhone 17 proof
 on:
   push:
-    branches: [feature/qr-document-composer]
+    branches: [feature/qr-document-composer, feature/qr-pdf-fill-sign]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,8 +33,12 @@ jobs:
           echo "QR_DEVICE=$device" >> "$GITHUB_ENV"
       - name: Confirm the QR scans on the exported PDF and capture iPhone 17
         run: |
+          tests=(-only-testing:QRPermanentUITests/QRDocumentComposerTests)
+          if [[ "$GITHUB_REF_NAME" = "feature/qr-pdf-fill-sign" ]]; then
+            tests+=(-only-testing:QRPermanentUITests/PDFFormTests)
+          fi
           set -o pipefail
-          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent             -destination "platform=iOS Simulator,id=$QR_DEVICE"             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/QRCapture.xcresult"             CODE_SIGNING_ALLOWED=NO -only-testing:QRPermanentUITests/QRDocumentComposerTests
+          xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent             -destination "platform=iOS Simulator,id=$QR_DEVICE"             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/QRCapture.xcresult"             CODE_SIGNING_ALLOWED=NO "${tests[@]}"
       - name: Extract the native screenshots
         if: always()
         run: |
@@ -49,7 +53,7 @@ jobs:
           for entry in json.loads((folder / "manifest.json").read_text()):
               for attachment in entry.get("attachments", []):
                   original = attachment.get("suggestedHumanReadableName", "")
-                  for name in ("01-Sources", "02-QR-sur-le-PDF", "03-Scan-verifie", "03-Scan-non-confirme"):
+                  for name in ("01-Sources", "02-QR-sur-le-PDF", "03-Scan-verifie", "03-Scan-non-confirme", "11-Saisie-formulaire", "12-Date-sur-le-PDF", "13-Signature-sur-le-PDF", "14-Copie-PDF-verifiee", "14-Controle-PDF"):
                       if name in original:
                           file = folder / attachment["exportedFileName"]
                           shutil.copyfile(file, Path("qr-iphone17") / (name + file.suffix))

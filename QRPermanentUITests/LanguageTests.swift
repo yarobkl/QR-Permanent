@@ -115,10 +115,10 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
-    func testNativeFieldSurvivesSavingAndReopeningAPDFCopy() {
+    func testFillSignDateAndReopenPDFCopy() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
-                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture"]
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-pdf-gallery"]
         app.launch()
         let studio = app.tabBars.buttons["Studio PDF"]
         XCTAssertTrue(studio.waitForExistence(timeout: 10))
@@ -136,11 +136,34 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(value.waitForExistence(timeout: 10))
         value.tap()
         value.typeText("Camille Test")
+        capture("11-Saisie-formulaire")
         app.buttons["Appliquer"].tap()
+
+        app.buttons["Date"].firstMatch.tap()
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.47, dy: 0.58)).tap()
+        capture("12-Date-sur-le-PDF")
+
+        app.buttons["Signature"].firstMatch.tap()
+        let useSignature = app.buttons["Utiliser ma signature"]
+        XCTAssertTrue(useSignature.waitForExistence(timeout: 10))
+        useSignature.tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.68)).tap()
+        capture("13-Signature-sur-le-PDF")
+
         let create = app.buttons["Créer une copie"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
-        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12),
-                      "The app only opens the preview after rereading the expected native field value.")
+        let ready = app.navigationBars["PDF modifié"].waitForExistence(timeout: 12)
+        capture(ready ? "14-Copie-PDF-verifiee" : "14-Controle-PDF")
+        XCTAssertTrue(ready, "The preview opens only after the actual PDF is reopened with the field, date and signature. UI: \(app.debugDescription)")
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
