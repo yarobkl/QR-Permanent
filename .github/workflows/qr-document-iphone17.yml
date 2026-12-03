@@ -29,7 +29,7 @@ jobs:
           )"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState discharging --batteryLevel 100
           echo "QR_DEVICE=$device" >> "$GITHUB_ENV"
       - name: Confirm the QR scans on the exported PDF and capture iPhone 17
         run: |
