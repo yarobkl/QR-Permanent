@@ -90,15 +90,25 @@ final class QRDocumentComposerTests: XCTestCase {
 
         let pdf = app.buttons["QR fixture.pdf"]
         XCTAssertTrue(pdf.waitForExistence(timeout: 10))
+        capture("01-Sources")
         pdf.tap()
         let next = app.buttons["qr-document-next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
+        capture("02-QR-sur-le-PDF")
         let test = app.buttons["qr-document-test-scan"]
         for _ in 0..<4 where !test.isHittable { app.swipeUp() }
         XCTAssertTrue(test.isHittable)
         test.tap()
         let passed = app.descendants(matching: .any)["qr-document-scan-pass"].firstMatch
         XCTAssertTrue(passed.waitForExistence(timeout: 15), "The re-opened PDF must decode the original Wi-Fi payload")
+        capture("03-Scan-verifie")
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
