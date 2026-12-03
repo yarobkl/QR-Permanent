@@ -123,13 +123,28 @@ struct StudioOriginalPDFView: View {
             }
             .task {
                 #if DEBUG && targetEnvironment(simulator)
-                if bytes == nil, ProcessInfo.processInfo.arguments.contains("--qr-original-pdf-fixture") {
+                let fixtureArgs = ProcessInfo.processInfo.arguments
+                let scannedFixture = fixtureArgs.contains("--qr-original-pdf-scan-fixture")
+                if bytes == nil, scannedFixture || fixtureArgs.contains("--qr-original-pdf-fixture") {
                     let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
+                    let raster = scannedFixture ? UIGraphicsImageRenderer(size: bounds.size).image { context in
+                        context.cgContext.setFillColor(UIColor.white.cgColor)
+                        context.cgContext.fill(bounds)
+                        let style: [NSAttributedString.Key: Any] = [
+                            .font: UIFont.systemFont(ofSize: 28, weight: .semibold),
+                            .foregroundColor: UIColor.black
+                        ]
+                        ("FACTURE SCAN 2026" as NSString).draw(at: CGPoint(x: 45, y: 120), withAttributes: style)
+                    } : nil
                     let sample = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
                         context.beginPage()
-                        let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20)]
-                        ("DATE 2026" as NSString).draw(at: CGPoint(x: 72, y: 148), withAttributes: style)
-                        ("UNTOUCHED 0123456789" as NSString).draw(at: CGPoint(x: 72, y: 360), withAttributes: style)
+                        if let raster {
+                            raster.draw(in: bounds)
+                        } else {
+                            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20)]
+                            ("DATE 2026" as NSString).draw(at: CGPoint(x: 72, y: 148), withAttributes: style)
+                            ("UNTOUCHED 0123456789" as NSString).draw(at: CGPoint(x: 72, y: 360), withAttributes: style)
+                        }
                     }
                     initial = sample
                     loadSnapshot(sample)
@@ -183,6 +198,7 @@ struct StudioOriginalPDFView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Texte reconnu, non éditable dans l’image du PDF.").font(.subheadline.weight(.semibold))
                             Text(ocrOutput ?? "Aucun texte reconnu.").textSelection(.enabled)
+                                .accessibilityIdentifier("original-pdf-recognized-text")
                         }.frame(maxWidth: .infinity, alignment: .leading).padding()
                     }.navigationTitle("Reconnaissance locale").toolbar { Button("Fermer") { showOCR = false } }
                 }
