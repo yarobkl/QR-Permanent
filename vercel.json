@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "feature/qr-permanent-2.0": false,
-      "feature/qr-permanent-2.1": false
+      "feature/qr-permanent-2.1": false,
+      "feature/qr-document-composer": false
     }
   }
 }

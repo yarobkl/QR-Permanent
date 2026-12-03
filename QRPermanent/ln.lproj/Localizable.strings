@@ -296,3 +296,26 @@
 "Oublier le tracé" = "Longolá sinyatire oyo ebatelami";
 "Le QR correspond au contenu enregistré." = "QR ekokani na makambo oyo ebatelami.";
 "Lecture du QR non confirmée. Essayez de le scanner." = "Kotanga QR endimami te. Meká kosala scanner code QR.";
+
+"Ajouter à un document" = "Bakisa na mokanda";
+"Parcourir Fichiers" = "Fungolá Fisyé";
+"Choisir une photo" = "Poná foto";
+"Prendre une photo" = "Zwá foto";
+"Documents récents" = "Mikanda ya sika";
+"Aucun PDF ni image dans le Studio PDF." = "PDF to foto ezali te na Studio PDF.";
+"Exporter en SVG transparent" = "Kaba SVG transparent";
+"Impossible de préparer le document." = "Tokoki kobongisa mokanda te.";
+"Page précédente" = "Lokasa ya liboso";
+"Page suivante" = "Lokasa oyo elandi";
+"Position du QR" = "Esika ya code QR";
+"Taille du QR" = "Bunene ya code QR";
+"Recentrer" = "Zongisá na katikati";
+"Retirer le QR" = "Longolá code QR";
+"Fond blanc" = "Fond ya mpɛmbɛ";
+"La copie PDF est destinée à l’impression. Les liens, champs et signatures numériques de la page modifiée ne sont pas conservés. L’original reste intact." = "Copie PDF ezali mpo na impression. Ba liens, ba champs mpe ba signatures numériques ya lokasa oyo ebongwani ekobatelama te. Mokanda ya ebandeli ebongwani te.";
+"Tester le scan" = "Meká scanner";
+"QR reconnu sur la copie." = "Code QR emonani na copie.";
+"Scan non confirmé : agrandissez le QR ou activez le fond blanc." = "Scan endimami te. Kolisá code QR to tyá fond ya mpɛmbɛ.";
+"Préparer la copie" = "Bongisá copie";
+"Replacer le QR" = "Zongisá code QR";
+"Changer de document" = "Bongolá mokanda";

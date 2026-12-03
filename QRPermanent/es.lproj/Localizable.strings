@@ -296,3 +296,26 @@
 "Oublier le tracé" = "Olvidar la firma guardada";
 "Le QR correspond au contenu enregistré." = "El QR coincide con el contenido guardado.";
 "Lecture du QR non confirmée. Essayez de le scanner." = "No se confirmó la lectura del QR. Intenta escanearlo.";
+
+"Ajouter à un document" = "Añadir a un documento";
+"Parcourir Fichiers" = "Explorar Archivos";
+"Choisir une photo" = "Elegir una foto";
+"Prendre une photo" = "Hacer una foto";
+"Documents récents" = "Documentos recientes";
+"Aucun PDF ni image dans le Studio PDF." = "No hay PDF ni imágenes en Studio PDF.";
+"Exporter en SVG transparent" = "Exportar SVG transparente";
+"Impossible de préparer le document." = "No se pudo preparar el documento.";
+"Page précédente" = "Página anterior";
+"Page suivante" = "Página siguiente";
+"Position du QR" = "Posición del QR";
+"Taille du QR" = "Tamaño del QR";
+"Recentrer" = "Centrar de nuevo";
+"Retirer le QR" = "Quitar el QR";
+"Fond blanc" = "Fondo blanco";
+"La copie PDF est destinée à l’impression. Les liens, champs et signatures numériques de la page modifiée ne sont pas conservés. L’original reste intact." = "La copia PDF es para imprimir. No se conservan los enlaces, campos ni firmas digitales de la página editada. El original no cambia.";
+"Tester le scan" = "Probar el escaneo";
+"QR reconnu sur la copie." = "QR detectado en la copia.";
+"Scan non confirmé : agrandissez le QR ou activez le fond blanc." = "Escaneo no confirmado. Amplía el QR o activa el fondo blanco.";
+"Préparer la copie" = "Preparar copia";
+"Replacer le QR" = "Volver a colocar el QR";
+"Changer de document" = "Cambiar de documento";

@@ -296,3 +296,26 @@
 "Oublier le tracé" = "نسيان التوقيع المحفوظ";
 "Le QR correspond au contenu enregistré." = "رمز QR يطابق المحتوى المحفوظ.";
 "Lecture du QR non confirmée. Essayez de le scanner." = "لم تتأكد قراءة الرمز. حاول مسحه ضوئيًا.";
+
+"Ajouter à un document" = "إضافة إلى مستند";
+"Parcourir Fichiers" = "تصفح الملفات";
+"Choisir une photo" = "اختيار صورة";
+"Prendre une photo" = "التقاط صورة";
+"Documents récents" = "المستندات الأخيرة";
+"Aucun PDF ni image dans le Studio PDF." = "لا توجد ملفات PDF أو صور في استوديو PDF.";
+"Exporter en SVG transparent" = "تصدير SVG شفاف";
+"Impossible de préparer le document." = "تعذر تجهيز المستند.";
+"Page précédente" = "الصفحة السابقة";
+"Page suivante" = "الصفحة التالية";
+"Position du QR" = "موضع رمز QR";
+"Taille du QR" = "حجم رمز QR";
+"Recentrer" = "إعادة التوسيط";
+"Retirer le QR" = "إزالة رمز QR";
+"Fond blanc" = "خلفية بيضاء";
+"La copie PDF est destinée à l’impression. Les liens, champs et signatures numériques de la page modifiée ne sont pas conservés. L’original reste intact." = "نسخة PDF مخصصة للطباعة. لا تُحفظ الروابط والحقول والتوقيعات الرقمية في الصفحة المعدلة. يبقى الملف الأصلي كما هو.";
+"Tester le scan" = "اختبار القراءة";
+"QR reconnu sur la copie." = "تم التعرف على رمز QR في النسخة.";
+"Scan non confirmé : agrandissez le QR ou activez le fond blanc." = "لم تُؤكَّد القراءة. كبّر رمز QR أو فعّل الخلفية البيضاء.";
+"Préparer la copie" = "تجهيز النسخة";
+"Replacer le QR" = "إعادة وضع رمز QR";
+"Changer de document" = "تغيير المستند";

@@ -46,6 +46,7 @@ struct QRCodeDetailView: View {
                             }
                         }
                     }
+                    QRDocumentButton(payload: code.payload)
                     Button {
                         UIPasteboard.general.string = code.payload
                     } label: {

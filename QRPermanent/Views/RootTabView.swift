@@ -2250,3 +2250,11 @@ private extension Data {
         zip16(UInt16(truncatingIfNeeded: value >> 16))
     }
 }
+
+// The QR composer shares the Studio's existing local library and bounded file reader.
+enum QRStudioDocuments {
+    static func savedFiles() throws -> [URL] { try StudioLibrary.contents() }
+    static func read(_ url: URL) throws -> Data {
+        try StudioConversionEngine.read(url, remaining: 50_000_000)
+    }
+}

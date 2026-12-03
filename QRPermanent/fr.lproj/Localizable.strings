@@ -296,3 +296,26 @@
 "Oublier le tracé" = "Oublier le tracé";
 "Le QR correspond au contenu enregistré." = "Le QR correspond au contenu enregistré.";
 "Lecture du QR non confirmée. Essayez de le scanner." = "Lecture du QR non confirmée. Essayez de le scanner.";
+
+"Ajouter à un document" = "Ajouter à un document";
+"Parcourir Fichiers" = "Parcourir Fichiers";
+"Choisir une photo" = "Choisir une photo";
+"Prendre une photo" = "Prendre une photo";
+"Documents récents" = "Documents récents";
+"Aucun PDF ni image dans le Studio PDF." = "Aucun PDF ni image dans le Studio PDF.";
+"Exporter en SVG transparent" = "Exporter en SVG transparent";
+"Impossible de préparer le document." = "Impossible de préparer le document.";
+"Page précédente" = "Page précédente";
+"Page suivante" = "Page suivante";
+"Position du QR" = "Position du QR";
+"Taille du QR" = "Taille du QR";
+"Recentrer" = "Recentrer";
+"Retirer le QR" = "Retirer le QR";
+"Fond blanc" = "Fond blanc";
+"La copie PDF est destinée à l’impression. Les liens, champs et signatures numériques de la page modifiée ne sont pas conservés. L’original reste intact." = "La copie PDF est destinée à l’impression. Les liens, champs et signatures numériques de la page modifiée ne sont pas conservés. L’original reste intact.";
+"Tester le scan" = "Tester le scan";
+"QR reconnu sur la copie." = "QR reconnu sur la copie.";
+"Scan non confirmé : agrandissez le QR ou activez le fond blanc." = "Scan non confirmé : agrandissez le QR ou activez le fond blanc.";
+"Préparer la copie" = "Préparer la copie";
+"Replacer le QR" = "Replacer le QR";
+"Changer de document" = "Changer de document";
