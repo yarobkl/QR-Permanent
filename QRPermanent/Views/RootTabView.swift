@@ -648,7 +648,7 @@ private struct StudioPDFReader: View {
             .navigationTitle(isEditedCopy ? AppLanguage.text("PDF modifié", locale: locale) : file.title)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
-                StudioPDFTextEditor(file: editing) { editedCopy = $0 }
+                StudioSignatureView(fillMode: true, startingPDF: editing.url, startWithText: true) { editedCopy = $0 }
             }
             .sheet(item: $fillCopy) { editing in
                 StudioSignatureView(fillMode: true, startingPDF: editing.url)
@@ -1333,9 +1333,14 @@ private enum StudioConversionEngine {
 private struct StudioSignatureView: View {
     let fillMode: Bool
     let startingPDF: URL?
-    init(fillMode: Bool = false, startingPDF: URL? = nil) {
+    let startWithText: Bool
+    let onExport: ((StudioOpenedPDF) -> Void)?
+    init(fillMode: Bool = false, startingPDF: URL? = nil, startWithText: Bool = false,
+         onExport: ((StudioOpenedPDF) -> Void)? = nil) {
         self.fillMode = fillMode
         self.startingPDF = startingPDF
+        self.startWithText = startWithText
+        self.onExport = onExport
     }
 
     private enum FillTool: String, CaseIterable {
@@ -1487,7 +1492,7 @@ private struct StudioSignatureView: View {
                         } label: {
                             Label("\(currentPage + 1) / \(document.pageCount)", systemImage: "rectangle.grid.1x2")
                         }.accessibilityIdentifier("studio-page-index")
-                        .accessibilityValue("\(currentPage + 1) / \(document.pageCount)")
+                        .accessibilityValue(pageAccessibilityValue(document))
                         Menu {
                             Button("Annuler", systemImage: "arrow.uturn.backward", action: undoEdit)
                                 .disabled(undoActions.isEmpty)
@@ -1626,6 +1631,17 @@ private struct StudioSignatureView: View {
         }
     }
 
+    private func pageAccessibilityValue(_ document: PDFDocument) -> String {
+        let value = "\(currentPage + 1) / \(document.pageCount)"
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-verify-multipage") {
+            let page = document.page(at: currentPage)
+            return "\(value) · ink=\(placements.filter { $0.page === page }.count)"
+        }
+        #endif
+        return value
+    }
+
     private var formToolbar: some View {
         VStack(alignment: .leading, spacing: 6) {
             Picker("Outil", selection: $tool) {
@@ -1690,7 +1706,7 @@ private struct StudioSignatureView: View {
         document = imported
         drawing = PKDrawing()
         showingSignaturePad = false
-        tool = fillMode ? .fields : .signature
+        tool = startWithText ? .text : (fillMode ? .fields : .signature)
         date = Date()
     }
 
@@ -1986,9 +2002,11 @@ private struct StudioSignatureView: View {
             }
             #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
-            if fillMode { formOutputs.append(url) }
+            if fillMode && onExport == nil { formOutputs.append(url) }
             output = url
-            signedPreview = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
+            let copy = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
+            onExport?(copy)
+            signedPreview = copy
         } catch { self.error = studioError(error, locale: locale) }
     }
 
