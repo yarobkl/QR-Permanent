@@ -53,6 +53,7 @@ struct StudioOriginalPDFView: View {
     @State private var pagePicker = false
     @State private var ocrOutput: String?
     @State private var showOCR = false
+    @State private var showBlocks = false
     @State private var recognizing = false
     @State private var failure: String?
     @State private var export: URL?
@@ -90,6 +91,10 @@ struct StudioOriginalPDFView: View {
                             Button("\(page + 1) / \(pdf.pageCount)") { pagePicker = true }.accessibilityIdentifier("original-pdf-page")
                             Button("Page suivante", systemImage: "chevron.right") { go(page + 1) }.labelStyle(.iconOnly).disabled(page + 1 >= pdf.pageCount)
                             Spacer()
+                            Button("Blocs de texte", systemImage: "list.bullet") {
+                                selection = nil
+                                showBlocks = true
+                            }.labelStyle(.iconOnly).disabled(blocks.isEmpty).accessibilityIdentifier("original-pdf-blocks")
                             Button("OCR local", systemImage: "text.viewfinder") { recognize() }.disabled(recognizing)
                         }.padding(12).background(.bar)
                     }
@@ -190,6 +195,31 @@ struct StudioOriginalPDFView: View {
                 NavigationStack {
                     List(0..<(pdf?.pageCount ?? 0), id: \.self) { i in Button("Page \(i + 1)") { go(i); pagePicker = false } }
                         .navigationTitle("Pages").toolbar { Button("Fermer") { pagePicker = false } }
+                }
+            }
+            .sheet(isPresented: $showBlocks, onDismiss: {
+                if let selection { startEditing(selection) }
+            }) {
+                NavigationStack {
+                    List(blocks) { block in
+                        Button {
+                            selection = block
+                            showBlocks = false
+                        } label: {
+                            Text(block.text).lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .navigationTitle("Blocs de texte")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Fermer") {
+                                selection = nil
+                                showBlocks = false
+                            }
+                        }
+                    }
+                    .interactiveDismissDisabled()
                 }
             }
             .sheet(isPresented: $showOCR) {
@@ -294,6 +324,12 @@ struct StudioOriginalPDFView: View {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             let url = folder.appendingPathComponent("PDF-modifie.pdf")
             try bytes.write(to: url, options: [.atomic, .completeFileProtection])
+            guard let stored = try? Data(contentsOf: url), stored == bytes,
+                  let reopened = PDFDocument(data: stored), reopened.pageCount == pdf?.pageCount else {
+                try? FileManager.default.removeItem(at: folder)
+                showFailure(5)
+                return
+            }
             if let onExport { onExport(url); dismiss() }
             else { export = url }
         } catch { failure = error.localizedDescription }
