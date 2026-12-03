@@ -1,7 +1,7 @@
 name: Studio PDF 2.0 iPhone proof
 on:
   push:
-    branches: [feature/studio-pdf-2]
+    branches: [feature/studio-pdf-2, feature/studio-pdf-original-editing]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$QR_STUDIO_DEVICE" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/StudioPDF.xcresult" \
             -only-testing:QRPermanentUITests/PDFFormTests \
+            -only-testing:QRPermanentUITests/StudioOriginalPDFTests \
             -only-testing:QRPermanentUITests/StudioPDFMultipageTests \
             -only-testing:QRPermanentUITests/QRDocumentComposerTests \
             -only-testing:QRPermanentUITests/LanguageTests \
