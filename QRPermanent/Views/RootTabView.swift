@@ -36,6 +36,7 @@ private struct PDFStudioView: View {
     @State private var importing = false
     @State private var advancedTool: StudioTool?
     @State private var signing = false
+    @State private var fillingAndSigning = false
     @State private var libraryOpen = false
     @State private var scanning = false
     @State private var merging = false
@@ -72,6 +73,7 @@ private struct PDFStudioView: View {
                 .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: merging, onCompletion: handleImport)
                 .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
                 .sheet(isPresented: $signing) { StudioSignatureView() }
+                .sheet(isPresented: $fillingAndSigning) { StudioSignatureView(fillMode: true) }
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
@@ -122,6 +124,9 @@ private struct PDFStudioView: View {
     @ViewBuilder
     private var pdfToolsSection: some View {
         Section("Outils PDF") {
+            Button { fillingAndSigning = true } label: {
+                tool("Remplir et signer", "Champs, signature et date", "character.cursor.ibeam")
+            }.accessibilityIdentifier("studio-fill-sign")
             Button { scanning = true } label: {
                 tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
             }.disabled(!VNDocumentCameraViewController.isSupported)
@@ -600,6 +605,7 @@ private struct StudioPDFReader: View {
     @State private var selectedIndex = 0
     @State private var editor: StudioOpenedPDF?
     @State private var pageRewrite: StudioOpenedPDF?
+    @State private var fillCopy: StudioOpenedPDF?
     @State private var editedCopy: StudioOpenedPDF?
     let file: StudioOpenedPDF
 
@@ -644,6 +650,9 @@ private struct StudioPDFReader: View {
             .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFTextEditor(file: editing) { editedCopy = $0 }
             }
+            .sheet(item: $fillCopy) { editing in
+                StudioSignatureView(fillMode: true, startingPDF: editing.url)
+            }
             .sheet(item: $pageRewrite, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFPageRewriteView(file: editing) { editedCopy = $0 }
             }
@@ -659,6 +668,9 @@ private struct StudioPDFReader: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     if currentURL.pathExtension.lowercased() == "pdf" {
                         Menu("Modifier", systemImage: "square.and.pencil") {
+                            Button("Remplir et signer", systemImage: "character.cursor.ibeam") {
+                                fillCopy = StudioOpenedPDF(url: currentURL, title: file.title)
+                            }
                             Button("Annoter le PDF", systemImage: "text.bubble") {
                                 editor = StudioOpenedPDF(url: currentURL, title: file.title)
                             }
@@ -1319,6 +1331,40 @@ private enum StudioConversionEngine {
 
 
 private struct StudioSignatureView: View {
+    let fillMode: Bool
+    let startingPDF: URL?
+    init(fillMode: Bool = false, startingPDF: URL? = nil) {
+        self.fillMode = fillMode
+        self.startingPDF = startingPDF
+    }
+
+    private enum FillTool: String, CaseIterable {
+        case fields, text, signature, date
+        var title: LocalizedStringKey {
+            switch self {
+            case .fields: return "Champs PDF"
+            case .text: return "Texte"
+            case .signature: return "Signature"
+            case .date: return "Date"
+            }
+        }
+    }
+
+    private struct FieldEdit: Identifiable {
+        let id = UUID()
+        let annotation: PDFAnnotation
+    }
+
+    @State private var tool: FillTool = .fields
+    @State private var addedText = ""
+    @State private var date = Date()
+    @State private var editedForm = false
+    @State private var showingSignaturePad = false
+    @State private var editingField: FieldEdit?
+    @State private var fieldText = ""
+    @State private var manualAnnotations: [PDFAnnotation] = []
+    @State private var formOutputs: [URL] = []
+
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var importing = false
@@ -1342,6 +1388,8 @@ private struct StudioSignatureView: View {
                     Text("Signature manuscrite modifiable, sans certificat numérique. La modification d’un PDF déjà signé peut invalider ses signatures numériques.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if let document {
+                        if fillMode { formToolbar }
+                        if !fillMode || (tool == .signature && showingSignaturePad) {
                         Text("1. Dessinez votre signature").font(.headline)
                         StudioSignatureCanvas(drawing: $drawing)
                             .frame(height: 130)
@@ -1364,7 +1412,8 @@ private struct StudioSignatureView: View {
                                 }
                             }
                         }
-                        Text("2. Placez et déplacez votre signature").font(.headline)
+                        }
+                        if !fillMode { Text("2. Placez et déplacez votre signature").font(.headline) }
                         StudioSignaturePDFView(document: document, drawing: drawing, placements: placements,
                                                onPlace: { annotation, page in
                             page.addAnnotation(annotation)
@@ -1377,12 +1426,27 @@ private struct StudioSignatureView: View {
                         }, onScale: { scale in
                             signatureScale = min(max(scale, 0.3), 3)
                             if let placed { resizeSignature(placed, scale: signatureScale) }
-                        }, onMove: { output = nil })
+                        }, onMove: { output = nil }, onOtherTap: fillMode && tool != .signature ? formTap : nil)
                         .frame(height: 340)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.35)) }
-                        Text("Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if !fillMode || tool == .signature {
+                            Text("Touchez une page pour signer. Glissez la signature pour la déplacer et pincez dessus pour ajuster sa taille.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if tool == .fields {
+                            Text("Touchez un champ du formulaire. Pour un PDF scanné, utilisez Texte.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if fillMode && !manualAnnotations.isEmpty && (tool == .text || tool == .date) {
+                            Button("Annuler le dernier ajout", systemImage: "arrow.uturn.backward") {
+                                guard let annotation = manualAnnotations.popLast() else { return }
+                                annotation.page?.removeAnnotation(annotation)
+                                output = nil
+                            }
+                        }
                         if placed != nil {
                             VStack(alignment: .leading, spacing: 8) {
                                 Slider(value: Binding(get: { signatureScale }, set: { scale in
@@ -1402,8 +1466,8 @@ private struct StudioSignatureView: View {
                             }
                         }
                         if let output {
-                            Button("Voir la copie signée", systemImage: "eye") {
-                                signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text("Copie signée", locale: locale))
+                            Button(fillMode ? LocalizedStringKey("Voir la copie") : "Voir la copie signée", systemImage: "eye") {
+                                signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
                             }
                             ShareLink(item: output) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
                             StudioLibrarySaveButton(urls: [output])
@@ -1411,13 +1475,28 @@ private struct StudioSignatureView: View {
                     }
                 }.padding()
             }
-            .navigationTitle("Signer un PDF")
-            .onAppear { hasSavedSignature = (try? StudioSignatureVault.load()) != nil }
+            .navigationTitle(fillMode ? LocalizedStringKey("Remplir et signer") : "Signer un PDF")
+            .onAppear {
+                let saved = try? StudioSignatureVault.load()
+                hasSavedSignature = saved != nil
+                if document == nil, let startingPDF {
+                    do { try openPDF(startingPDF) }
+                    catch { self.error = studioError(error, locale: locale) }
+                }
+            }
+            .onDisappear {
+                // A form can contain sensitive personal data; only explicit exports or library saves persist.
+                if fillMode {
+                    for url in formOutputs { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                    formOutputs.removeAll()
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if document != nil {
-                    Button("Créer une copie signée", systemImage: "checkmark.seal", action: exportSignedCopy)
+                    Button(fillMode ? LocalizedStringKey("Créer une copie") : "Créer une copie signée",
+                           systemImage: "checkmark.seal", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
-                        .disabled(placements.isEmpty)
+                        .disabled(placements.isEmpty && !editedForm && manualAnnotations.isEmpty)
                         .frame(maxWidth: .infinity)
                         .padding(12)
                         .background(.regularMaterial)
@@ -1426,18 +1505,153 @@ private struct StudioSignatureView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { response in
                 do {
-                    let data = try StudioConversionEngine.read(response.get(), remaining: 50_000_000)
-                    let imported = try StudioConversionEngine.pdf(data)
-                    clearPlacements()
-                    document = imported
-                    drawing = PKDrawing()
+                    try openPDF(response.get())
                 } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
-            .alert("Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            .sheet(item: $editingField, onDismiss: { fieldText = "" }) { picked in
+                NavigationStack {
+                    Form {
+                        TextField("Valeur du champ", text: $fieldText, axis: .vertical)
+                            .textContentType(nil).autocorrectionDisabled().lineLimit(1...4)
+                            .accessibilityIdentifier("studio-native-field-value")
+                    }
+                    .navigationTitle("Modifier le champ")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Annuler") { editingField = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Appliquer", action: { applyField(picked.annotation) })
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .alert(fillMode ? LocalizedStringKey("Modification impossible") : "Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
         }
+    }
+
+    private var formToolbar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Outil", selection: $tool) {
+                ForEach(FillTool.allCases, id: \.self) { option in Text(option.title).tag(option) }
+            }.pickerStyle(.segmented)
+            switch tool {
+            case .fields:
+                if let document {
+                    let fields = fillableFields(in: document)
+                    if !fields.isEmpty {
+                        Menu("Choisir un champ", systemImage: "list.bullet") {
+                            ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                                Button {
+                                    openField(field)
+                                } label: {
+                                    if let name = field.fieldName, !name.isEmpty { Text(verbatim: name) }
+                                    else { Text("Champ sans nom") }
+                                }
+                            }
+                        }.buttonStyle(.bordered)
+                        .accessibilityIdentifier("studio-form-field-menu")
+                    }
+                }
+            case .text:
+                TextField("Texte à ajouter", text: $addedText, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().lineLimit(1...3)
+                    .accessibilityIdentifier("studio-form-manual-text")
+            case .date:
+                DatePicker("Date à poser", selection: $date, displayedComponents: .date)
+            case .signature:
+                if hasSavedSignature {
+                    Button("Utiliser ma signature", systemImage: "signature") {
+                        do { drawing = try StudioSignatureVault.load(); showingSignaturePad = false }
+                        catch { self.error = studioError(error, locale: locale) }
+                    }.buttonStyle(.bordered)
+                }
+                Button("Dessiner une signature", systemImage: "pencil.tip") { showingSignaturePad = true }
+            }
+        }
+    }
+
+    private func openPDF(_ url: URL) throws {
+        let data = try StudioConversionEngine.read(url, remaining: 50_000_000)
+        let imported = try StudioConversionEngine.pdf(data)
+        clearPlacements()
+        manualAnnotations.removeAll()
+        output = nil
+        addedText = ""
+        editedForm = false
+        document = imported
+        drawing = PKDrawing()
+        showingSignaturePad = false
+        tool = .fields
+        date = Date()
+    }
+
+    private func formTap(_ view: PDFView, _ page: PDFPage, _ tap: CGPoint) {
+        let point = view.convert(tap, to: page)
+        switch tool {
+        case .fields:
+            guard let field = page.annotations.reversed().first(where: {
+                $0.type == "Widget" && $0.bounds.contains(point) &&
+                    $0.widgetFieldType == .text && !$0.isReadOnly && !$0.isPasswordField
+            }) else { return }
+            openField(field)
+        case .text, .date:
+            let value = tool == .date
+                ? date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+                : addedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { return }
+            let candidate = String(value.prefix(200))
+            let font = UIFont.systemFont(ofSize: 11)
+            let measured = (candidate as NSString).size(withAttributes: [.font: font])
+            let pageFrame = view.convert(page.bounds(for: view.displayBox), from: page).standardized.insetBy(dx: 4, dy: 4)
+            let visible = view.convert(pageFrame, to: page).standardized
+            guard pageFrame.width > 20, pageFrame.height > 20, visible.width > 12 else { return }
+            let zoom = max(0.1, view.scaleFactor)
+            let width = min(pageFrame.width, max(48, min(290, measured.width + 12)) * zoom)
+            let height = min(pageFrame.height, (measured.width > 270 ? 46 : 22) * zoom)
+            let x = min(max(tap.x, pageFrame.minX), pageFrame.maxX - width)
+            let y = min(max(tap.y - height / 2, pageFrame.minY), pageFrame.maxY - height)
+            let rect = view.convert(CGRect(x: x, y: y, width: width, height: height), to: page).standardized
+            let annotation = PDFAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
+            annotation.contents = candidate
+            annotation.font = font
+            annotation.fontColor = .black
+            annotation.color = .clear
+            page.addAnnotation(annotation)
+            manualAnnotations.append(annotation)
+            if tool == .text { addedText = "" }
+            output = nil
+            view.annotationsChanged(on: page)
+            view.documentView?.setNeedsDisplay()
+        case .signature:
+            break
+        }
+    }
+
+    private func openField(_ field: PDFAnnotation) {
+        fieldText = field.widgetStringValue ?? ""
+        editingField = FieldEdit(annotation: field)
+    }
+
+    private func fillableFields(in document: PDFDocument) -> [PDFAnnotation] {
+        (0..<document.pageCount).lazy.flatMap { index in
+            (document.page(at: index)?.annotations ?? []).filter {
+                $0.type == "Widget" && $0.widgetFieldType == .text && !$0.isReadOnly && !$0.isPasswordField
+            }
+        }.prefix(120).map { $0 }
+    }
+
+    private func applyField(_ field: PDFAnnotation) {
+        let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
+        let value = String(fieldText.prefix(maximum))
+        guard field.widgetStringValue != value else { editingField = nil; return }
+        field.widgetStringValue = value
+        editedForm = true
+        output = nil
+        editingField = nil
     }
 
     private func select(_ annotation: PDFAnnotation) {
@@ -1467,12 +1681,14 @@ private struct StudioSignatureView: View {
 
     private func exportSignedCopy() {
         do {
-            guard let document, !placements.isEmpty, let data = document.dataRepresentation() else {
+            guard let document, (!placements.isEmpty || editedForm || !manualAnnotations.isEmpty),
+                  let data = document.dataRepresentation() else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-signe")
+            let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
+            if fillMode { formOutputs.append(url) }
             output = url
-            signedPreview = StudioOpenedPDF(url: url, title: AppLanguage.text("Copie signée", locale: locale))
+            signedPreview = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
         } catch { self.error = studioError(error, locale: locale) }
     }
 
@@ -1582,6 +1798,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let onSelect: (PDFAnnotation) -> Double
     let onScale: (Double) -> Void
     let onMove: () -> Void
+    var onOtherTap: ((PDFView, PDFPage, CGPoint) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
@@ -1700,10 +1917,12 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
-            guard let view = gesture.view as? PDFView, !parent.drawing.strokes.isEmpty else { return }
+            guard let view = gesture.view as? PDFView else { return }
             let tap = gesture.location(in: view)
-            if let annotation = hit(tap, in: view, margin: 0) { _ = parent.onSelect(annotation); return }
             guard let page = view.page(for: tap, nearest: false) else { return }
+            if let handler = parent.onOtherTap { handler(view, page, tap); return }
+            guard !parent.drawing.strokes.isEmpty else { return }
+            if let annotation = hit(tap, in: view, margin: 0) { _ = parent.onSelect(annotation); return }
             let source = parent.drawing.bounds
             guard !source.isEmpty, !source.isInfinite, source.width > 0, source.height > 0 else { return }
             let pageRect = view.convert(page.bounds(for: view.displayBox), from: page).standardized.insetBy(dx: 4, dy: 4)

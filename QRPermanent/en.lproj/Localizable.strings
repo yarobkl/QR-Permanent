@@ -319,3 +319,20 @@
 "Préparer la copie" = "Prepare copy";
 "Replacer le QR" = "Put QR back";
 "Changer de document" = "Change document";
+
+"Remplir et signer" = "Fill & Sign";
+"Champs, signature et date" = "Fields, signature and date";
+"Champs PDF" = "PDF fields";
+"Touchez un champ du formulaire. Pour un PDF scanné, utilisez Texte." = "Tap a form field. For a scanned PDF, use Text.";
+"Touchez la page à l’endroit où vous voulez l’ajouter." = "Tap where you want to place it.";
+"Annuler le dernier ajout" = "Undo last addition";
+"Voir la copie" = "View copy";
+"Créer une copie" = "Create copy";
+"Valeur du champ" = "Field value";
+"Modifier le champ" = "Edit field";
+"Appliquer" = "Apply";
+"Date à poser" = "Date to place";
+"Utiliser ma signature" = "Use my signature";
+"Dessiner une signature" = "Draw a signature";
+"Choisir un champ" = "Choose a field";
+"Champ sans nom" = "Unnamed field";

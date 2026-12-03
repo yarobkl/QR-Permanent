@@ -319,3 +319,20 @@
 "Préparer la copie" = "تجهيز النسخة";
 "Replacer le QR" = "إعادة وضع رمز QR";
 "Changer de document" = "تغيير المستند";
+
+"Remplir et signer" = "ملء وتوقيع";
+"Champs, signature et date" = "الحقول والتوقيع والتاريخ";
+"Champs PDF" = "حقول PDF";
+"Touchez un champ du formulaire. Pour un PDF scanné, utilisez Texte." = "اضغط على حقل في النموذج. لملفات PDF الممسوحة، استخدم «نص».";
+"Touchez la page à l’endroit où vous voulez l’ajouter." = "اضغط على الموضع الذي تريد الإضافة إليه.";
+"Annuler le dernier ajout" = "تراجع عن آخر إضافة";
+"Voir la copie" = "عرض النسخة";
+"Créer une copie" = "إنشاء نسخة";
+"Valeur du champ" = "قيمة الحقل";
+"Modifier le champ" = "تعديل الحقل";
+"Appliquer" = "تطبيق";
+"Date à poser" = "التاريخ المراد وضعه";
+"Utiliser ma signature" = "استخدام توقيعي";
+"Dessiner une signature" = "رسم توقيع";
+"Choisir un champ" = "اختيار حقل";
+"Champ sans nom" = "حقل بلا اسم";
