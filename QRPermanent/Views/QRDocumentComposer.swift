@@ -290,6 +290,12 @@ private struct QRDocumentComposer: View {
                     .filter { ["pdf", "jpg", "jpeg", "png", "heic"].contains($0.pathExtension.lowercased()) }
                     .map { url in (url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
                     .sorted { $0.1 > $1.1 }.prefix(8).map { $0.0 }
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--qr-composer-fixture"),
+                   let example = try? makeFixture() {
+                    recent.insert(example, at: 0)
+                }
+                #endif
             }
             .task(id: chosenPhoto) {
                 guard let choice = chosenPhoto else { return }
@@ -349,6 +355,7 @@ private struct QRDocumentComposer: View {
                         Text("Page \(page + 1) / \(source?.pageCount ?? 1)").monospacedDigit()
                         Spacer()
                         Button { changePage(1) } label: { Image(systemName: "chevron.forward") }
+                            .accessibilityIdentifier("qr-document-next")
                             .accessibilityLabel("Page suivante").disabled(page + 1 >= (source?.pageCount ?? 1))
                     }.buttonStyle(.bordered)
                 }
@@ -408,10 +415,12 @@ private struct QRDocumentComposer: View {
                     }
                     Button("Tester le scan", systemImage: "checkmark.viewfinder") { save(matrix, verify: true) }
                         .buttonStyle(.bordered)
+                        .accessibilityIdentifier("qr-document-test-scan")
                     if let readable {
                         Label(LocalizedStringKey(readable ? "QR reconnu sur la copie." : "Scan non confirmé : agrandissez le QR ou activez le fond blanc."),
                               systemImage: readable ? "checkmark.circle" : "exclamationmark.triangle")
                             .font(.footnote)
+                            .accessibilityIdentifier(readable ? "qr-document-scan-pass" : "qr-document-scan-fail")
                     }
                     if let export {
                         ShareLink(item: export) { Label("Partager ou enregistrer la copie", systemImage: "square.and.arrow.up") }
@@ -481,6 +490,26 @@ private struct QRDocumentComposer: View {
             export = try write(data, named: stem, ext: ext)
         } catch { problem = true }
     }
+
+    #if DEBUG
+    private func makeFixture() throws -> URL {
+        let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            for number in 1...2 {
+                context.beginPage()
+                ("Fixture page \(number)" as NSString).draw(at: CGPoint(x: 42, y: 64),
+                                                              withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            }
+        }
+        guard let pdf = PDFDocument(data: data), let second = pdf.page(at: 1) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        second.rotation = 90
+        second.setBounds(CGRect(x: 18, y: 25, width: 384, height: 550), for: .cropBox)
+        guard let output = pdf.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+        return try write(output, named: "QR fixture", ext: "pdf")
+    }
+    #endif
 
     private func write(_ data: Data, named name: String, ext: String) throws -> URL {
         let parent = temporaryFolder ?? FileManager.default.temporaryDirectory

@@ -69,3 +69,36 @@ final class LanguageTests: XCTestCase {
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8), "Expected navigation title \(title)")
     }
 }
+
+
+final class QRDocumentComposerTests: XCTestCase {
+    func testQRScansInExportedCopyOfSecondRotatedPDFPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-composer-fixture"]
+        app.launch()
+        let network = app.textFields["Nom du réseau"]
+        XCTAssertTrue(network.waitForExistence(timeout: 10))
+        if !network.isHittable { app.swipeUp() }
+        network.tap()
+        network.typeText("QRFixture")
+        app.swipeUp()
+        let shortcut = app.buttons["qr-add-to-document"]
+        if !shortcut.isHittable { app.swipeUp() }
+        XCTAssertTrue(shortcut.isHittable)
+        shortcut.tap()
+
+        let pdf = app.buttons["QR fixture.pdf"]
+        XCTAssertTrue(pdf.waitForExistence(timeout: 10))
+        pdf.tap()
+        let next = app.buttons["qr-document-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+        let test = app.buttons["qr-document-test-scan"]
+        for _ in 0..<4 where !test.isHittable { app.swipeUp() }
+        XCTAssertTrue(test.isHittable)
+        test.tap()
+        let passed = app.descendants(matching: .any)["qr-document-scan-pass"].firstMatch
+        XCTAssertTrue(passed.waitForExistence(timeout: 15), "The re-opened PDF must decode the original Wi-Fi payload")
+    }
+}
