@@ -1364,6 +1364,9 @@ private struct StudioSignatureView: View {
     @State private var fieldText = ""
     @State private var manualAnnotations: [PDFAnnotation] = []
     @State private var formOutputs: [URL] = []
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var demoSignature: PKDrawing?
+    #endif
 
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
@@ -1571,8 +1574,17 @@ private struct StudioSignatureView: View {
             case .signature:
                 if hasSavedSignature {
                     Button("Utiliser ma signature", systemImage: "signature") {
-                        do { drawing = try StudioSignatureVault.load(); showingSignaturePad = false }
-                        catch { self.error = studioError(error, locale: locale) }
+                        do {
+                            #if DEBUG && targetEnvironment(simulator)
+                            if let demoSignature {
+                                drawing = demoSignature
+                                showingSignaturePad = false
+                                return
+                            }
+                            #endif
+                            drawing = try StudioSignatureVault.load()
+                            showingSignaturePad = false
+                        } catch { self.error = studioError(error, locale: locale) }
                     }.buttonStyle(.bordered)
                 }
                 Button("Dessiner une signature", systemImage: "pencil.tip") { showingSignaturePad = true }
@@ -1716,8 +1728,10 @@ private struct StudioSignatureView: View {
             }
             let stroke = PKStroke(ink: PKInk(.pen, color: .black),
                                   path: PKStrokePath(controlPoints: controlPoints, creationDate: Date()))
-            let sample = PKDrawing(strokes: [stroke])
-            if (try? StudioSignatureVault.save(sample)) != nil { hasSavedSignature = true }
+            // Unsigned CI simulators cannot reliably use the device-only Keychain.
+            // The synthetic stroke remains in memory and follows the real PDF placement/export path.
+            demoSignature = PKDrawing(strokes: [stroke])
+            hasSavedSignature = true
             #endif
         }
     }
