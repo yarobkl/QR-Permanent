@@ -268,3 +268,20 @@ final class StudioPDFMultipageTests: XCTestCase {
         add(attachment)
     }
 }
+
+final class StudioOriginalPDFTests: XCTestCase {
+    func testNativeOriginalTextEditOpensSeparatelyFromFillSign() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        XCTAssertTrue(app.buttons["studio-fill-sign"].exists)
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        XCTAssertTrue(app.navigationBars["Modifier le PDF"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["original-pdf-page"].exists)
+        XCTAssertTrue(app.buttons["OCR local"].exists)
+        XCTAssertFalse(app.buttons["Utiliser ma signature"].exists)
+    }
+}
