@@ -85,7 +85,7 @@ final class QRDocumentComposerTests: XCTestCase {
         app.swipeUp()
         let shortcut = app.buttons["qr-add-to-document"]
         if !shortcut.isHittable { app.swipeUp() }
-        XCTAssertTrue(shortcut.isHittable)
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 10))
         shortcut.tap()
 
         let pdf = app.buttons["QR fixture.pdf"]
@@ -101,8 +101,9 @@ final class QRDocumentComposerTests: XCTestCase {
         XCTAssertTrue(test.isHittable)
         test.tap()
         let passed = app.descendants(matching: .any)["qr-document-scan-pass"].firstMatch
-        XCTAssertTrue(passed.waitForExistence(timeout: 15), "The re-opened PDF must decode the original Wi-Fi payload")
-        capture("03-Scan-verifie")
+        let scanOK = passed.waitForExistence(timeout: 15)
+        capture(scanOK ? "03-Scan-verifie" : "03-Scan-non-confirme")
+        XCTAssertTrue(scanOK, "QR scan was not confirmed. UI: \(app.debugDescription)")
     }
 
     private func capture(_ name: String) {

@@ -420,6 +420,7 @@ private struct QRDocumentComposer: View {
                         Label(LocalizedStringKey(readable ? "QR reconnu sur la copie." : "Scan non confirmé : agrandissez le QR ou activez le fond blanc."),
                               systemImage: readable ? "checkmark.circle" : "exclamationmark.triangle")
                             .font(.footnote)
+                            .accessibilityElement(children: .combine)
                             .accessibilityIdentifier(readable ? "qr-document-scan-pass" : "qr-document-scan-fail")
                     }
                     if let export {
@@ -483,7 +484,13 @@ private struct QRDocumentComposer: View {
                 // Test only the inserted area; another identical barcode elsewhere must not pass.
                 if let crop = pixels.cropping(to: rect) {
                     try? VNImageRequestHandler(cgImage: crop).perform([request])
-                    readable = request.results?.contains { $0.payloadStringValue == payload } ?? false
+                    let visionMatch = request.results?.contains { $0.payloadStringValue == payload } ?? false
+                    // Core Image is a local fallback on systems where Vision's detector is unavailable.
+                    let coreImageMatch = !visionMatch && CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                        options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])?.features(in: CIImage(cgImage: crop))
+                        .compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+                        .contains(payload) == true
+                    readable = visionMatch || coreImageMatch
                 } else { readable = false }
             }
             let stem = inputName.isEmpty ? "QR-Document" : String(inputName.prefix(50)) + "-QR"

@@ -49,7 +49,7 @@ jobs:
           for entry in json.loads((folder / "manifest.json").read_text()):
               for attachment in entry.get("attachments", []):
                   original = attachment.get("suggestedHumanReadableName", "")
-                  for name in ("01-Sources", "02-QR-sur-le-PDF", "03-Scan-verifie"):
+                  for name in ("01-Sources", "02-QR-sur-le-PDF", "03-Scan-verifie", "03-Scan-non-confirme"):
                       if name in original:
                           file = folder / attachment["exportedFileName"]
                           shutil.copyfile(file, Path("qr-iphone17") / (name + file.suffix))
