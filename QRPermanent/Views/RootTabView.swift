@@ -37,6 +37,7 @@ private struct PDFStudioView: View {
     @State private var advancedTool: StudioTool?
     @State private var signing = false
     @State private var fillingAndSigning = false
+    @State private var editingOriginal = false
     @State private var libraryOpen = false
     @State private var scanning = false
     @State private var merging = false
@@ -74,6 +75,7 @@ private struct PDFStudioView: View {
                 .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
                 .sheet(isPresented: $signing) { StudioSignatureView() }
                 .sheet(isPresented: $fillingAndSigning) { StudioSignatureView(fillMode: true) }
+                .sheet(isPresented: $editingOriginal) { StudioOriginalPDFView() }
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
@@ -127,6 +129,9 @@ private struct PDFStudioView: View {
             Button { fillingAndSigning = true } label: {
                 tool("Remplir et signer", "Champs, signature et date", "character.cursor.ibeam")
             }.accessibilityIdentifier("studio-fill-sign")
+            Button { editingOriginal = true } label: {
+                tool("Modifier le PDF", "Modifier le texte original", "square.and.pencil")
+            }.accessibilityIdentifier("studio-edit-original")
             Button { scanning = true } label: {
                 tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
             }.disabled(!VNDocumentCameraViewController.isSupported)
@@ -605,6 +610,7 @@ private struct StudioPDFReader: View {
     @State private var selectedIndex = 0
     @State private var editor: StudioOpenedPDF?
     @State private var pageRewrite: StudioOpenedPDF?
+    @State private var originalEdit: StudioOpenedPDF?
     @State private var fillCopy: StudioOpenedPDF?
     @State private var editedCopy: StudioOpenedPDF?
     let file: StudioOpenedPDF
@@ -653,6 +659,11 @@ private struct StudioPDFReader: View {
             .sheet(item: $fillCopy) { editing in
                 StudioSignatureView(fillMode: true, startingPDF: editing.url)
             }
+            .sheet(item: $originalEdit, onDismiss: switchToEditedCopy) { editing in
+                StudioOriginalPDFView(source: editing.url) { url in
+                    editedCopy = StudioOpenedPDF(url: url, title: editing.title)
+                }
+            }
             .sheet(item: $pageRewrite, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFPageRewriteView(file: editing) { editedCopy = $0 }
             }
@@ -670,6 +681,9 @@ private struct StudioPDFReader: View {
                         Menu("Modifier", systemImage: "square.and.pencil") {
                             Button("Remplir et signer", systemImage: "character.cursor.ibeam") {
                                 fillCopy = StudioOpenedPDF(url: currentURL, title: file.title)
+                            }
+                            Button("Modifier le PDF", systemImage: "square.and.pencil") {
+                                originalEdit = StudioOpenedPDF(url: currentURL, title: file.title)
                             }
                             Button("Annoter le PDF", systemImage: "text.bubble") {
                                 editor = StudioOpenedPDF(url: currentURL, title: file.title)
