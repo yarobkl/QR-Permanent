@@ -18,3 +18,5 @@ Première portée possible : PDF non chiffré, non signé, bloc texte unique mod
 ## Preuves attendues
 Le workflow QR Studio PDF 2 vérifie le simulateur iPhone 17 et conserve les résultats bruts. Une présence de code ou un test non exécuté n'est pas un résultat.
 Appareil physique : zoom et gestes, pression mémoire, mode avion, coffre Keychain, partage/impression, Wallet réel et stockage CloudKit à vérifier à part. Cette branche ne prétend pas ajouter tous les outils décrits dans la mission.
+
+La sortie TestFlight privée reste bloquée tant que la compilation, les tests iPhone 17 et les vérifications de non-régression demandées n’ont pas produit de preuve. La publication App Store nécessite une validation séparée.
