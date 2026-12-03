@@ -217,9 +217,17 @@ final class StudioPDFMultipageTests: XCTestCase {
         for page in pages {
             if page != 1 { goToPage(page, in: app) }
             assertPageCounter(page, total: count, in: app)
-            // A landscape page can be shorter than half the canvas at fit-width.
-            let y = rotatesSecondPage && page == 2 ? 0.30 : 0.46
-            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: y)).tap()
+            // Portrait placement follows the proven one-page path; rotated pages are shorter.
+            let offsets: [Double] = rotatesSecondPage && page == 2 ? [0.30, 0.23, 0.40, 0.54] : [0.68, 0.58, 0.42, 0.28]
+            let counter = app.buttons["studio-page-index"]
+            for y in offsets {
+                canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: y)).tap()
+                let ink = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    (counter.value as? String ?? "").contains("ink=1")
+                }, object: nil)
+                if XCTWaiter.wait(for: [ink], timeout: 2) == .completed { break }
+            }
+            XCTAssertTrue((counter.value as? String ?? "").contains("ink=1"), "A signature must land on page \(page)")
             XCTAssertTrue(create.isEnabled, "A signature must make the edited copy available")
             capture("Studio-\(count)-page-\(page)-signature")
         }
@@ -234,7 +242,7 @@ final class StudioPDFMultipageTests: XCTestCase {
         XCTAssertTrue(counter.waitForExistence(timeout: 8), "Missing current page indicator")
         let predicate = NSPredicate { _, _ in
             return [counter.label, counter.value as? String ?? ""].contains { text in
-                let numbers = text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                let numbers = text.prefix(while: { $0 != "·" }).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
                 return numbers == [page, total]
             }
         }
