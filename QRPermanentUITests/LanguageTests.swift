@@ -270,6 +270,25 @@ final class StudioPDFMultipageTests: XCTestCase {
 }
 
 final class StudioOriginalPDFTests: XCTestCase {
+    func testScanRecognizesTextLocallyWithoutMakingImageEditable() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-scan-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let empty = app.staticTexts["Aucun bloc de texte éditable sur cette page."]
+        XCTAssertTrue(empty.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Modifier"].exists)
+        app.buttons["OCR local"].tap()
+        XCTAssertTrue(app.navigationBars["Reconnaissance locale"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Texte reconnu, non éditable dans l’image du PDF."].exists)
+        let recognized = app.staticTexts["original-pdf-recognized-text"]
+        XCTAssertTrue(recognized.waitForExistence(timeout: 5))
+        XCTAssertTrue(recognized.label.localizedCaseInsensitiveContains("FACTURE SCAN 2026"), recognized.label)
+    }
+
     func testNativeOriginalTextEditOpensSeparatelyFromFillSign() {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
