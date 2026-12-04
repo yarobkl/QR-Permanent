@@ -24,3 +24,7 @@ Les polices et styles arbitraires, les vrais paragraphes répartis sur plusieurs
 - Pour les polices intégrées, aucun changement non vérifiable n'est accepté. En cas de refus, l'iPhone garde le brouillon ouvert et affiche un motif ; l'original n'est pas touché.
 - Le test moteur optionnel avec DejaVu Sans réduit vérifie qu'un nouveau nombre composé de glyphes présents reste éditable, et qu'un caractère absent ne génère pas de copie.
 - Avant l'envoi interne, exécuter `bash Tools/verify-signed-qr-archive.sh <bundle-signe.app>` sur macOS. Ce contrôle vérifie le bundle, les binaires iPhone arm64, les notices et la signature de distribution. Il ne distribue rien et ne remplace pas un essai sur iPhone.
+
+## Validation Xcode Cloud sans diffusion
+- Le workflow manuel séparé utilise une action Archive iOS, préparation de distribution « None », aucun post-traitement de diffusion et la variable `QR_VALIDATE_ARCHIVE=1`.
+- Le script ci_post_xcodebuild.sh exécute la vérification en mode sans distribution : certificat Apple (développement accepté), équipe attendue, arm64 iPhoneOS, signature imbriquée et avis de licence. Un succès ici ne prouve pas une signature de distribution TestFlight. Le contrôle strict par défaut garde l'exigence Apple Distribution pour le futur envoi.
