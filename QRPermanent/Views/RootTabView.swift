@@ -1365,6 +1365,161 @@ private struct YaroFillSuggestions {
 }
 #endif
 
+// Conservative local detector: only a recognized label followed by an explicit blank
+// is considered a proposed region. The original PDF is never changed by detection.
+private struct YaroDetectedRegion: Sendable {
+    let pageIndex: Int
+    let label: String
+    let bounds: CGRect
+    let fontName: String?
+    let fontSize: CGFloat
+    let fromOCR: Bool
+}
+
+private struct YaroRegionScan: Sendable {
+    var regions: [YaroDetectedRegion] = []
+    var ocrPages = 0
+    var limitedPages = 0
+}
+
+private enum YaroRegionDetector {
+    private static let labels: Set<String> = [
+        "nom", "prenom", "nom et prenom", "prenom et nom", "nom complet",
+        "nom de famille", "specialisation", "formation", "filiere", "promotion",
+        "annee", "annee scolaire", "annee d'etudes", "date", "date de naissance",
+        "lieu de naissance", "adresse", "ville", "code postal", "telephone",
+        "numero de telephone", "email", "e-mail", "courriel",
+        "full name", "first name", "last name", "name", "surname", "specialization",
+        "specialisation", "course", "year", "date of birth", "birthplace",
+        "address", "city", "postal code", "zip code", "phone", "phone number",
+        "nombre", "apellido", "nombre completo", "direccion", "telefono",
+        "fecha", "fecha de nacimiento", "especializacion", "ano", "nome",
+        "nome completo", "sobrenome", "endereco", "data", "data de nascimento"
+    ]
+
+    private static func key(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "’", with: "'")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+            .lowercased()
+    }
+
+    private static func matches(_ text: String) -> [(String, NSRange, NSRange)] {
+        let ns = text as NSString
+        guard let regex = try? NSRegularExpression(
+            pattern: #"(?m)([^\r\n:_.…]{1,60}):[ \t]*([_.…]{3,}(?:[ \t]+[_.…]{2,})*)"#) else { return [] }
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            let labelRange = match.range(at: 1)
+            let blankRange = match.range(at: 2)
+            let label = ns.substring(with: labelRange).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard labels.contains(key(label)) else { return nil }
+            return (label, labelRange, blankRange)
+        }
+    }
+
+    private static func region(pageIndex: Int, label: String, labelRect: CGRect,
+                               blankRect: CGRect, crop: CGRect, fontName: String?,
+                               fontSize: CGFloat, fromOCR: Bool) -> YaroDetectedRegion? {
+        let labelRect = labelRect.standardized
+        let blankRect = blankRect.standardized
+        guard [labelRect.minX, labelRect.minY, labelRect.width, labelRect.height,
+               blankRect.minX, blankRect.minY, blankRect.width, blankRect.height,
+               fontSize].allSatisfy({ $0.isFinite }),
+              fontSize >= 6, fontSize <= 40, blankRect.width >= 24,
+              labelRect.height > 0, abs(labelRect.midY - blankRect.midY) <= max(18, labelRect.height),
+              blankRect.minX >= labelRect.maxX - 2 else { return nil }
+        let target = CGRect(x: blankRect.minX + 1, y: labelRect.minY - 1,
+                            width: blankRect.width - 2, height: max(labelRect.height + 2, fontSize * 1.4))
+        guard crop.contains(target), target.width >= 22 else { return nil }
+        return YaroDetectedRegion(pageIndex: pageIndex, label: label, bounds: target,
+                                  fontName: fontName, fontSize: fontSize, fromOCR: fromOCR)
+    }
+
+    // A separate PDFDocument is opened on the worker; no PDFKit object is shared
+    // with the editable main-actor document.
+    static func scan(_ data: Data) -> YaroRegionScan {
+        var result = YaroRegionScan()
+        guard let pdf = PDFDocument(data: data), !pdf.isLocked else { return result }
+        for pageIndex in 0..<pdf.pageCount {
+            if Task.isCancelled { break }
+            autoreleasepool {
+                guard let page = pdf.page(at: pageIndex) else {
+                    result.limitedPages += 1
+                    return
+                }
+                let crop = page.bounds(for: .cropBox).standardized
+                guard crop.width.isFinite, crop.height.isFinite, crop.width > 0, crop.height > 0,
+                      page.rotation % 360 == 0 else {
+                    // Inferred coordinates on rotated pages need dedicated device proof.
+                    result.limitedPages += 1
+                    return
+                }
+                let text = page.string ?? ""
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    for (label, labelRange, blankRange) in matches(text).prefix(100) {
+                        guard NSMaxRange(labelRange) <= page.numberOfCharacters,
+                              NSMaxRange(blankRange) <= page.numberOfCharacters,
+                              let labelSelection = page.selection(for: labelRange),
+                              let blankSelection = page.selection(for: blankRange) else { continue }
+                        let rect = labelSelection.bounds(for: page)
+                        let attributes = labelSelection.attributedString
+                        let font = (attributes?.length ?? 0) > 0
+                            ? attributes?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont : nil
+                        if let candidate = region(pageIndex: pageIndex, label: label, labelRect: rect,
+                                                  blankRect: blankSelection.bounds(for: page), crop: crop,
+                                                  fontName: font?.fontName,
+                                                  fontSize: font?.pointSize ?? max(8, min(18, rect.height * 0.8)),
+                                                  fromOCR: false) {
+                            result.regions.append(candidate)
+                        }
+                    }
+                } else {
+                    // Bound image work to a single page at a time; Vision runs locally.
+                    let scale = min(3, 2400 / max(crop.width, crop.height))
+                    let image = page.thumbnail(of: CGSize(width: max(1, crop.width * scale),
+                                                          height: max(1, crop.height * scale)), for: .cropBox)
+                    guard let cg = image.cgImage else { result.limitedPages += 1; return }
+                    let aspect = CGFloat(cg.width) / CGFloat(cg.height)
+                    guard abs(aspect / (crop.width / crop.height) - 1) < 0.025 else {
+                        result.limitedPages += 1
+                        return
+                    }
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.usesLanguageCorrection = true
+                    request.recognitionLanguages = ["fr-FR", "en-US"]
+                    do {
+                        try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
+                        result.ocrPages += 1
+                    } catch { result.limitedPages += 1; return }
+                    func pageRect(_ box: CGRect) -> CGRect {
+                        CGRect(x: crop.minX + box.minX * crop.width, y: crop.minY + box.minY * crop.height,
+                               width: box.width * crop.width, height: box.height * crop.height)
+                    }
+                    for observation in request.results ?? [] {
+                        guard let recognized = observation.topCandidates(1).first,
+                              recognized.confidence >= 0.75 else { continue }
+                        for (label, labelRange, blankRange) in matches(recognized.string) {
+                            guard let lr = Range(labelRange, in: recognized.string),
+                                  let br = Range(blankRange, in: recognized.string),
+                                  let lb = try? recognized.boundingBox(for: lr),
+                                  let bb = try? recognized.boundingBox(for: br) else { continue }
+                            let rect = pageRect(lb.boundingBox)
+                            if let candidate = region(pageIndex: pageIndex, label: label, labelRect: rect,
+                                                      blankRect: pageRect(bb.boundingBox), crop: crop,
+                                                      fontName: nil, fontSize: max(8, min(18, rect.height)),
+                                                      fromOCR: true) {
+                                result.regions.append(candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
 private struct StudioSignatureView: View {
     let fillMode: Bool
     let startingPDF: URL?
@@ -1417,6 +1572,9 @@ private struct StudioSignatureView: View {
         let label: String
         let pageIndex: Int
         let annotation: PDFAnnotation
+        var detectedBounds: CGRect? = nil
+        var fromOCR = false
+        var inferred: Bool { detectedBounds != nil }
     }
 
     private struct YaroProposal: Identifiable {
@@ -1433,6 +1591,9 @@ private struct StudioSignatureView: View {
     @State private var yaroExpanded = false
     @State private var yaroBusy = false
     @State private var yaroGeneration = UUID()
+    @State private var yaroScanning = false
+    @State private var yaroScanTask: Task<YaroRegionScan, Never>?
+    @State private var fieldValidation: String?
     @State private var showingSignaturePad = false
     @State private var editingField: FieldEdit?
     @State private var fieldText = ""
@@ -1533,6 +1694,9 @@ private struct StudioSignatureView: View {
                 if fillMode {
                     yaroGeneration = UUID()
                     yaroBusy = false
+                    yaroScanTask?.cancel()
+                    yaroScanTask = nil
+                    yaroScanning = false
                     for url in formOutputs { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
                     formOutputs.removeAll()
                 }
@@ -1672,12 +1836,23 @@ private struct StudioSignatureView: View {
                 } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
-            .sheet(item: $editingField, onDismiss: { fieldText = "" }) { picked in
+            .sheet(item: $editingField, onDismiss: { fieldText = ""; fieldValidation = nil }) { picked in
                 NavigationStack {
                     Form {
+                        if let field = yaroFields.first(where: { $0.annotation === picked.annotation }) {
+                            Text(verbatim: "\(field.label) · Page \(field.pageIndex + 1)")
+                                .font(.subheadline.weight(.semibold))
+                            if field.inferred {
+                                Text("Zone détectée : vérifiez son emplacement dans le PDF.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         TextField("Valeur du champ", text: $fieldText, axis: .vertical)
                             .textContentType(nil).autocorrectionDisabled().lineLimit(1...4)
                             .accessibilityIdentifier("studio-native-field-value")
+                        if let fieldValidation {
+                            Text(verbatim: fieldValidation).font(.caption).foregroundStyle(.red)
+                        }
                     }
                     .navigationTitle("Modifier le champ")
                     .navigationBarTitleDisplayMode(.inline)
@@ -1772,10 +1947,21 @@ private struct StudioSignatureView: View {
         }
     }
 
-    private var yaroEmptyFields: [YaroField] {
-        yaroFields.filter {
-            $0.annotation.widgetStringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    private func yaroIsEmpty(_ field: YaroField) -> Bool {
+        if field.inferred {
+            return !manualAnnotations.contains(where: { $0 === field.annotation })
         }
+        return field.annotation.widgetStringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+
+    private var yaroEmptyFields: [YaroField] {
+        yaroFields.filter { yaroIsEmpty($0) }
+    }
+
+    private var yaroStatus: String {
+        if yaroScanning { return "Analyse du document en cours…" }
+        if yaroFields.isEmpty { return "Analyse terminée · aucune zone fiable détectée" }
+        return "\(yaroEmptyFields.count) champ(s) à compléter sur \(yaroFields.count) · Je peux vous guider"
     }
 
     private var yaroModelReady: Bool {
@@ -1797,9 +1983,7 @@ private struct StudioSignatureView: View {
                         .foregroundStyle(.primary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Yaro IA").font(.subheadline.weight(.semibold))
-                        Text(verbatim: yaroFields.isEmpty
-                             ? "Aucun champ PDF interactif détecté"
-                             : "\(yaroEmptyFields.count) champ(s) à compléter sur \(yaroFields.count)")
+                        Text(verbatim: yaroStatus)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -1813,6 +1997,9 @@ private struct StudioSignatureView: View {
             if yaroExpanded {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
+                        if yaroScanning {
+                            ProgressView("Lecture et détection locales…")
+                        }
                         if !yaroLastInstruction.isEmpty {
                             Text(verbatim: yaroLastInstruction)
                                 .font(.subheadline)
@@ -1829,8 +2016,16 @@ private struct StudioSignatureView: View {
                                     Text(verbatim: "\(proposal.field.label) · Page \(proposal.field.pageIndex + 1)")
                                         .font(.caption).foregroundStyle(.secondary)
                                     Text(verbatim: proposal.value).font(.subheadline.weight(.medium))
+                                    if proposal.field.inferred {
+                                        Text(proposal.field.fromOCR ? "Zone OCR à vérifier" : "Zone de texte à vérifier")
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
                                 Spacer()
+                                Button {
+                                    pageJump = proposal.field.pageIndex
+                                } label: { Image(systemName: "doc.viewfinder") }
+                                .accessibilityLabel("Voir la page")
                                 Button(role: .destructive) {
                                     yaroPending.removeAll { $0.id == proposal.id }
                                 } label: { Image(systemName: "xmark.circle") }
@@ -1844,7 +2039,7 @@ private struct StudioSignatureView: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("studio-yaro-apply")
                 }
-                if !yaroEmptyFields.isEmpty {
+                if !yaroScanning && !yaroEmptyFields.isEmpty {
                     HStack {
                         Button("Me guider", systemImage: "list.bullet") {
                             if let next = yaroEmptyFields.first { openField(next.annotation) }
@@ -1906,6 +2101,7 @@ private struct StudioSignatureView: View {
     }
 
     private func scanYaro(_ pdf: PDFDocument) {
+        yaroScanTask?.cancel()
         yaroGeneration = UUID()
         yaroPending.removeAll()
         yaroInput = ""
@@ -1930,16 +2126,60 @@ private struct StudioSignatureView: View {
         }
         yaroFields = detected
         yaroExpanded = false
-        if detected.isEmpty {
-            yaroMessage = "J’ai parcouru les \(pdf.pageCount) page(s). Aucun champ PDF interactif n’a été trouvé. Vous pouvez ajouter du texte manuellement ; la détection des zones non interactives reste à prendre en charge."
-        } else {
-            yaroMessage = "J’ai parcouru les \(pdf.pageCount) page(s) et repéré \(detected.count) champ(s) de texte. Indiquez-moi les informations à renseigner, ou laissez-moi vous guider champ par champ."
+        yaroScanning = true
+        yaroMessage = "J’analyse les champs PDF, le texte et les zones à compléter."
+        let token = yaroGeneration
+        guard let bytes = pdf.dataRepresentation() else {
+            yaroScanning = false
+            yaroMessage = "J’ai détecté \(detected.count) champ(s) interactif(s). L’analyse des autres zones n’a pas pu démarrer."
+            return
+        }
+        let worker = Task.detached(priority: .userInitiated) { YaroRegionDetector.scan(bytes) }
+        yaroScanTask = worker
+        Task { @MainActor in
+            let report = await worker.value
+            guard token == yaroGeneration, document === pdf else { return }
+            var fields = detected
+            for (index, region) in report.regions.enumerated() {
+                guard let page = pdf.page(at: region.pageIndex),
+                      !page.annotations.contains(where: { $0.bounds.intersects(region.bounds) }),
+                      !fields.contains(where: { $0.inferred && $0.pageIndex == region.pageIndex &&
+                          ($0.detectedBounds?.intersects(region.bounds) ?? false) }) else { continue }
+                let note = PDFAnnotation(bounds: region.bounds, forType: .freeText, withProperties: nil)
+                note.font = region.fontName.flatMap { UIFont(name: $0, size: region.fontSize) }
+                    ?? UIFont.systemFont(ofSize: region.fontSize)
+                note.fontColor = .black
+                note.color = .clear
+                let border = PDFBorder()
+                border.lineWidth = 0
+                note.border = border
+                fields.append(YaroField(id: "p\(region.pageIndex + 1)r\(index + 1)", label: region.label,
+                                        pageIndex: region.pageIndex, annotation: note,
+                                        detectedBounds: region.bounds, fromOCR: region.fromOCR))
+            }
+            yaroFields = fields.sorted {
+                if $0.pageIndex != $1.pageIndex { return $0.pageIndex < $1.pageIndex }
+                if $0.annotation.bounds.midY != $1.annotation.bounds.midY {
+                    return $0.annotation.bounds.midY > $1.annotation.bounds.midY
+                }
+                return $0.annotation.bounds.minX < $1.annotation.bounds.minX
+            }
+            yaroScanning = false
+            yaroScanTask = nil
+            let inferredCount = fields.filter { $0.inferred }.count
+            let limitations = report.limitedPages > 0
+                ? " \(report.limitedPages) page(s) : détection visuelle limitée." : ""
+            if fields.isEmpty {
+                yaroMessage = "J’ai parcouru les \(pdf.pageCount) page(s). Aucune zone de saisie suffisamment fiable n’a été repérée. Vous pouvez continuer manuellement." + limitations
+            } else {
+                yaroMessage = "J’ai parcouru les \(pdf.pageCount) page(s) et repéré \(fields.count) champ(s) : \(detected.count) interactif(s), \(inferredCount) zone(s) de texte à vérifier. Je peux vous guider champ par champ." + limitations
+            }
         }
     }
 
     private func submitYaroInstruction() {
         let instruction = String(yaroInput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
-        guard !instruction.isEmpty, !yaroBusy else { return }
+        guard !instruction.isEmpty, !yaroBusy, !yaroScanning else { return }
         yaroInput = ""
         yaroLastInstruction = instruction
         yaroPending.removeAll()
@@ -1980,8 +2220,9 @@ private struct StudioSignatureView: View {
                               let range = instruction.range(of: value, options: [.caseInsensitive, .diacriticInsensitive]),
                               used.insert(field.id).inserted else { continue }
                         let exact = String(instruction[range])
-                        let limit = field.annotation.maximumLength > 0 ? min(field.annotation.maximumLength, 2000) : 2000
-                        guard exact.count <= limit else { continue }
+                        let limit = !field.inferred && field.annotation.maximumLength > 0
+                            ? min(field.annotation.maximumLength, 2000) : 2000
+                        guard exact.count <= limit, yaroValueFits(exact, field: field) else { continue }
                         result.append(YaroProposal(field: field, value: exact))
                     }
                     yaroPending = result
@@ -2000,32 +2241,57 @@ private struct StudioSignatureView: View {
         yaroMessage = "Apple Intelligence n’est pas disponible. Utilisez le remplissage guidé."
     }
 
-    private func applyYaroProposals() {
-        guard !yaroPending.isEmpty, let document else { return }
-        let changes: [(field: PDFAnnotation, before: String?, after: String)] = yaroPending.compactMap { proposal in
-            let field = proposal.field.annotation
-            guard let page = field.page,
-                  document.page(at: proposal.field.pageIndex) === page,
-                  !field.isReadOnly, !field.isPasswordField,
-                  field.widgetStringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return nil }
-            return (field, field.widgetStringValue, proposal.value)
+    private func yaroValueFits(_ value: String, field: YaroField) -> Bool {
+        guard let rect = field.detectedBounds else { return true }
+        guard !value.contains(where: { $0.isNewline }), let font = field.annotation.font else { return false }
+        let size = (value as NSString).size(withAttributes: [.font: font])
+        return size.width <= rect.width - 6 && font.lineHeight <= rect.height
+    }
+
+    private func makeYaroChange(_ field: YaroField, value: String) -> StudioEditAction? {
+        guard let document, let page = document.page(at: field.pageIndex),
+              yaroIsEmpty(field), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              yaroValueFits(value, field: field) else { return nil }
+        let annotation = field.annotation
+        if let rect = field.detectedBounds {
+            guard page.bounds(for: .cropBox).standardized.contains(rect),
+                  !page.annotations.contains(where: { $0.bounds.intersects(rect) }) else { return nil }
+            let insert = {
+                annotation.bounds = rect
+                annotation.contents = value
+                track(annotation, on: page, signature: false)
+            }
+            return StudioEditAction(undo: { untrack(annotation) }, redo: insert)
         }
-        guard changes.count == yaroPending.count else {
+        guard annotation.page === page, !annotation.isReadOnly, !annotation.isPasswordField else { return nil }
+        let previous = annotation.widgetStringValue
+        return StudioEditAction(undo: { annotation.widgetStringValue = previous },
+                                redo: { annotation.widgetStringValue = value })
+    }
+
+    private func applyYaroProposals() {
+        guard !yaroPending.isEmpty, document != nil else { return }
+        let changes = yaroPending.compactMap { makeYaroChange($0.field, value: $0.value) }
+        // PDF widgets that share a field name can share one underlying value.
+        let named = yaroPending.filter { !$0.field.inferred && !($0.field.annotation.fieldName ?? "").isEmpty }
+        let linkedConflict = Dictionary(grouping: named, by: { $0.field.annotation.fieldName ?? "" })
+            .values.contains { Set($0.map { $0.value }).count > 1 }
+        guard changes.count == yaroPending.count, !linkedConflict else {
             yaroPending.removeAll()
-            yaroMessage = "Le document a changé. Préparez de nouvelles propositions."
+            yaroMessage = "Certaines zones ont changé, sont trop petites ou partagent un même champ. Vérifiez le document et préparez de nouvelles propositions."
             return
         }
         let firstPage = yaroPending.first?.field.pageIndex
-        for change in changes { change.field.widgetStringValue = change.after }
+        for change in changes { change.redo() }
         editedForm = true
         register(undo: {
-            for change in changes { change.field.widgetStringValue = change.before }
+            for change in changes.reversed() { change.undo() }
         }, redo: {
-            for change in changes { change.field.widgetStringValue = change.after }
+            for change in changes { change.redo() }
         })
         pageJump = firstPage
         yaroPending.removeAll()
-        yaroMessage = "\(changes.count) champ(s) renseigné(s). Vous pouvez annuler cette opération ou continuer."
+        yaroMessage = "\(changes.count) champ(s) renseigné(s). Vérifiez leur rendu dans le PDF. Vous pouvez annuler cette opération ou continuer."
     }
 
     private func openPDF(_ url: URL) throws {
@@ -2211,8 +2477,14 @@ private struct StudioSignatureView: View {
     }
 
     private func openField(_ field: PDFAnnotation) {
-        if let page = field.page, let document { pageJump = document.index(for: page) }
-        fieldText = field.widgetStringValue ?? ""
+        fieldValidation = nil
+        if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
+            pageJump = region.pageIndex
+            fieldText = yaroIsEmpty(region) ? "" : (field.contents ?? "")
+        } else {
+            if let page = field.page, let document { pageJump = document.index(for: page) }
+            fieldText = field.widgetStringValue ?? ""
+        }
         editingField = FieldEdit(annotation: field)
     }
 
@@ -2225,6 +2497,18 @@ private struct StudioSignatureView: View {
     }
 
     private func applyField(_ field: PDFAnnotation) {
+        if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
+            let value = fieldText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let change = makeYaroChange(region, value: value) else {
+                fieldValidation = "Le texte ne tient pas dans la zone, ou la zone a changé. Ajustez la saisie ou utilisez l’outil Texte."
+                return
+            }
+            change.redo()
+            register(undo: change.undo, redo: change.redo)
+            editingField = nil
+            yaroMessage = "Le champ \(region.label) est renseigné. Vérifiez sa position et continuez si nécessaire."
+            return
+        }
         let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
         let value = String(fieldText.prefix(maximum))
         guard field.widgetStringValue != value else { editingField = nil; return }
@@ -2271,6 +2555,10 @@ private struct StudioSignatureView: View {
                 context.beginPage()
                 ("Formulaire de démonstration · \(pageNumber)" as NSString).draw(at: CGPoint(x: 32, y: 32),
                                                                    withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+                if args.contains("--qr-yaro-static-fixture") {
+                    ("Spécialisation : __________________________" as NSString)
+                        .draw(at: CGPoint(x: 35, y: 100), withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+                }
             }
         }
         guard let pdf = PDFDocument(data: bytes), let page = pdf.page(at: 0) else { return }
@@ -2282,7 +2570,9 @@ private struct StudioSignatureView: View {
         field.font = .systemFont(ofSize: 12)
         field.fontColor = .black
         field.backgroundColor = .white
-        page.addAnnotation(field)
+        if !ProcessInfo.processInfo.arguments.contains("--qr-yaro-static-fixture") {
+            page.addAnnotation(field)
+        }
         if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-rotate") {
             pdf.page(at: 1)?.rotation = 90
         }
@@ -2318,7 +2608,14 @@ private struct StudioSignatureView: View {
             #if DEBUG
             if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
                 let args = ProcessInfo.processInfo.arguments
-                if args.contains("--qr-pdf-fixture-verify-multipage") {
+                if args.contains("--qr-yaro-static-fixture") {
+                    guard let reopened = PDFDocument(data: data),
+                          reopened.page(at: 0)?.annotations.contains(where: {
+                              $0.type == "FreeText" && $0.contents == "Business Development"
+                          }) == true,
+                          reopened.page(at: 0)?.string?.contains("Spécialisation") == true
+                    else { throw CocoaError(.fileWriteUnknown) }
+                } else if args.contains("--qr-pdf-fixture-verify-multipage") {
                     guard let reopened = PDFDocument(data: data), reopened.pageCount == document.pageCount,
                           Set([0, min(1, document.pageCount - 1), document.pageCount - 1]).allSatisfy({ index in
                               reopened.page(at: index)?.annotations.contains {
