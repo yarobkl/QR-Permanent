@@ -481,7 +481,7 @@ private struct PDFStudioView: View {
                                                            .foregroundColor: UIColor.black]
                 let text = hasFields ? ["Fiche d'inscription à la bibliothèque",
                                        "Merci de fournir les informations demandées.",
-                                       "Prénom :", "Nom :"] :
+                                       "Prénom et nom :", "Adresse postale :"] :
                                       ["Votre rendez-vous à la bibliothèque",
                                        "Des informations pourront être ajoutées à la main."]
                 for (idx, line) in text.enumerated() {

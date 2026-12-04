@@ -5,8 +5,10 @@ final class YaroCameraGuidanceTests: XCTestCase {
         let app = scanDemo("--qr-yaro-camera-fixture")
         let guide = app.buttons["Me guider"]
         XCTAssertTrue(guide.waitForExistence(timeout: 25), app.debugDescription)
+        let scanResult = app.staticTexts["studio-yaro-message"]
+        XCTAssertTrue(scanResult.label.contains("2 zone(s) de texte à vérifier"), scanResult.label)
         guide.tap()
-        XCTAssertTrue(app.staticTexts["Prénom · Page 1"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Prénom et nom · Page 1"].waitForExistence(timeout: 10), app.debugDescription)
         let input = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         input.tap()
@@ -14,7 +16,7 @@ final class YaroCameraGuidanceTests: XCTestCase {
         let next = app.buttons["studio-yaro-next"]
         XCTAssertTrue(next.waitForExistence(timeout: 8))
         next.tap()
-        XCTAssertTrue(app.staticTexts["Nom · Page 1"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Adresse postale · Page 1"].waitForExistence(timeout: 15), app.debugDescription)
         app.buttons["studio-yaro-skip"].tap()
         XCTAssertTrue(guide.waitForExistence(timeout: 10))
         let copy = app.buttons["Créer une copie"]
