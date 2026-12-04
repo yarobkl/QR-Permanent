@@ -10,10 +10,28 @@ if [[ "${1:-}" == --no-distribution ]]; then mode=validation; shift; fi
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target="${1:-${CI_APP_STORE_SIGNED_APP_PATH:-${CI_ARCHIVE_PATH:-}}}"
 [[ -n "$target" ]] || fail "fournir un .app signé ou un .xcarchive"
+shopt -s nullglob
+work=""
+cleanup() { if [[ -n "$work" ]]; then rm -rf -- "$work"; fi; }
+trap cleanup EXIT
+# Xcode Cloud's signed-app variables can point at export directories.
+if [[ -d "$target" && "$target" != *.xcarchive && "$target" != *.app ]]; then
+  candidates=( "$target"/*.ipa "$target"/*.app )
+  (( ${#candidates[@]} == 1 )) || fail "le dossier d’export doit contenir exactement un .ipa ou .app"
+  target="${candidates[0]}"
+fi
 case "$target" in
   *.xcarchive) app="$target/Products/Applications/QR Permanent.app" ;;
   *.app) app="$target" ;;
-  *) fail "format .app ou .xcarchive attendu" ;;
+  *.ipa)
+    [[ -s "$target" ]] || fail ".ipa vide ou absent"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/qr-archive.XXXXXXXX")"
+    ditto -x -k "$target" "$work" || fail "impossible de lire le .ipa signé"
+    apps=( "$work/Payload/"*.app )
+    (( ${#apps[@]} == 1 )) || fail "le .ipa doit contenir exactement une app"
+    app="${apps[0]}"
+    ;;
+  *) fail "export .ipa, .app ou .xcarchive attendu" ;;
 esac
 [[ -d "$app" ]] || fail "bundle app absent"
 [[ -s "$app/Info.plist" ]] || fail "Info.plist absent"

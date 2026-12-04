@@ -28,3 +28,4 @@ Les polices et styles arbitraires, les vrais paragraphes répartis sur plusieurs
 ## Validation Xcode Cloud sans diffusion
 - Le workflow manuel séparé utilise une action Archive iOS, préparation de distribution « None », aucun post-traitement de diffusion et la variable `QR_VALIDATE_ARCHIVE=1`.
 - Le script ci_post_xcodebuild.sh exécute la vérification en mode sans distribution : certificat Apple (développement accepté), équipe attendue, arm64 iPhoneOS, signature imbriquée et avis de licence. Un succès ici ne prouve pas une signature de distribution TestFlight. Le contrôle strict par défaut garde l'exigence Apple Distribution pour le futur envoi.
+- Le build 27 a compilé et exporté ; le contrôle a révélé que Xcode Cloud fournit un dossier d’export. Le vérificateur ouvre désormais un dossier d’export, un IPA, un bundle ou une archive. S’il dispose de l’export signé Apple Distribution dans Xcode Cloud, il le contrôle strictement sur place, sans envoi.
