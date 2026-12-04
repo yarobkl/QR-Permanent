@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A10000000000000000000018 /* PDFiumNotices in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018; };
         A10000000000000000000015 = {isa = PBXBuildFile; fileRef = B10000000000000000000015; };
         A10000000000000000000016 = {isa = PBXBuildFile; fileRef = B10000000000000000000016; };
         A10000000000000000000017 = {isa = PBXBuildFile; productRef = E10000000000000000000007; };
@@ -31,6 +32,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B10000000000000000000018 /* PDFiumNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; path = PDFiumNotices; sourceTree = "<group>"; };
         B10000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "OriginalPDF/OriginalPDF.c"; sourceTree = "<group>"; };
         B10000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioOriginalPDFView.swift; sourceTree = "<group>"; };
 		B10000000000000000000001 /* QRPermanentApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRPermanentApp.swift; sourceTree = "<group>"; };
@@ -74,7 +76,7 @@
 
 /* Begin PBXGroup section */
 		D10000000000000000000001 = {isa = PBXGroup; children = (D10000000000000000000002 /* QRPermanent */, D10000000000000000000007 /* Products */, D10000000000000000000008); sourceTree = "<group>"; };
-		D10000000000000000000002 /* QRPermanent */ = {isa = PBXGroup; children = (B10000000000000000000001 /* QRPermanentApp.swift */, D10000000000000000000003 /* Models */, D10000000000000000000004 /* Services */, D10000000000000000000005 /* Utilities */, D10000000000000000000006 /* Views */, B1000000000000000000000C /* Assets.xcassets */, B1000000000000000000000D /* Info.plist */, B10000000000000000000011, B10000000000000000000012); path = QRPermanent; sourceTree = "<group>"; };
+		D10000000000000000000002 /* QRPermanent */ = {isa = PBXGroup; children = (B10000000000000000000001 /* QRPermanentApp.swift */, D10000000000000000000003 /* Models */, D10000000000000000000004 /* Services */, D10000000000000000000005 /* Utilities */, D10000000000000000000006 /* Views */, B1000000000000000000000C /* Assets.xcassets */, B1000000000000000000000D /* Info.plist */, B10000000000000000000011, B10000000000000000000012, B10000000000000000000018); path = QRPermanent; sourceTree = "<group>"; };
 		D10000000000000000000003 /* Models */ = {isa = PBXGroup; children = (B10000000000000000000002 /* QRCodeItem.swift */); path = Models; sourceTree = "<group>"; };
 		D10000000000000000000004 /* Services */ = {isa = PBXGroup; children = (B10000000000000000000003 /* QRCodeGenerator.swift */, B10000000000000000000004 /* QRCodePayloadBuilder.swift */, B1000000000000000000000F /* QRCodeExport.swift */, B10000000000000000000013 /* WalletPassRequest.swift */, B10000000000000000000015); path = Services; sourceTree = "<group>"; };
 		D10000000000000000000005 /* Utilities */ = {isa = PBXGroup; children = (B10000000000000000000005 /* Color+Hex.swift */, B10000000000000000000010); path = Utilities; sourceTree = "<group>"; };
@@ -113,7 +115,7 @@
 /* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
-		C10000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C /* Assets.xcassets in Resources */, A1000000000000000000000F, A10000000000000000000010); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C /* Assets.xcassets in Resources */, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
 		C10000000000000000000006 /* UI Test Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 

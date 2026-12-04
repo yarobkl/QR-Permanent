@@ -13,3 +13,9 @@ Les polices et styles arbitraires, les vrais paragraphes répartis sur plusieurs
 - Vérifier les en-têtes, licences/mentions et le XCFramework signé, iPhone et simulateur, dépendance épinglée et auditée. Cette branche ne doit pas être distribuée tant que ces points et le contrat utilisateur ne sont pas couverts.
 - Exécuter les tests iOS de non-régression du build 26 ; vérifier les signatures et liens après réouverture ; tester sur un iPhone physique.
 - Tests moteur indépendants dans Tools/OriginalPDF/verify.py sur six profils synthétiques (CV, contrat, facture, formulaire, scan, rapport 25 pages). Le jeu synthétique n’utilise aucun document personnel. Vérifier la non-régression sur des fichiers plus complexes avant une nouvelle archive.
+
+## Provenance vérifiée pour le candidat iOS
+- Le ZIP du XCFramework correspond au SHA-256 déclaré dans `Vendor/QRPdfium/Package.swift`.
+- Les 14 sections Mach-O porteuses de données du binaire iPhone arm64 correspondent octet pour octet à celles du binaire amont `chromium/8125`. Les en-têtes de chargement Mach-O ne font pas partie de cette comparaison ; le repackaging change notamment le nom d’installation.
+- Les notices de la distribution arm64 et de l’empaqueteur sont intégrées aux ressources de l’app. Vérifier leur présence dans l’archive signée avant distribution. Le framework téléchargé n’est pas signé : contrôler sa signature après incorporation par Xcode et la validation Apple.
+- Avec la bibliothèque amont de même version sur Linux, `Tools/OriginalPDF/verify.py` passe les six cas synthétiques. Cela ne remplace ni les tests iOS, ni la validation des polices intégrées, ni la vérification d’une archive signée.
