@@ -1,5 +1,22 @@
 import XCTest
 
+final class ExternalPDFSignatureTests: XCTestCase {
+    func testOpeningExternalPDFPreloadsBothPagesInSignatureEditor() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-external-pdf-fixture"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Signer un PDF"].waitForExistence(timeout: 20), app.debugDescription)
+        let pageIndex = app.buttons["studio-page-index"]
+        XCTAssertTrue(pageIndex.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Dessiner une signature"].exists, app.debugDescription)
+        pageIndex.tap()
+        XCTAssertTrue(app.buttons["studio-page-2"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["studio-page-2"].tap()
+        XCTAssertTrue(pageIndex.waitForExistence(timeout: 10))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "2 / 2"), object: pageIndex)], timeout: 10), .completed, app.debugDescription)
+    }
+}
+
 final class YaroCameraGuidanceTests: XCTestCase {
     func testScanGuidesToFirstFieldThenNext() {
         let app = scanDemo("--qr-yaro-camera-fixture")

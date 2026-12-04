@@ -16,6 +16,18 @@ import FoundationModels
 
 struct RootTabView: View {
     @Environment(\.locale) private var locale
+    @State private var sharedPDF: SharedSignaturePDF?
+    @State private var openingSharedPDF = false
+    @State private var sharedPDFError: String?
+    #if DEBUG
+    @State private var injectedSharedPDF = false
+    #endif
+
+    private struct SharedSignaturePDF: Identifiable {
+        let id = UUID()
+        let data: Data
+    }
+
     var body: some View {
         TabView {
             CreateView()
@@ -31,6 +43,81 @@ struct RootTabView: View {
                 .tabItem { Label(AppLanguage.text("Réglages", locale: locale), systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }
         .tint(.blue)
+        .onOpenURL { url in Task { await openSharedPDF(url) } }
+        .sheet(item: $sharedPDF) { file in
+            StudioSignatureView(startingPDFData: file.data)
+        }
+        .alert("Impossible de traiter le document", isPresented: Binding(
+            get: { sharedPDFError != nil },
+            set: { if !$0 { sharedPDFError = nil } }
+        )) {
+            Button("OK") { sharedPDFError = nil }
+        } message: {
+            Text(sharedPDFError ?? "")
+        }
+        #if DEBUG
+        .task {
+            guard !injectedSharedPDF,
+                  ProcessInfo.processInfo.arguments.contains("--qr-external-pdf-fixture") else { return }
+            injectedSharedPDF = true
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Shared signature demo.pdf")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+            do {
+                try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+                    for n in 1...2 {
+                        context.beginPage()
+                        NSString(string: "Signature demo • Page \(n)").draw(
+                            at: CGPoint(x: 50, y: 65),
+                            withAttributes: [.font: UIFont.systemFont(ofSize: 20)]
+                        )
+                    }
+                }
+                await openSharedPDF(url)
+            } catch {
+                sharedPDFError = studioError(error, locale: locale)
+            }
+        }
+        #endif
+    }
+
+    @MainActor
+    private func openSharedPDF(_ url: URL) async {
+        guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+        // Do not replace a document already being signed.
+        guard !openingSharedPDF, sharedPDF == nil else { return }
+        openingSharedPDF = true
+        defer { openingSharedPDF = false }
+        do {
+            let data = try await Task.detached(priority: .userInitiated) {
+                try Self.readSharedPDF(url)
+            }.value
+            sharedPDF = SharedSignaturePDF(data: data)
+        } catch {
+            sharedPDFError = studioError(error, locale: locale)
+        }
+    }
+
+    nonisolated private static func readSharedPDF(_ url: URL) throws -> Data {
+        guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let maxBytes = 50_000_000
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true else { throw CocoaError(.fileReadCorruptFile) }
+        guard (info.fileSize ?? 0) <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        let stream = try FileHandle(forReadingFrom: url)
+        defer { try? stream.close() }
+        var data = Data()
+        while data.count <= maxBytes {
+            let count = min(1_048_576, maxBytes + 1 - data.count)
+            guard let block = try stream.read(upToCount: count), !block.isEmpty else { break }
+            data.append(block)
+        }
+        guard data.count <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        return data
     }
 }
 
@@ -1739,12 +1826,14 @@ private enum YaroRegionDetector {
 private struct StudioSignatureView: View {
     let fillMode: Bool
     let startingPDF: URL?
+    let startingPDFData: Data?
     let startWithText: Bool
     let onExport: ((StudioOpenedPDF) -> Void)?
-    init(fillMode: Bool = false, startingPDF: URL? = nil, startWithText: Bool = false,
+    init(fillMode: Bool = false, startingPDF: URL? = nil, startingPDFData: Data? = nil, startWithText: Bool = false,
          onExport: ((StudioOpenedPDF) -> Void)? = nil) {
         self.fillMode = fillMode
         self.startingPDF = startingPDF
+        self.startingPDFData = startingPDFData
         self.startWithText = startWithText
         self.onExport = onExport
     }
@@ -1915,9 +2004,11 @@ private struct StudioSignatureView: View {
                 }
                 #endif
                 if !fillMode { tool = .signature }
-                if document == nil, let startingPDF {
-                    do { try openPDF(startingPDF) }
-                    catch { self.error = studioError(error, locale: locale) }
+                if document == nil {
+                    do {
+                        if let startingPDFData { try openPDFData(startingPDFData) }
+                        else if let startingPDF { try openPDF(startingPDF) }
+                    } catch { self.error = studioError(error, locale: locale) }
                 }
             }
             .onDisappear {
@@ -2619,7 +2710,10 @@ private struct StudioSignatureView: View {
     }
 
     private func openPDF(_ url: URL) throws {
-        let data = try StudioConversionEngine.read(url, remaining: 50_000_000)
+        try openPDFData(StudioConversionEngine.read(url, remaining: 50_000_000))
+    }
+
+    private func openPDFData(_ data: Data) throws {
         let imported = try StudioConversionEngine.pdf(data)
         clearPlacements()
         manualAnnotations.removeAll()
