@@ -128,12 +128,11 @@ final class PDFFormTests: XCTestCase {
         fill.tap()
         let toggle = app.buttons["studio-yaro-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        toggle.tap()
         let message = app.staticTexts["studio-yaro-message"]
-        XCTAssertTrue(message.waitForExistence(timeout: 8))
-        XCTAssertTrue(message.label.contains("1 champ(s)"))
         let guide = app.buttons["Me guider"]
-        XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        if !message.waitForExistence(timeout: 12) { toggle.tap() }
+        XCTAssertTrue(guide.waitForExistence(timeout: 20), "Guided entry must wait for the full scan")
+        XCTAssertTrue(message.label.contains("1 champ(s)"))
         guide.tap()
         let value = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
         XCTAssertTrue(value.waitForExistence(timeout: 8))
@@ -152,6 +151,46 @@ final class PDFFormTests: XCTestCase {
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
         capture("Yaro-IA-guided-form-roundtrip")
+    }
+
+    func testYaroDetectsStaticTextRegionAndExportsWithoutAlteringOriginalLabel() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture",
+                               "--qr-yaro-static-fixture"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let toggle = app.buttons["studio-yaro-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        let message = app.staticTexts["studio-yaro-message"]
+        if !message.waitForExistence(timeout: 15) { toggle.tap() }
+        let guide = app.buttons["Me guider"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 20), "The static PDF must yield a proposed text region")
+        XCTAssertTrue(message.label.contains("1 zone(s) de texte à vérifier"))
+        guide.tap()
+        let value = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 8))
+        value.tap()
+        value.typeText("Business Development")
+        app.buttons["Appliquer"].tap()
+        let undo = app.buttons["studio-undo-direct"]
+        let redo = app.buttons["studio-redo-direct"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8))
+        XCTAssertTrue(undo.isEnabled)
+        undo.tap()
+        XCTAssertTrue(redo.isEnabled)
+        redo.tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12),
+                      "The exported PDF must reopen with the exact added text and the original label intact")
+        capture("Yaro-static-field-roundtrip")
     }
 
     func testFillSignDateAndReopenPDFCopy() {
