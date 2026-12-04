@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        A10000000000000000000091 /* Public QA Form */ = {isa = PBXBuildFile; fileRef = B10000000000000000000091; };
 		A10000000000000000000018 /* PDFiumNotices in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018; };
         A10000000000000000000015 = {isa = PBXBuildFile; fileRef = B10000000000000000000015; };
         A10000000000000000000016 = {isa = PBXBuildFile; fileRef = B10000000000000000000016; };
@@ -32,6 +33,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        B10000000000000000000091 /* Public QA Form */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = "QRPermanent/Schirmeck-QA-Original.pdf"; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000018 /* PDFiumNotices */ = {isa = PBXFileReference; lastKnownFileType = folder; path = PDFiumNotices; sourceTree = "<group>"; };
         B10000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "OriginalPDF/OriginalPDF.c"; sourceTree = "<group>"; };
         B10000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioOriginalPDFView.swift; sourceTree = "<group>"; };
@@ -115,7 +117,7 @@
 /* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
-		C10000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C /* Assets.xcassets in Resources */, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000018); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C /* Assets.xcassets in Resources */, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000018, A10000000000000000000091); runOnlyForDeploymentPostprocessing = 0; };
 		C10000000000000000000006 /* UI Test Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 

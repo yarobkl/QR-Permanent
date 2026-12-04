@@ -115,6 +115,51 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testYaroRealSchirmeckRegistrationGuidedFillAndReopen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-yaro-real-form"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let message = app.staticTexts["studio-yaro-message"]
+        let guide = app.buttons["Me guider"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 25),
+                      "The original public PDF should trigger automatic guided detection. UI: \(app.debugDescription)")
+        XCTAssertTrue(message.label.contains("zone(s) de texte à vérifier"), message.label)
+        print("[YARO-QA] \(message.label)")
+        capture("Schirmeck-Yaro-detection")
+        for (field, value) in [("Nom", "TestQA"), ("Prénom", "Camille")] {
+            XCTAssertTrue(guide.waitForExistence(timeout: 10))
+            guide.tap()
+            XCTAssertTrue(app.staticTexts["\(field) · Page 1"].waitForExistence(timeout: 10),
+                          "Yaro should place \(field) on its own line. UI: \(app.debugDescription)")
+            let input = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+            XCTAssertTrue(input.waitForExistence(timeout: 8))
+            input.tap()
+            input.typeText(value)
+            app.buttons["Appliquer"].tap()
+            XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        }
+        let undo = app.buttons["studio-undo-direct"]
+        let redo = app.buttons["studio-redo-direct"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8) && undo.isEnabled)
+        undo.tap()
+        XCTAssertTrue(redo.isEnabled)
+        redo.tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15),
+                      "Verify the reopened PDF, exact placement, original layout and no signature. UI: \(app.debugDescription)")
+        capture("Schirmeck-Yaro-copie-reouverte")
+    }
+
     func testYaroScansBeforeGuidedFillAndSupportsUndoRedo() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",

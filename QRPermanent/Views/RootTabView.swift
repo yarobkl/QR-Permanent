@@ -1680,7 +1680,13 @@ private struct StudioSignatureView: View {
                 let saved = try? StudioSignatureVault.load()
                 hasSavedSignature = saved != nil
                 #if DEBUG
-                if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-yaro-real-form") {
+                    do {
+                        guard let fixture = Bundle.main.url(forResource: "Schirmeck-QA-Original", withExtension: "pdf")
+                        else { throw CocoaError(.fileNoSuchFile) }
+                        try openPDF(fixture)
+                    } catch { self.error = studioError(error, locale: locale) }
+                } else if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
                     makeFormFixture()
                 }
                 #endif
@@ -2607,6 +2613,35 @@ private struct StudioSignatureView: View {
     }
     #endif
 
+    #if DEBUG
+    private func verifyRealFormQA(_ copy: URL) throws {
+        guard let source = Bundle.main.url(forResource: "Schirmeck-QA-Original", withExtension: "pdf"),
+              let original = PDFDocument(url: source), let reopened = PDFDocument(url: copy),
+              reopened.pageCount == 1, original.pageCount == 1,
+              let before = original.page(at: 0), let after = reopened.page(at: 0),
+              let originalText = before.string, let savedText = after.string,
+              savedText == originalText,
+              after.bounds(for: .cropBox) == before.bounds(for: .cropBox),
+              after.annotations.count == before.annotations.count + 2
+        else { throw CocoaError(.fileReadCorruptFile) }
+        for (label, expected) in [("Nom", "TestQA"), ("Prénom", "Camille")] {
+            let matching = after.annotations.filter { $0.type == "FreeText" && $0.contents == expected }
+            let labelRange = (originalText as NSString).range(of: label)
+            guard labelRange.location != NSNotFound,
+                  let labelRect = before.selection(for: labelRange)?.bounds(for: before),
+                  matching.count == 1, let mark = matching.first,
+                  after.bounds(for: .cropBox).contains(mark.bounds),
+                  mark.bounds.minX >= labelRect.maxX - 2,
+                  abs(mark.bounds.midY - labelRect.midY) <= max(18, labelRect.height),
+                  !before.annotations.contains(where: { $0.contents == expected })
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("Schirmeck-QA-Copie.pdf")
+        try Data(contentsOf: copy).write(to: output, options: .atomic)
+        print("[YARO-QA] Reopened PDF: two exact field values at their original labels, unchanged original text and crop, no extra fill or signature.")
+    }
+    #endif
+
     private func exportSignedCopy() {
         do {
             guard let document, workspaceChanged,
@@ -2647,6 +2682,11 @@ private struct StudioSignatureView: View {
             }
             #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--qr-yaro-real-form") {
+                try verifyRealFormQA(url)
+            }
+            #endif
             if fillMode && onExport == nil { formOutputs.append(url) }
             output = url
             let copy = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
