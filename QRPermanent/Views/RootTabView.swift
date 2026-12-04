@@ -1387,7 +1387,7 @@ private enum YaroRegionDetector {
         "nom", "prenom", "nom et prenom", "prenom et nom", "nom complet",
         "nom de famille", "specialisation", "formation", "filiere", "promotion",
         "annee", "annee scolaire", "annee d'etudes", "date", "date de naissance",
-        "lieu de naissance", "adresse", "ville", "code postal", "telephone",
+        "lieu de naissance", "adresse", "adresse postale", "adresse de domicile", "ville", "code postal", "telephone",
         "numero de telephone", "email", "e-mail", "courriel",
         "full name", "first name", "last name", "name", "surname", "specialization",
         "specialisation", "course", "year", "date of birth", "birthplace",
@@ -2036,6 +2036,13 @@ private struct StudioSignatureView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 126)
+                Button("Ajouter du texte manuellement", systemImage: "text.cursor") {
+                    yaroPanelTouched = true
+                    yaroExpanded = false
+                    tool = .text
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("studio-yaro-manual")
                 if !yaroPending.isEmpty {
                     Button("Appliquer les propositions", systemImage: "checkmark", action: applyYaroProposals)
                         .buttonStyle(.borderedProminent)
@@ -3050,10 +3057,12 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             textView.textContainerInset = UIEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
             textView.textContainer.lineFragmentPadding = 0
             let toolbar = UIToolbar()
+            let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(commitText))
+            done.accessibilityIdentifier = "studio-form-manual-done"
             toolbar.items = [
                 UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancelText)),
                 UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
-                UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(commitText))
+                done
             ]
             toolbar.sizeToFit()
             textView.inputAccessoryView = toolbar
