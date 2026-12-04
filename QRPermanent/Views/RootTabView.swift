@@ -1488,6 +1488,78 @@ private enum YaroRegionDetector {
                                   fontName: fontName, fontSize: fontSize, fromOCR: fromOCR)
     }
 
+    // Scanned forms commonly draw the response rule rather than exposing it as OCR text.
+    // Infer a zone only beside a known label, on a visible horizontal rule without text.
+    private static func visualBlank(in image: CGImage, label: CGRect) -> CGRect? {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let xStart = max(0, Int(ceil((label.maxX + 0.006) * w)))
+        let xEnd = min(image.width, Int(floor(w * 0.96)))
+        let top = max(0, Int(floor((1 - label.minY - label.height * 0.48) * h)))
+        let bottom = min(image.height, Int(ceil((1 - label.minY + label.height * 0.62) * h)))
+        let columns = xEnd - xStart, rows = bottom - top
+        guard columns >= 60, rows > 0, rows <= 160,
+              let strip = image.cropping(to: CGRect(x: xStart, y: top, width: columns, height: rows))
+        else { return nil }
+
+        var bytes = [UInt8](repeating: 255, count: columns * rows)
+        let read = bytes.withUnsafeMutableBytes { base -> Bool in
+            guard let context = CGContext(data: base.baseAddress, width: columns, height: rows,
+                                          bitsPerComponent: 8, bytesPerRow: columns,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: columns, height: rows))
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+            return true
+        }
+        guard read else { return nil }
+
+        // Permit tiny anti-aliasing gaps, not widely separated marks or another column.
+        let minLength = max(54, Int(w * 0.105))
+        let maxGap = max(2, Int(w * 0.003))
+        let maxStart = min(columns, Int(w * 0.13))
+        var best: Range<Int>?
+        for row in 0..<rows {
+            var start: Int?
+            var last = 0, ink = 0
+            for col in 0...columns {
+                let dark = col < columns && bytes[row * columns + col] < 155
+                if dark {
+                    if start == nil { start = col }
+                    last = col
+                    ink += 1
+                } else if let first = start, col == columns || col - last > maxGap {
+                    let length = last + 1 - first
+                    if first <= maxStart, length >= minLength,
+                       ink * 100 >= length * 78, length > (best?.count ?? 0) {
+                        best = first..<(last + 1)
+                    }
+                    start = nil
+                    ink = 0
+                }
+            }
+        }
+        guard let best else { return nil }
+        return CGRect(x: CGFloat(xStart + best.lowerBound) / w, y: label.minY,
+                      width: CGFloat(best.count) / w, height: label.height)
+    }
+
+    private static func visualFieldLabel(_ recognized: VNRecognizedText) -> (String, CGRect)? {
+        let text = recognized.string
+        if let colon = text.firstIndex(of: ":") {
+            let suffix = text[text.index(after: colon)...]
+            let name = String(text[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard labels.contains(key(name)), suffix.allSatisfy({ $0.isWhitespace || "_.…".contains($0) }),
+                  let box = try? recognized.boundingBox(for: text.startIndex..<text.index(after: colon))
+            else { return nil }
+            return (name, box.boundingBox)
+        }
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard labels.contains(key(name)), let box = try? recognized.boundingBox(for: text.startIndex..<text.endIndex)
+        else { return nil }
+        return (name, box.boundingBox)
+    }
+
     // A separate PDFDocument is opened on the worker; no PDFKit object is shared
     // with the editable main-actor document.
     static func scan(_ data: Data, selected: YaroDocumentLanguage?, preferred: YaroDocumentLanguage) -> YaroRegionScan {
@@ -1559,7 +1631,9 @@ private enum YaroRegionDetector {
                        let language = YaroDocumentLanguage.detect(lines.map(\.string).joined(separator: "\n")) {
                         result.languages.insert(language)
                     }
-                    for recognized in lines {
+                    let allOCRBoxes = (request.results ?? []).map(\.boundingBox)
+                    for recognized in lines.prefix(80) {
+                        let foundBefore = result.regions.count
                         for (label, labelRange, blankRange) in matches(recognized.string) {
                             guard let lr = Range(labelRange, in: recognized.string),
                                   let br = Range(blankRange, in: recognized.string),
@@ -1568,6 +1642,22 @@ private enum YaroRegionDetector {
                             let rect = pageRect(lb.boundingBox)
                             if let candidate = region(pageIndex: pageIndex, label: label, labelRect: rect,
                                                       blankRect: pageRect(bb.boundingBox), crop: crop,
+                                                      fontName: nil, fontSize: max(8, min(18, rect.height)),
+                                                      fromOCR: true) {
+                                result.regions.append(candidate)
+                            }
+                        }
+                        if result.regions.count == foundBefore,
+                           let (label, nameBox) = visualFieldLabel(recognized),
+                           let line = visualBlank(in: cg, label: nameBox),
+                           !allOCRBoxes.contains(where: { box in
+                               let overlap = box.intersection(line)
+                               guard !overlap.isNull, box.minX > nameBox.maxX - 0.005 else { return false }
+                               return overlap.width > box.width * 0.32 && overlap.height > box.height * 0.32
+                           }) {
+                            let rect = pageRect(nameBox)
+                            if let candidate = region(pageIndex: pageIndex, label: label, labelRect: rect,
+                                                      blankRect: pageRect(line), crop: crop,
                                                       fontName: nil, fontSize: max(8, min(18, rect.height)),
                                                       fromOCR: true) {
                                 result.regions.append(candidate)
@@ -2196,6 +2286,7 @@ private struct StudioSignatureView: View {
                             }
                             .disabled(yaroBusy || yaroInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityLabel("Envoyer")
+                            .accessibilityIdentifier("studio-yaro-send")
                         }
                     } else {
                         Text("Apple Intelligence indisponible : le remplissage guidé reste accessible.")
@@ -2238,7 +2329,7 @@ private struct StudioSignatureView: View {
         yaroScanTask?.cancel()
         yaroGeneration = UUID()
         yaroPending.removeAll()
-        yaroInput = ""
+        if !keepingPanelOpen { yaroInput = "" }
         yaroLastInstruction = ""
         yaroBusy = false
         var detected: [YaroField] = []
