@@ -59,6 +59,7 @@ struct StudioOriginalPDFView: View {
     @State private var failure: String?
     @State private var export: URL?
     @State private var initial: Data?
+    @State private var reviewRecordedForDocument = false
 
     var body: some View {
         NavigationStack {
@@ -288,6 +289,7 @@ struct StudioOriginalPDFView: View {
             throw CocoaError(.fileReadCorruptFile)
         }
         initial = data
+        reviewRecordedForDocument = false
         loadSnapshot(data, document: document)
     }
 
@@ -372,6 +374,10 @@ struct StudioOriginalPDFView: View {
                 try? FileManager.default.removeItem(at: folder)
                 showFailure(5)
                 return
+            }
+            if !reviewRecordedForDocument {
+                reviewRecordedForDocument = true
+                QRReviewMilestone.shared.recordSuccess()
             }
             if let onExport { onExport(url); dismiss() }
             else { export = url }

@@ -2,6 +2,8 @@ import SwiftUI
 import SwiftData
 
 struct CreateView: View {
+    var reviewTabActive: Bool = true
+    @State private var reviewSaveError = false
     @Environment(\.modelContext) private var modelContext
     @State private var selectedType: QRCodeType = .wifi
     @Environment(\.locale) private var locale
@@ -82,7 +84,11 @@ struct CreateView: View {
             .alert("QR Code enregistré", isPresented: $showingSaved) {
                 Button("OK", role: .cancel) { }
             }
+            .alert("Enregistrement impossible", isPresented: $reviewSaveError) {
+                Button("OK", role: .cancel) {}
+            }
         }
+        .modifier(QRReviewOpportunity(screenIsReady: reviewTabActive && !showingSaved && !showingSymbolPicker && !reviewSaveError))
     }
 
     private func symbolLabel(_ symbol: String) -> LocalizedStringKey {
@@ -205,9 +211,16 @@ struct CreateView: View {
         let item = QRCodeItem(title: title.isEmpty ? fallbackTitle : title, type: selectedType, payload: payload, foregroundColorHex: foregroundColor.hexString, symbolName: selectedSymbol, imageData: imageData)
         item.id = draftID
         modelContext.insert(item)
-        draftID = UUID()
-        try? modelContext.save()
-        showingSaved = true
+        do {
+            try modelContext.save()
+            draftID = UUID()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            showingSaved = true
+            QRReviewMilestone.shared.recordSuccess()
+        } catch {
+            modelContext.delete(item)
+            reviewSaveError = true
+        }
     }
 
     private func reset() {

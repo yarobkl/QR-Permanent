@@ -1,5 +1,63 @@
 import XCTest
 
+final class AppReviewMilestoneTests: XCTestCase {
+    func testReviewOnlyAfterTwoRealSavesAndNeverRepeated() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let run = UUID().uuidString
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-review-test-id=\(run)"]
+        app.launch()
+        expectReview("review=0|0|0", in: app)
+        let save = app.buttons["Enregistrer le QR Code"]
+        XCTAssertFalse(save.isEnabled, "An empty draft must not count")
+        saveQR(network: "Review-Test-One", in: app)
+        expectReview("review=1|0|0", in: app)
+        app.terminate()
+        app.launch()
+        expectReview("review=1|0|0", in: app)
+        saveQR(network: "Review-Test-Two", in: app)
+        expectReview("review=2|0|1", in: app)
+        saveQR(network: "-Another", in: app)
+        expectReview("review=2|0|1", in: app)
+        app.terminate()
+        app.launch()
+        expectReview("review=2|0|1", in: app)
+
+        let settings = app.tabBars.buttons["Réglages"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let review = app.descendants(matching: .any)["settings.review"].firstMatch
+        if !review.exists { app.swipeUp() }
+        XCTAssertTrue(review.waitForExistence(timeout: 8), "Settings must retain a user-initiated App Store review link")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "QR-App-Store-review-link"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func expectReview(_ expected: String, in app: XCUIApplication) {
+        let state = app.staticTexts["qr-review-test-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10))
+        let condition = NSPredicate(format: "label == %@", expected)
+        let wait = XCTNSPredicateExpectation(predicate: condition, object: state)
+        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 12), .completed, state.label)
+    }
+
+    private func saveQR(network: String, in app: XCUIApplication) {
+        let input = app.textFields["Nom du réseau"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText(network)
+        let save = app.buttons["Enregistrer le QR Code"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let alert = app.alerts["QR Code enregistré"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 12), "Count only after a real successful SwiftData save")
+        alert.buttons["OK"].tap()
+    }
+}
+
 final class LanguageTests: XCTestCase {
     func testManualLanguagePersistsAndSystemModeRestoresIPhoneLanguage() {
         let app = XCUIApplication()

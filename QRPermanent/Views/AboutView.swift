@@ -1,9 +1,7 @@
 import SwiftUI
-import StoreKit
 
 struct AboutView: View {
     @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.system.rawValue
-    @Environment(\.requestReview) private var requestReview
 
     private var languageLocale: Locale {
         Locale(identifier: AppLanguage.resolve(selectedLanguage, preferredLanguages: Locale.preferredLanguages).rawValue)
@@ -60,11 +58,10 @@ struct AboutView: View {
                     Text("Le widget sera disponible dans une prochaine version.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
-                    Button {
-                        requestReview()
-                    } label: {
+                    Link(destination: URL(string: "https://apps.apple.com/app/id6834140571?action=write-review")!) {
                         settingsRow("Noter l’app", symbol: "star.fill", color: .yellow)
                     }
+                    .accessibilityIdentifier("settings.review")
                     Link(destination: URL(string: "mailto:")!) {
                         settingsRow("Contact", symbol: "envelope.fill", color: .blue)
                     }

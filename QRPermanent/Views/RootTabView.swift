@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import PDFKit
 import UniformTypeIdentifiers
 import VisionKit
@@ -14,27 +15,125 @@ import Security
 import FoundationModels
 #endif
 
+@MainActor
+final class QRReviewMilestone: ObservableObject {
+    static let shared = QRReviewMilestone()
+    private static let threshold = 2
+    private static let countKey = "qr.review.successfulOperations"
+    private static let consumedKey = "qr.review.promptConsumed"
+    private let defaults: UserDefaults
+    @Published private(set) var successes = 0
+    @Published private(set) var consumed = false
+    @Published private(set) var pending = false
+
+    private init() {
+        #if DEBUG
+        let prefix = "--qr-review-test-id="
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }),
+           let suite = UserDefaults(suiteName: "QRReviewUITest-" + String(arg.dropFirst(prefix.count))) {
+            defaults = suite
+        } else { defaults = .standard }
+        #else
+        defaults = .standard
+        #endif
+        successes = min(Self.threshold, max(0, defaults.integer(forKey: Self.countKey)))
+        consumed = defaults.bool(forKey: Self.consumedKey)
+    }
+
+    func recordSuccess() {
+        guard !consumed else { return }
+        successes = min(Self.threshold, successes + 1)
+        defaults.set(successes, forKey: Self.countKey)
+        if successes == Self.threshold { pending = true }
+    }
+
+    func consume() -> Bool {
+        guard pending, !consumed else { return false }
+        defaults.set(true, forKey: Self.consumedKey)
+        consumed = true
+        pending = false
+        return true
+    }
+}
+
+@MainActor
+struct QRReviewOpportunity: ViewModifier {
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var milestone = QRReviewMilestone.shared
+    @State private var keyboardVisible = false
+    let screenIsReady: Bool
+
+    func body(content: Content) -> some View {
+        let eligible = screenIsReady && scenePhase == .active && milestone.pending && !keyboardVisible
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardVisible = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardVisible = false
+            }
+            .task(id: eligible) { @MainActor in
+            guard eligible else { return }
+            do { try await Task.sleep(nanoseconds: 1_600_000_000) }
+            catch { return }
+            guard !Task.isCancelled, milestone.consume() else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qr-review-test-id=") }) { return }
+            #endif
+            requestReview()
+        }
+    }
+}
+
+#if DEBUG
+private struct QRReviewProbe: View {
+    @ObservedObject private var milestone = QRReviewMilestone.shared
+    var body: some View {
+        Text(verbatim: "review=\(milestone.successes)|\(milestone.pending ? 1 : 0)|\(milestone.consumed ? 1 : 0)")
+            .font(.caption2.monospaced())
+            .padding(3)
+            .background(.regularMaterial)
+            .accessibilityIdentifier("qr-review-test-state")
+            .allowsHitTesting(false)
+    }
+}
+#endif
+
 struct RootTabView: View {
     @Environment(\.locale) private var locale
+    @State private var selectedTab = 0
     var body: some View {
-        TabView {
-            CreateView()
+        TabView(selection: $selectedTab) {
+            CreateView(reviewTabActive: selectedTab == 0)
+                .tag(0)
                 .tabItem { Label(AppLanguage.text("Nouveau Code", locale: locale), systemImage: "plus") }
 
             CodesView()
+                .tag(1)
                 .tabItem { Label(AppLanguage.text("Mes Codes", locale: locale), systemImage: "qrcode") }
 
-            PDFStudioView()
+            PDFStudioView(reviewTabActive: selectedTab == 2)
+                .tag(2)
                 .tabItem { Label(AppLanguage.text("Studio PDF", locale: locale), systemImage: "doc.text") }
 
             AboutView()
+                .tag(3)
                 .tabItem { Label(AppLanguage.text("Réglages", locale: locale), systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }
         .tint(.blue)
+        #if DEBUG
+        .overlay(alignment: .topTrailing) {
+            if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qr-review-test-id=") }) {
+                QRReviewProbe()
+            }
+        }
+        #endif
     }
 }
 
 private struct PDFStudioView: View {
+    var reviewTabActive: Bool = true
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var importing = false
@@ -93,6 +192,14 @@ private struct PDFStudioView: View {
                     Text(error ?? "")
                 }
         }
+        .modifier(QRReviewOpportunity(screenIsReady: reviewScreenIsReady))
+    }
+
+    private var reviewScreenIsReady: Bool {
+        reviewTabActive && !processing && !importing && !libraryOpen && !scanning &&
+        !signing && !fillingAndSigning && !editingOriginal && advancedTool == nil &&
+        openedPDF == nil && scannedPDF == nil && compressionComparison == nil &&
+        documentPreview == nil && error == nil && pendingPDF == nil
     }
 
     private var errorPresented: Binding<Bool> {
@@ -379,6 +486,7 @@ private struct PDFStudioView: View {
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
                                                 targetBytes: target)
                 compressionResult = outcome
+                if outcome.savedBytes > 0 { QRReviewMilestone.shared.recordSuccess() }
                 if let result {
                     let sizes = AppLanguage.format("Avant : %@ · Après : %@", locale: locale, pdfSize(outcome.originalBytes), pdfSize(outcome.outputBytes))
                     var details = outcome.savedBytes > 0 ? AppLanguage.text("Poids du PDF réduit", locale: locale) + "\n" + AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.", locale: locale)
@@ -477,6 +585,7 @@ private struct PDFStudioView: View {
                 result = url
                 compressionResult = nil
                 scannedPDF = StudioOpenedPDF(url: url, title: AppLanguage.text("Document numérisé", locale: locale))
+                QRReviewMilestone.shared.recordSuccess()
             } catch { self.error = studioError(error, locale: locale) }
         } failure: { failure in
             scanning = false
@@ -504,6 +613,7 @@ private struct PDFStudioView: View {
             throw CocoaError(.fileWriteUnknown)
         }
         try saveData(data)
+        QRReviewMilestone.shared.recordSuccess()
         if let result {
             openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(extracting ? "Pages extraites" : "PDF fusionné", locale: locale))
         }
@@ -781,6 +891,7 @@ private struct StudioPDFTextEditor: View {
             guard let data = document?.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
             let output = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-modifie")
             onSave(StudioOpenedPDF(url: output, title: AppLanguage.text("PDF modifié", locale: locale)))
+            QRReviewMilestone.shared.recordSuccess()
             dismiss()
         } catch { self.error = studioError(error, locale: locale) }
     }
@@ -912,6 +1023,7 @@ private struct StudioPDFPageRewriteView: View {
                     return try StudioConversionEngine.export(data, ext: "pdf", name: "Texte-recrit")
                 }.value
                 onSave(StudioOpenedPDF(url: url, title: AppLanguage.text("PDF réécrit", locale: locale)))
+                QRReviewMilestone.shared.recordSuccess()
                 dismiss()
             } catch { self.error = studioError(error, locale: locale) }
         }
@@ -1207,6 +1319,7 @@ private struct StudioConversionView: View {
                             }.value
                             text = outcome.text
                             outputs = outcome.urls
+                            if !outcome.text.isEmpty || !outcome.urls.isEmpty { QRReviewMilestone.shared.recordSuccess() }
                             if let firstOutput = outcome.urls.first {
                                 convertedPreview = StudioOpenedPDF(url: firstOutput, title: firstOutput.lastPathComponent,
                                                                    detail: AppLanguage.format("Original : %@", locale: locale, inputLabel),
@@ -1750,6 +1863,7 @@ private struct StudioSignatureView: View {
     @State private var yaroSelectedLanguage: YaroDocumentLanguage?
     @State private var yaroDetectedLanguages: Set<YaroDocumentLanguage> = []
     @State private var yaroOCRPages = 0
+    @State private var reviewRecordedForDocument = false
     @State private var fieldValidation: String?
     @State private var showingSignaturePad = false
     @State private var editingField: FieldEdit?
@@ -2546,6 +2660,7 @@ private struct StudioSignatureView: View {
         currentPage = 0
         pageJump = nil
         document = imported
+        reviewRecordedForDocument = false
         yaroSelectedLanguage = nil
         if fillMode { scanYaro(imported, sourceData: data) }
         drawing = PKDrawing()
@@ -2931,6 +3046,10 @@ private struct StudioSignatureView: View {
             let copy = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
             onExport?(copy)
             signedPreview = copy
+            if !reviewRecordedForDocument {
+                reviewRecordedForDocument = true
+                QRReviewMilestone.shared.recordSuccess()
+            }
         } catch { self.error = studioError(error, locale: locale) }
     }
 
