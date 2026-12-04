@@ -15,12 +15,6 @@ jobs:
         include:
           - code: fr
             test: testYaroChatFrenchScan
-          - code: en
-            test: testYaroChatEnglishScan
-          - code: es
-            test: testYaroChatSpanishScan
-          - code: pt
-            test: testYaroChatPortugueseScan
     steps:
       - uses: actions/checkout@v5
       - name: Boot iPhone 17

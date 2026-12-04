@@ -2471,6 +2471,20 @@ private struct StudioSignatureView: View {
                 } catch {
                     guard token == yaroGeneration else { return }
                     yaroMessage = "Je n’ai pas pu préparer les propositions. Le remplissage guidé reste disponible."
+                    #if DEBUG
+                    if let qaCode = chatQALanguage {
+                        let ns = error as NSError
+                        print("[YARO-MODEL-DIAG] \(qaCode) structured response failed: \(String(reflecting: type(of: error))) \(ns.domain) \(ns.code) \(String(describing: error))")
+                        do {
+                            let probe = LanguageModelSession(model: SystemLanguageModel.default)
+                            _ = try await probe.respond(to: "Reply with a single word: OK.")
+                            print("[YARO-MODEL-DIAG] Plain model request succeeded.")
+                        } catch {
+                            let ns = error as NSError
+                            print("[YARO-MODEL-DIAG] Plain model request failed: \(String(reflecting: type(of: error))) \(ns.domain) \(ns.code) \(String(describing: error))")
+                        }
+                    }
+                    #endif
                 }
                 if token == yaroGeneration { yaroBusy = false }
             }
