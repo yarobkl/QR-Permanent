@@ -1,7 +1,7 @@
 """Native C engine smoke/regression tests using synthetic, non-personal fixture PDFs.
 
-Usage: python verify.py /path/to/libqrpdf.so
-Linux test dependencies: pypdfium2, reportlab, pillow, pymupdf.
+Usage: python verify.py /path/to/libqrpdf.so [/path/to/DejaVuSans.ttf]
+Linux test dependencies: pypdfium2, reportlab, pillow, pymupdf; fonttools for the optional reduced font case.
 No real documents are consumed or uploaded.
 """
 import ctypes as C
@@ -94,6 +94,50 @@ def check(kind,n=1,field=False):
     assert do_edit(source,p,block,dx=10000)[0]==4,kind
     print(f'PASS {kind}: remplacement, déplacement, taille, couleur, réédition, suppression, lien, collision, original')
 
+def check_limited_font(font_path):
+    """Use an explicitly reduced font, not one with a complete cmap."""
+    from fontTools import subset
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    with TemporaryDirectory() as work:
+        options = subset.Options()
+        options.drop_tables += ['FFTM']
+        font = subset.load_font(font_path, options)
+        reducer = subset.Subsetter(options=options)
+        reducer.populate(text='DATE KEEP 0123456789')
+        reducer.subset(font)
+        reduced = str(Path(work) / 'limited.ttf')
+        subset.save_font(font, reduced, options)
+        with fitz.open() as pdf:
+            page = pdf.new_page(width=400, height=600)
+            page.insert_font(fontname='F1', fontfile=reduced)
+            page.insert_text((55,95),'DATE 2026',fontname='F1',fontsize=20)
+            page.insert_text((55,350),'KEEP 0123456789',fontname='F1',fontsize=20)
+            original = pdf.tobytes(garbage=4, deflate=True)
+    original_hash = hashlib.sha256(original).hexdigest()
+    value, target = inspect(original, 0)[0]
+    assert value == 'DATE 2026'
+    code, updated = do_edit(original, 0, target, 'DATE 2039')
+    assert code == 0
+    assert [text for text, _ in inspect(updated, 0)] == ['DATE 2039', 'KEEP 0123456789']
+    with fitz.open(stream=updated,filetype='pdf') as reopened:
+        fonts=reopened[0].get_fonts()
+        assert fonts and any('DejaVu' in row[3] for row in fonts)
+    assert do_edit(original, 0, target, 'DATÉ 2026') == (6, None)
+    assert hashlib.sha256(original).hexdigest() == original_hash
+    print('PASS POLICE RÉDUITE : caractères disponibles conservés ; glyphes absents signalés sans sortie.')
+
+
+def check_protected():
+    original = fixture('CONTRAT')
+    _, block = inspect(original, 0)[0]
+    with fitz.open(stream=original, filetype='pdf') as doc:
+        protected = doc.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256,
+                               owner_pw='owner-for-test', user_pw='reader-for-test')
+    assert do_edit(protected, 0, block, 'AUTRE TEXTE') == (2, None)
+    print('PASS PDF PROTÉGÉ : la modification est refusée sans copie de sortie.')
+
+
 if __name__=='__main__':
     for name,pages,field in [('CV',1,False),('CONTRAT',1,False),('FACTURE',1,False),('FORMULAIRE',1,True),('RAPPORT',25,False)]:
         check(name,pages,field)
@@ -101,3 +145,6 @@ if __name__=='__main__':
     assert inspect(scanned,0)==[]
     assert fitz.open(stream=scanned,filetype='pdf')[0].get_images()
     print('PASS SCAN : aucune zone native éditable, OCR iOS non couvert par ce test.')
+    check_protected()
+    if len(sys.argv) > 2:
+        check_limited_font(sys.argv[2])

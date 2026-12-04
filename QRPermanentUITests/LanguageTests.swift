@@ -308,6 +308,37 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
+    func testRejectedEditKeepsDraftAndOriginalPDF() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let blocks = app.buttons["original-pdf-blocks"]
+        XCTAssertTrue(blocks.waitForExistence(timeout: 10))
+        blocks.tap()
+        app.buttons["DATE 2026"].tap()
+        let clear = app.buttons["original-pdf-clear-input"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        clear.tap()
+        let input = app.descendants(matching: .any)["original-pdf-input"].firstMatch
+        XCTAssertTrue(input.exists)
+        input.tap()
+        let overlong = String(repeating: "W", count: 36)
+        input.typeText(overlong)
+        app.buttons["Valider"].tap()
+        let error = app.descendants(matching: .any)["original-pdf-draft-error"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, overlong)
+        app.buttons["Annuler"].tap()
+        XCTAssertTrue(blocks.waitForExistence(timeout: 8))
+        blocks.tap()
+        XCTAssertTrue(app.buttons["DATE 2026"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["UNTOUCHED 0123456789"].exists)
+    }
+
     func testScanRecognizesTextLocallyWithoutMakingImageEditable() {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-scan-fixture"]

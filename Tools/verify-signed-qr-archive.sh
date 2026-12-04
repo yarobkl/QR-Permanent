@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run on a macOS build host before approving internal TestFlight.
+# Accepts the final distribution .app or an .xcarchive.
+set -euo pipefail
+
+fail() { printf 'Archive QR non validée : %s\n' "$*" >&2; exit 1; }
+[[ "$(uname -s)" == Darwin ]] || fail "utiliser un hôte macOS avec Xcode"
+source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+target="${1:-${CI_APP_STORE_SIGNED_APP_PATH:-${CI_ARCHIVE_PATH:-}}}"
+[[ -n "$target" ]] || fail "fournir un .app signé pour distribution ou un .xcarchive"
+case "$target" in
+  *.xcarchive) app="$target/Products/Applications/QR Permanent.app" ;;
+  *.app) app="$target" ;;
+  *) fail "format .app ou .xcarchive attendu" ;;
+esac
+[[ -d "$app" ]] || fail "bundle app absent"
+[[ -s "$app/Info.plist" ]] || fail "Info.plist absent"
+plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$2"; }
+plist_id="$(plist CFBundleIdentifier "$app/Info.plist")"
+[[ "$plist_id" == com.yaroconsulting.qrpermanent ]] || fail "identifiant d’application inattendu"
+build="$(plist CFBundleVersion "$app/Info.plist")"
+[[ "$build" =~ ^[0-9]+$ ]] && (( 10#$build > 26 )) || fail "numéro de build non supérieur à 26"
+framework="$app/Frameworks/PDFium.framework"
+[[ -s "$framework/PDFium" ]] || fail "PDFium.framework absent"
+for binary in "$app/$(plist CFBundleExecutable "$app/Info.plist")" "$framework/PDFium"; do
+  [[ -s "$binary" ]] || fail "exécutable absent"
+  [[ "$(xcrun lipo -archs "$binary")" == arm64 ]] || fail "binaire iPhone arm64 attendu : $binary"
+  xcrun vtool -show-build "$binary" | grep -Eq '^[[:space:]]*platform (IOS|2)$' || fail "binaire iPhoneOS attendu : $binary"
+done
+diff -qr "$source_dir/QRPermanent/PDFiumNotices" "$app/PDFiumNotices" || fail "notices PDFium manquantes ou différentes"
+codesign --verify --strict "$framework"
+codesign --verify --deep --strict "$app"
+codesign -dvv "$app" 2>&1 | grep '^Authority=Apple Distribution:' >/dev/null || fail "signature de distribution Apple attendue"
+codesign -dvv "$framework" 2>&1 | grep '^Authority=Apple Distribution:' >/dev/null || fail "signature de distribution du framework attendue"
+printf 'Archive QR Permanent %s : signature de distribution, iPhone arm64 et notices vérifiés.\n' "$build"

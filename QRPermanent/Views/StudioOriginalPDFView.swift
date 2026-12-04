@@ -43,6 +43,7 @@ struct StudioOriginalPDFView: View {
     @State private var selection: OriginalPDFBlock?
     @State private var editing: OriginalPDFBlock?
     @State private var draft = ""
+    @State private var draftFailure: String?
     @State private var size = 12.0
     @State private var alignment = 0
     @State private var recolor = false
@@ -169,6 +170,11 @@ struct StudioOriginalPDFView: View {
                             Button("Vider le champ") { draft = "" }
                                 .disabled(draft.isEmpty)
                                 .accessibilityIdentifier("original-pdf-clear-input")
+                            if let draftFailure {
+                                Label(draftFailure, systemImage: "exclamationmark.circle")
+                                    .font(.footnote).foregroundStyle(.red)
+                                    .accessibilityIdentifier("original-pdf-draft-error")
+                            }
                         }
                         Section("Mise en forme") {
                             Stepper("Taille : \(Int(size)) pt", value: $size, in: 5...144)
@@ -181,14 +187,15 @@ struct StudioOriginalPDFView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
+                    .onChange(of: draft) { _, _ in draftFailure = nil }
                     .navigationTitle("Modifier le bloc")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("Annuler") { editing = nil } }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Valider") {
-                                editing = nil
+                                draftFailure = nil
                                 apply(block, text: draft, points: size == Double(block.size) ? 0 : Float(size),
-                                      align: alignment, color: recolor ? UIColor(ink) : nil)
+                                      align: alignment, color: recolor ? UIColor(ink) : nil, fromDraft: true)
                             }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.contains("\n"))
                         }
                     }
@@ -300,6 +307,7 @@ struct StudioOriginalPDFView: View {
     }
 
     private func startEditing(_ block: OriginalPDFBlock) {
+        draftFailure = nil
         draft = block.text
         size = min(144, max(5, Double(block.size)))
         alignment = 0; recolor = false; editing = block
@@ -311,7 +319,7 @@ struct StudioOriginalPDFView: View {
     }
 
     private func apply(_ block: OriginalPDFBlock, text: String? = nil, remove: Bool = false,
-                       dx: Float = 0, dy: Float = 0, points: Float = 0, align: Int = 0, color: UIColor? = nil) {
+                       dx: Float = 0, dy: Float = 0, points: Float = 0, align: Int = 0, color: UIColor? = nil, fromDraft: Bool = false) {
         guard let old = bytes else { return }
         var cmd = QRPDFEdit()
         cmd.index = Int32(block.id); cmd.remove = remove ? 1 : 0
@@ -324,7 +332,10 @@ struct StudioOriginalPDFView: View {
                 cmd.green = UInt32(min(255, max(0, g*255)).rounded()); cmd.blue = UInt32(min(255, max(0, b*255)).rounded())
             }
         }
-        guard remove || cmd.replace != 0 || points > 0 || cmd.set_color != 0 || dx != 0 || dy != 0 else { return }
+        guard remove || cmd.replace != 0 || points > 0 || cmd.set_color != 0 || dx != 0 || dy != 0 else {
+            if fromDraft { editing = nil }
+            return
+        }
         let units = Array((text ?? "").utf16) + [0]
         var rawOutput: UnsafeMutablePointer<UInt8>?
         var count = 0
@@ -332,11 +343,12 @@ struct StudioOriginalPDFView: View {
             cmd.text = t.baseAddress
             return old.withUnsafeBytes { raw in qrpdf_edit(raw.baseAddress, raw.count, Int32(page), &cmd, &rawOutput, &count) }
         }
-        guard status.rawValue == 0, let rawOutput else { showFailure(UInt32(status.rawValue)); return }
+        guard status.rawValue == 0, let rawOutput else { showFailure(UInt32(status.rawValue), inDraft: fromDraft); return }
         defer { qrpdf_free(rawOutput) }
         let updated = Data(bytes: rawOutput, count: count)
-        guard let doc = PDFDocument(data: updated), doc.pageCount == pdf?.pageCount else { showFailure(5); return }
+        guard let doc = PDFDocument(data: updated), doc.pageCount == pdf?.pageCount else { showFailure(5, inDraft: fromDraft); return }
         undo.append(old); if undo.count > 3 { undo.removeFirst() }; redo.removeAll()
+        if fromDraft { editing = nil }
         loadSnapshot(updated, document: doc)
         selection = remove ? nil : blocks.first { $0.id == block.id }
         UISelectionFeedbackGenerator().selectionChanged()
@@ -385,14 +397,17 @@ struct StudioOriginalPDFView: View {
         }
     }
 
-    private func showFailure(_ code: UInt32) {
+    private func showFailure(_ code: UInt32, inDraft: Bool = false) {
+        let message: String
         switch code {
-        case 2: failure = "Ce PDF est protégé ou contient une signature numérique. Il n’a pas été modifié."
-        case 3: failure = "Ce bloc ou ces caractères ne peuvent pas être modifiés sans altérer le document."
-        case 4: failure = "Ce changement ferait déborder ou chevaucher le texte. Réduisez la taille ou changez la position."
-        case 5: failure = "La modification n’a pas pu être confirmée à la réouverture. Le document est inchangé."
-        default: failure = "Impossible de lire ce PDF dans le mode d’édition."
+        case 2: message = "Ce PDF est protégé ou contient une signature numérique. Il n’a pas été modifié."
+        case 3: message = "Ce bloc ou ces caractères ne peuvent pas être modifiés sans altérer le document."
+        case 4: message = "Ce changement ferait déborder ou chevaucher le texte. Réduisez la taille ou changez la position."
+        case 5: message = "La modification n’a pas pu être confirmée à la réouverture. Le document est inchangé."
+        case 6: message = "Impossible de vérifier ce texte avec la police intégrée au PDF. Le document est inchangé. Essayez d’autres caractères."
+        default: message = "Impossible de lire ce PDF dans le mode d’édition."
         }
+        if inDraft { draftFailure = message } else { failure = message }
     }
 }
 

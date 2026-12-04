@@ -150,11 +150,16 @@ QRPDFStatus qrpdf_edit(const void *bytes, size_t length, int index, const QRPDFE
     t=FPDFText_LoadPage(p);
     if (!t || !(before=read_text(o,t,&original_len))) goto done;
     FPDFText_ClosePage(t); t=NULL;
+    FPDF_FONT font = FPDFTextObj_GetFont(o);
+    int embedded = font && FPDFFont_GetIsEmbedded(font) == 1;
     if (edit->remove) {
         if (!FPDFPage_RemoveObject(p,o)) goto done;
         FPDFPageObj_Destroy(o);
     } else {
-        if (edit->replace && !FPDFText_SetText(o,edit->text)) goto done;
+        if (edit->replace && !FPDFText_SetText(o,edit->text)) {
+            if (embedded) result=QRPDF_FONT_LIMIT;
+            goto done;
+        }
         if (edit->point_size>0 && !FPDFTextObj_SetFontSize(o,edit->point_size)) goto done;
         if (edit->set_color) {
             unsigned r,g,b,a;
@@ -176,10 +181,14 @@ QRPDFStatus qrpdf_edit(const void *bytes, size_t length, int index, const QRPDFE
     if (!edit->remove) {
         FPDF_PAGEOBJECT actual=FPDFPage_GetObject(check_page,edit->index);
         check_text=FPDFText_LoadPage(check_page);
-        if (!check_text || !actual || !(after=read_text(actual,check_text,&actual_len))) goto done;
+        if (!check_text || !actual || FPDFPageObj_GetType(actual) != FPDF_PAGEOBJ_TEXT) goto done;
+        after=read_text(actual,check_text,&actual_len);
         const uint16_t *expected=edit->replace?edit->text:before;
         size_t target_len=edit->replace?authored_len:original_len;
-        if (actual_len!=target_len || memcmp(after,expected,target_len*sizeof(*after))!=0) goto done;
+        if (!after || actual_len!=target_len || memcmp(after,expected,target_len*sizeof(*after))!=0) {
+            if (edit->replace && embedded) result=QRPDF_FONT_LIMIT;
+            goto done;
+        }
         QRPDFBounds check_bounds;
         if (!bounds(actual,&check_bounds) ||
             fabsf(check_bounds.left-changed.left)>.25f || fabsf(check_bounds.bottom-changed.bottom)>.25f ||

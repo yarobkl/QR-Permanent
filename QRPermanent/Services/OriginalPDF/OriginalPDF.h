@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 typedef enum {
-    QRPDF_OK = 0, QRPDF_INVALID, QRPDF_PROTECTED, QRPDF_UNSUPPORTED, QRPDF_COLLISION, QRPDF_SAVE_FAILED
+    QRPDF_OK = 0, QRPDF_INVALID, QRPDF_PROTECTED, QRPDF_UNSUPPORTED, QRPDF_COLLISION, QRPDF_SAVE_FAILED, QRPDF_FONT_LIMIT
 } QRPDFStatus;
 typedef struct { float left, bottom, right, top; } QRPDFBounds;
 typedef struct {
