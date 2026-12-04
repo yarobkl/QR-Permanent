@@ -136,9 +136,11 @@ private struct PDFStudioView: View {
             Button { editingOriginal = true } label: {
                 tool("Modifier le PDF", "Modifier le texte original", "square.and.pencil")
             }.accessibilityIdentifier("studio-edit-original")
-            Button { scanning = true } label: {
+            Button(action: startCameraScan) {
                 tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
-            }.disabled(!VNDocumentCameraViewController.isSupported)
+            }
+            .disabled(!canStartCameraScan)
+            .accessibilityIdentifier("studio-camera-scan")
             Button { compressing = false; extracting = false; merging = true; importing = true } label: {
                 tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
             }
@@ -458,26 +460,78 @@ private struct PDFStudioView: View {
         } catch { self.error = studioError(error, locale: locale) }
     }
 
+    private var canStartCameraScan: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--qr-yaro-camera-fixture") ||
+            ProcessInfo.processInfo.arguments.contains("--qr-yaro-camera-unknown-fixture") { return true }
+        #endif
+        return VNDocumentCameraViewController.isSupported
+    }
+
+    private func startCameraScan() {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--qr-yaro-camera-fixture") || args.contains("--qr-yaro-camera-unknown-fixture") {
+            let hasFields = args.contains("--qr-yaro-camera-fixture")
+            let canvas = CGRect(x: 0, y: 0, width: 420, height: 600)
+            let sample = UIGraphicsImageRenderer(bounds: canvas).image { context in
+                UIColor.white.setFill()
+                context.cgContext.fill(canvas)
+                let attr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 16),
+                                                           .foregroundColor: UIColor.black]
+                let text = hasFields ? ["Fiche d'inscription à la bibliothèque",
+                                       "Merci de fournir les informations demandées.",
+                                       "Prénom :", "Nom :"] :
+                                      ["Votre rendez-vous à la bibliothèque",
+                                       "Des informations pourront être ajoutées à la main."]
+                for (idx, line) in text.enumerated() {
+                    let y = CGFloat(60 + idx * 50)
+                    let label = line as NSString
+                    label.draw(at: CGPoint(x: 25, y: y), withAttributes: attr)
+                    if hasFields && idx >= 2 {
+                        let rule = UIBezierPath()
+                        rule.move(to: CGPoint(x: 25 + label.size(withAttributes: attr).width + 10, y: y + 15))
+                        rule.addLine(to: CGPoint(x: 330, y: y + 15))
+                        rule.lineWidth = 1.2
+                        UIColor.black.setStroke()
+                        rule.stroke()
+                    }
+                }
+            }
+            do {
+                try prepareScannedPDF(pageCount: 1) { _ in sample }
+                showScannedPDF()
+            } catch { self.error = studioError(error, locale: locale) }
+            return
+        }
+        #endif
+        scanning = true
+    }
+
+    private func prepareScannedPDF(pageCount: Int, image: (Int) -> UIImage) throws {
+        let document = PDFDocument()
+        for index in 0..<pageCount {
+            guard let page = PDFPage(image: image(index)) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            document.insert(page, at: document.pageCount)
+        }
+        guard let data = document.dataRepresentation(), document.pageCount > 0 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-numérisé")
+        result = url
+        compressionResult = nil
+        scannedPDF = StudioOpenedPDF(url: url, title: AppLanguage.text("Document numérisé", locale: locale),
+                                     startGuidanceAfterScan: true)
+    }
+
     private var scannerSheet: some View {
         PDFDocumentScanner { scan in
             defer { scanning = false }
             guard let scan else { return }
-            do {
-                let document = PDFDocument()
-                for index in 0..<scan.pageCount {
-                    guard let page = PDFPage(image: scan.imageOfPage(at: index)) else {
-                        throw CocoaError(.fileWriteUnknown)
-                    }
-                    document.insert(page, at: document.pageCount)
-                }
-                guard let data = document.dataRepresentation(), document.pageCount > 0 else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                let url = try StudioConversionEngine.export(data, ext: "pdf", name: "Document-numérisé")
-                result = url
-                compressionResult = nil
-                scannedPDF = StudioOpenedPDF(url: url, title: AppLanguage.text("Document numérisé", locale: locale))
-            } catch { self.error = studioError(error, locale: locale) }
+            do { try prepareScannedPDF(pageCount: scan.pageCount) { scan.imageOfPage(at: $0) } }
+            catch { self.error = studioError(error, locale: locale) }
         } failure: { failure in
             scanning = false
             error = studioError(failure, locale: locale)
@@ -598,13 +652,15 @@ private struct StudioOpenedPDF: Identifiable {
     let title: String
     let detail: String?
     let others: [URL]
+    let startGuidanceAfterScan: Bool
     var id: URL { url }
 
-    init(url: URL, title: String, detail: String? = nil, others: [URL] = []) {
+    init(url: URL, title: String, detail: String? = nil, others: [URL] = [], startGuidanceAfterScan: Bool = false) {
         self.url = url
         self.title = title
         self.detail = detail
         self.others = others
+        self.startGuidanceAfterScan = startGuidanceAfterScan
     }
 }
 
@@ -616,6 +672,7 @@ private struct StudioPDFReader: View {
     @State private var pageRewrite: StudioOpenedPDF?
     @State private var originalEdit: StudioOpenedPDF?
     @State private var fillCopy: StudioOpenedPDF?
+    @State private var guidanceOffered = false
     @State private var editedCopy: StudioOpenedPDF?
     let file: StudioOpenedPDF
 
@@ -660,8 +717,16 @@ private struct StudioPDFReader: View {
             .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
                 StudioSignatureView(fillMode: true, startingPDF: editing.url, startWithText: true) { editedCopy = $0 }
             }
-            .sheet(item: $fillCopy) { editing in
-                StudioSignatureView(fillMode: true, startingPDF: editing.url)
+            .sheet(item: $fillCopy, onDismiss: switchToEditedCopy) { editing in
+                StudioSignatureView(fillMode: true, startingPDF: editing.url) { editedCopy = $0 }
+            }
+            .task {
+                guard file.startGuidanceAfterScan, !guidanceOffered else { return }
+                do { try await Task.sleep(nanoseconds: 350_000_000) }
+                catch { return }
+                guard !Task.isCancelled, fillCopy == nil, editor == nil, originalEdit == nil else { return }
+                guidanceOffered = true
+                fillCopy = file
             }
             .sheet(item: $originalEdit, onDismiss: switchToEditedCopy) { editing in
                 StudioOriginalPDFView(source: editing.url) { url in
@@ -1751,6 +1816,10 @@ private struct StudioSignatureView: View {
     @State private var yaroDetectedLanguages: Set<YaroDocumentLanguage> = []
     @State private var yaroOCRPages = 0
     @State private var fieldValidation: String?
+    @State private var focusedGuide: StudioGuideTarget?
+    @State private var skippedGuideIDs: Set<String> = []
+    @State private var queuedGuide: YaroField?
+    @State private var guidedEntry = false
     @State private var showingSignaturePad = false
     @State private var editingField: FieldEdit?
     @State private var fieldText = ""
@@ -1783,7 +1852,7 @@ private struct StudioSignatureView: View {
                                                placements: placements, editableText: manualAnnotations,
                                                selected: placed, canPlaceSignature: tool == .signature,
                                                revision: revision, pageJump: $pageJump,
-                                               manualTextCommand: manualTextCommand,
+                                               manualTextCommand: manualTextCommand, guideTarget: focusedGuide,
                                                onManualTextEditing: { manualTextEditing = $0 },
                                                onPageChange: { currentPage = $0 },
                                                onPlace: { annotation, page in
@@ -1811,6 +1880,9 @@ private struct StudioSignatureView: View {
                         }, canAddText: tool == .text, onOtherTap: formTap)
                         .accessibilityIdentifier("studio-form-page")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay {
+                            if fillMode && yaroScanning { StudioScanProgress() }
+                        }
                         .layoutPriority(1)
                         formToolbar
                             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -1995,7 +2067,7 @@ private struct StudioSignatureView: View {
                 } catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $signedPreview) { StudioPDFReader(file: $0) }
-            .sheet(item: $editingField, onDismiss: { fieldText = ""; fieldValidation = nil }) { picked in
+            .sheet(item: $editingField, onDismiss: finishGuidedSheet) { picked in
                 NavigationStack {
                     Form {
                         if let field = yaroFields.first(where: { $0.annotation === picked.annotation }) {
@@ -2011,6 +2083,18 @@ private struct StudioSignatureView: View {
                             .accessibilityIdentifier("studio-native-field-value")
                         if let fieldValidation {
                             Text(verbatim: fieldValidation).font(.caption).foregroundStyle(.red)
+                        }
+                        if guidedEntry {
+                            Button("Appliquer et suivant", systemImage: "arrow.right") {
+                                applyField(picked.annotation, continueGuided: true)
+                            }
+                            .disabled(fieldText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("studio-yaro-next")
+                            Button("Passer ce champ") {
+                                queueNextGuidedField(after: picked.annotation, skipping: true)
+                                editingField = nil
+                            }
+                            .accessibilityIdentifier("studio-yaro-skip")
                         }
                     }
                     .navigationTitle("Modifier le champ")
@@ -2266,7 +2350,8 @@ private struct StudioSignatureView: View {
                 if !yaroScanning && !yaroEmptyFields.isEmpty {
                     HStack {
                         Button("Me guider", systemImage: "list.bullet") {
-                            if let next = yaroEmptyFields.first { openField(next.annotation) }
+                            skippedGuideIDs.removeAll()
+                            if let next = yaroEmptyFields.first { openGuidedField(next) }
                         }.buttonStyle(.bordered)
                         Spacer()
                         if yaroBusy { ProgressView() }
@@ -2402,7 +2487,7 @@ private struct StudioSignatureView: View {
             yaroScanTask = nil
             // Do not change the PDF canvas while the user is signing or placing a date.
             // On completion, initiate the conversation if the user has not dismissed it.
-            if !yaroPanelTouched && tool == .fields && !fields.isEmpty {
+            if !yaroPanelTouched && tool == .fields {
                 yaroExpanded = true
             }
             let inferredCount = fields.filter { $0.inferred }.count
@@ -2547,7 +2632,12 @@ private struct StudioSignatureView: View {
         pageJump = nil
         document = imported
         yaroSelectedLanguage = nil
-        if fillMode { scanYaro(imported, sourceData: data) }
+        yaroInput = ""
+        focusedGuide = nil
+        queuedGuide = nil
+        guidedEntry = false
+        skippedGuideIDs.removeAll()
+        if fillMode { scanYaro(imported, sourceData: data, keepingPanelOpen: true) }
         drawing = PKDrawing()
         showingSignaturePad = false
         tool = startWithText ? .text : (fillMode ? .fields : .signature)
@@ -2716,7 +2806,42 @@ private struct StudioSignatureView: View {
                  redo: { untrack(source); track(updated, on: page, signature: true) })
     }
 
+    private func openGuidedField(_ item: YaroField) {
+        openField(item.annotation)
+        guidedEntry = true
+        focusedGuide = StudioGuideTarget(page: item.pageIndex, bounds: item.annotation.bounds)
+        pageJump = item.pageIndex
+    }
+
+    private func queueNextGuidedField(after annotation: PDFAnnotation, skipping: Bool = false) {
+        guard guidedEntry, let index = yaroFields.firstIndex(where: { $0.annotation === annotation }) else { return }
+        if skipping { skippedGuideIDs.insert(yaroFields[index].id) }
+        queuedGuide = yaroFields.dropFirst(index + 1).first {
+            yaroIsEmpty($0) && !skippedGuideIDs.contains($0.id)
+        }
+    }
+
+    private func finishGuidedSheet() {
+        let next = queuedGuide
+        queuedGuide = nil
+        fieldText = ""
+        fieldValidation = nil
+        guidedEntry = false
+        focusedGuide = nil
+        if let next {
+            Task { @MainActor in
+                do { try await Task.sleep(nanoseconds: 180_000_000) }
+                catch { return }
+                guard editingField == nil, yaroFields.contains(where: { $0.annotation === next.annotation }),
+                      yaroIsEmpty(next) else { return }
+                openGuidedField(next)
+            }
+        }
+    }
+
     private func openField(_ field: PDFAnnotation) {
+        guidedEntry = false
+        focusedGuide = nil
         fieldValidation = nil
         if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
             pageJump = region.pageIndex
@@ -2736,7 +2861,7 @@ private struct StudioSignatureView: View {
         }.prefix(120).map { $0 }
     }
 
-    private func applyField(_ field: PDFAnnotation) {
+    private func applyField(_ field: PDFAnnotation, continueGuided: Bool = false) {
         if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
             let value = fieldText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let change = makeYaroChange(region, value: value) else {
@@ -2745,17 +2870,23 @@ private struct StudioSignatureView: View {
             }
             change.redo()
             register(undo: change.undo, redo: change.redo)
+            if continueGuided { queueNextGuidedField(after: field) }
             editingField = nil
             yaroMessage = "Le champ \(region.label) est renseigné. Vérifiez sa position et continuez si nécessaire."
             return
         }
         let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
         let value = String(fieldText.prefix(maximum))
-        guard field.widgetStringValue != value else { editingField = nil; return }
+        guard field.widgetStringValue != value else {
+            if continueGuided { queueNextGuidedField(after: field) }
+            editingField = nil
+            return
+        }
         let previous = field.widgetStringValue
         field.widgetStringValue = value
         editedForm = true
         register(undo: { field.widgetStringValue = previous }, redo: { field.widgetStringValue = value })
+        if continueGuided { queueNextGuidedField(after: field) }
         editingField = nil
     }
 
@@ -3009,6 +3140,42 @@ private struct StudioSignatureCanvas: UIViewRepresentable {
     }
 }
 
+private struct StudioGuideTarget {
+    let page: Int
+    let bounds: CGRect
+}
+
+private struct StudioScanProgress: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if !reduceMotion {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { clock in
+                        let progress = clock.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: 1.8) / 1.8
+                        LinearGradient(colors: [.clear, .accentColor.opacity(0.7), .clear],
+                                       startPoint: .leading, endPoint: .trailing)
+                            .frame(height: 2)
+                            .padding(.horizontal, 12)
+                            .offset(y: geo.size.height * CGFloat(0.10 + 0.80 * progress))
+                    }
+                    .accessibilityHidden(true)
+                }
+                Label("Analyse locale du PDF…", systemImage: "viewfinder")
+                    .font(.footnote.weight(.semibold))
+                    .padding(8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("studio-yaro-scan-progress")
+    }
+}
+
 private struct StudioManualTextCommand {
     let id = UUID()
     let save: Bool
@@ -3024,6 +3191,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let revision: Int
     @Binding var pageJump: Int?
     let manualTextCommand: StudioManualTextCommand?
+    let guideTarget: StudioGuideTarget?
     let onManualTextEditing: (Bool) -> Void
     let onPageChange: (Int) -> Void
     let onPlace: (PDFAnnotation, PDFPage) -> Void
@@ -3080,6 +3248,13 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         coordinator.handle.layer.cornerRadius = 6
         coordinator.handle.frame.size = CGSize(width: 12, height: 12)
         coordinator.handle.isHidden = true
+        coordinator.guideOutline.isUserInteractionEnabled = false
+        coordinator.guideOutline.backgroundColor = UIColor.systemTeal.withAlphaComponent(0.12)
+        coordinator.guideOutline.layer.borderWidth = 2
+        coordinator.guideOutline.layer.borderColor = UIColor.systemTeal.cgColor
+        coordinator.guideOutline.layer.cornerRadius = 4
+        coordinator.guideOutline.isHidden = true
+        view.addSubview(coordinator.guideOutline)
         view.addSubview(coordinator.outline)
         view.addSubview(coordinator.handle)
         for notification in [Notification.Name.PDFViewPageChanged, .PDFViewScaleChanged, .PDFViewVisiblePagesChanged] {
@@ -3112,7 +3287,11 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                 view.layoutIfNeeded()
                 let box = page.bounds(for: view.displayBox).standardized
                 if !box.isEmpty {
-                    view.go(to: box.insetBy(dx: box.width * 0.30, dy: box.height * 0.30), on: page)
+                    if let target = coordinator.parent.guideTarget, target.page == pageJump {
+                        view.go(to: target.bounds.insetBy(dx: -10, dy: -10).intersection(box), on: page)
+                    } else {
+                        view.go(to: box.insetBy(dx: box.width * 0.30, dy: box.height * 0.30), on: page)
+                    }
                 }
                 coordinator.parent.pageJump = nil
                 coordinator.reportPage()
@@ -3130,6 +3309,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         var parent: StudioSignaturePDFView
         weak var view: PDFView?
         let outline = UIView()
+        let guideOutline = UIView()
         let handle = UIView()
         var lastRevision = -1
         private var handledManualCommand: UUID?
@@ -3195,6 +3375,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         }
 
         func updateSelection(in view: PDFView) {
+            if let target = parent.guideTarget, let page = parent.document.page(at: target.page) {
+                let frame = view.convert(target.bounds, from: page).standardized
+                guideOutline.frame = frame
+                guideOutline.isHidden = !frame.intersects(view.bounds)
+                if !guideOutline.isHidden { view.bringSubviewToFront(guideOutline) }
+            } else {
+                guideOutline.isHidden = true
+            }
             guard let annotation = dragging ?? parent.selected, let page = annotation.page,
                   editor == nil else {
                 outline.isHidden = true

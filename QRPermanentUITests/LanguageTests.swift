@@ -1,5 +1,68 @@
 import XCTest
 
+final class YaroCameraGuidanceTests: XCTestCase {
+    func testScanGuidesToFirstFieldThenNext() {
+        let app = scanDemo("--qr-yaro-camera-fixture")
+        let guide = app.buttons["Me guider"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 25), app.debugDescription)
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["Prénom · Page 1"].waitForExistence(timeout: 10), app.debugDescription)
+        let input = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("Camille")
+        let next = app.buttons["studio-yaro-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Nom · Page 1"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["studio-yaro-skip"].tap()
+        XCTAssertTrue(guide.waitForExistence(timeout: 10))
+        let copy = app.buttons["Créer une copie"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
+    }
+
+    func testScanWithNoDetectedFieldsKeepsThePDFAndAllowsManualEntry() {
+        let app = scanDemo("--qr-yaro-camera-unknown-fixture")
+        let result = app.staticTexts["studio-yaro-message"]
+        let missing = NSPredicate(format: "label CONTAINS %@", "Aucune zone de saisie")
+        let settled = XCTNSPredicateExpectation(predicate: missing, object: result)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 30), .completed, app.debugDescription)
+        app.buttons["studio-yaro-manual"].tap()
+        let help = app.staticTexts["Touchez la page à l’endroit où vous voulez l’ajouter."]
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.40)).tap()
+        let editor = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), app.debugDescription)
+        editor.typeText("Note QA")
+        let confirm = app.buttons["studio-form-manual-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let copy = app.buttons["Créer une copie"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
+    }
+
+    private func scanDemo(_ fixture: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", fixture]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let scan = app.buttons["studio-camera-scan"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 12))
+        scan.tap()
+        return app
+    }
+}
+
 final class LanguageTests: XCTestCase {
     func testManualLanguagePersistsAndSystemModeRestoresIPhoneLanguage() {
         let app = XCUIApplication()
