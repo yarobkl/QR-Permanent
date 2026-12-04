@@ -164,8 +164,13 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 12))
         send.tap()
         let apply = app.buttons["studio-yaro-apply"]
-        XCTAssertTrue(apply.waitForExistence(timeout: 75),
-                      "No real Apple Intelligence proposals for \(code): \(status.label)")
+        let resolved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let value = status.label
+            return apply.exists || (value.contains("[YARO-MODEL-DIAG]") && !value.contains("plain: pending"))
+        }, object: nil)
+        _ = XCTWaiter.wait(for: [resolved], timeout: 125)
+        print("[YARO-CHAT-REAL-STATUS] \(status.label)")
+        XCTAssertTrue(apply.exists, "No real Apple Intelligence proposals for \(code): \(status.label)")
         XCTAssertTrue(app.staticTexts["\(name) · Page 1"].exists)
         XCTAssertTrue(app.staticTexts["\(address) · Page 1"].exists)
         capture("Yaro-\(code)-propositions")

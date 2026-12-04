@@ -2474,14 +2474,17 @@ private struct StudioSignatureView: View {
                     #if DEBUG
                     if let qaCode = chatQALanguage {
                         let ns = error as NSError
-                        print("[YARO-MODEL-DIAG] \(qaCode) structured response failed: \(String(reflecting: type(of: error))) \(ns.domain) \(ns.code) \(String(describing: error))")
+                        let structured = "[YARO-MODEL-DIAG] \(qaCode) structured: \(ns.domain) \(ns.code) \(String(describing: error))"
+                        yaroMessage = structured + " | plain: pending"
                         do {
                             let probe = LanguageModelSession(model: SystemLanguageModel.default)
                             _ = try await probe.respond(to: "Reply with a single word: OK.")
-                            print("[YARO-MODEL-DIAG] Plain model request succeeded.")
+                            if token == yaroGeneration { yaroMessage = structured + " | plain: succeeded" }
                         } catch {
                             let ns = error as NSError
-                            print("[YARO-MODEL-DIAG] Plain model request failed: \(String(reflecting: type(of: error))) \(ns.domain) \(ns.code) \(String(describing: error))")
+                            if token == yaroGeneration {
+                                yaroMessage = structured + " | plain failed: \(ns.domain) \(ns.code) \(String(describing: error))"
+                            }
                         }
                     }
                     #endif
