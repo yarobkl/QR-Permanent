@@ -166,7 +166,9 @@ struct StudioOriginalPDFView: View {
                     Form {
                         Section("Texte original") {
                             TextField("Texte", text: $draft, axis: .vertical)
-                                .lineLimit(4...9).textInputAutocapitalization(.never).accessibilityIdentifier("original-pdf-input")
+                                .lineLimit(4...9).textInputAutocapitalization(.never)
+                                .autocorrectionDisabled(true)
+                                .accessibilityIdentifier("original-pdf-input")
                             Button("Vider le champ") { draft = "" }
                                 .disabled(draft.isEmpty)
                                 .accessibilityIdentifier("original-pdf-clear-input")

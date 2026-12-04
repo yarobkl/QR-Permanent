@@ -8,7 +8,11 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [editor, form, signature]
     steps:
       - uses: actions/checkout@v5
       - name: Boot iPhone 17
@@ -34,10 +38,17 @@ jobs:
       - name: Execute editor and QR/navigation regression tests
         run: |
           set -euo pipefail
+          case "${{ matrix.suite }}" in
+            editor) suites=(StudioOriginalPDFTests LanguageTests QRDocumentComposerTests) ;;
+            form) suites=(PDFFormTests YaroCameraGuidanceTests) ;;
+            signature) suites=(ExternalPDFSignatureTests StudioPDFMultipageTests) ;;
+          esac
+          targets=()
+          for suite in "${suites[@]}"; do targets+=("-only-testing:QRPermanentUITests/$suite"); done
           xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$QR_STUDIO_DEVICE" \
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ExternalPDFDerived" -resultBundlePath "$RUNNER_TEMP/StudioPDF.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/studio-pdf-tests.log"
+            "${targets[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/studio-pdf-tests.log"
       - name: Verify the built app declares itself an alternate PDF editor
         run: |
           set -euo pipefail
@@ -59,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: external-pdf-signature-proof
+          name: external-pdf-signature-proof-${{ matrix.suite }}
           path: |
             ${{ runner.temp }}/StudioPDF.xcresult
             ${{ runner.temp }}/studio-pdf-tests.log
