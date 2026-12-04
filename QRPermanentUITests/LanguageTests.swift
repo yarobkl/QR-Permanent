@@ -158,7 +158,7 @@ final class PDFFormTests: XCTestCase {
         let editor = app.textViews["studio-form-manual-text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10), "Manual fallback must open an editor directly on the PDF")
         editor.typeText("Note QA")
-        let done = app.buttons["studio-form-manual-done"]
+        let done = app.buttons["studio-form-manual-confirm"]
         XCTAssertTrue(done.waitForExistence(timeout: 8))
         done.tap()
         let undo = app.buttons["studio-undo-direct"]
