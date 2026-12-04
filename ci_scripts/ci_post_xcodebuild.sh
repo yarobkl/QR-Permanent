@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs on the PDF editor branch or on the separate opt-in validation workflow.
 set -euo pipefail
-[[ "${QR_VALIDATE_ARCHIVE:-0}" == 1 || "${CI_BRANCH:-}" == feature/studio-pdf-original-editing ]] || exit 0
+[[ "${QR_VALIDATE_ARCHIVE:-0}" == 1 || "${CI_BRANCH:-}" == feature/studio-pdf-original-editing || "${CI_BRANCH:-}" == beta/yaro-iphone-diagnostics ]] || exit 0
 [[ "${CI_XCODEBUILD_ACTION:-}" == archive ]] || exit 0
 [[ "${CI_XCODEBUILD_EXIT_CODE:-0}" == 0 ]] || exit 0
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1895,6 +1895,10 @@ private struct StudioSignatureView: View {
     @State private var yaroMessage = "Analyse du document…"
     @State private var yaroExpanded = false
     @State private var yaroPanelTouched = false
+    @State private var yaroDiagnosticRunning = false
+    @State private var yaroDiagnosticResult: String?
+    @State private var yaroChatDiagnosticError: String?
+
     @State private var yaroBusy = false
     @State private var yaroGeneration = UUID()
     @State private var yaroScanning = false
@@ -2319,6 +2323,81 @@ private struct StudioSignatureView: View {
         return false
     }
 
+    // Internal TestFlight only: a fixed request, without document or chat data.
+    private var yaroDiagnostics: some View {
+        DisclosureGroup("Diagnostic de la bêta") {
+            VStack(alignment: .leading, spacing: 6) {
+                Button("Tester Apple Intelligence", systemImage: "stethoscope") {
+                    Task { await runYaroModelCheck() }
+                }
+                .disabled(yaroDiagnosticRunning || yaroBusy)
+                if yaroDiagnosticRunning { ProgressView() }
+                if let yaroDiagnosticResult {
+                    Text(verbatim: yaroDiagnosticResult).textSelection(.enabled)
+                }
+                if let yaroChatDiagnosticError {
+                    Text(verbatim: "Dernier essai du chat : " + yaroChatDiagnosticError).textSelection(.enabled)
+                }
+            }
+            .padding(.top, 5)
+        }
+        .font(.caption)
+    }
+
+    @MainActor
+    private func runYaroModelCheck() async {
+        guard !yaroDiagnosticRunning, !yaroBusy else { return }
+        yaroDiagnosticRunning = true
+        defer { yaroDiagnosticRunning = false }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let prefix = "iOS \(UIDevice.current.systemVersion) · build \(build)"
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            switch model.availability {
+            case .available:
+                do {
+                    let answer = try await LanguageModelSession(model: model)
+                        .respond(to: "Respond with the single word OK. Réponds uniquement par OK.")
+                    let exact = answer.content.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "OK"
+                    let outcome = exact ? "réponse OK reçue." : "le modèle répond, mais pas par OK."
+                    yaroDiagnosticResult = prefix + " · modèle disponible · " + outcome
+                } catch {
+                    yaroDiagnosticResult = prefix + " · modèle disponible, génération en échec · " + yaroErrorCodes(error)
+                }
+            case .unavailable(let reason):
+                let detail: String
+                switch reason {
+                case .deviceNotEligible: detail = "appareil non compatible."
+                case .appleIntelligenceNotEnabled: detail = "Apple Intelligence désactivée."
+                case .modelNotReady: detail = "modèle pas encore prêt."
+                @unknown default: detail = "motif d’indisponibilité inconnu."
+                }
+                yaroDiagnosticResult = prefix + " · " + detail
+            @unknown default:
+                yaroDiagnosticResult = prefix + " · disponibilité inconnue."
+            }
+            return
+        }
+        #endif
+        yaroDiagnosticResult = prefix + " · modèle local non pris en charge."
+    }
+
+    private func yaroErrorCodes(_ error: Error) -> String {
+        func codes(_ source: NSError, depth: Int) -> [String] {
+            guard depth < 5 else { return [] }
+            var result = ["\(source.domain) \(source.code)"]
+            if let nested = source.userInfo[NSUnderlyingErrorKey] as? NSError {
+                result += codes(nested, depth: depth + 1)
+            }
+            if let nested = source.userInfo["NSMultipleUnderlyingErrorsKey"] as? [NSError] {
+                for item in nested.prefix(3) { result += codes(item, depth: depth + 1) }
+            }
+            return result
+        }
+        return codes(error as NSError, depth: 0).prefix(10).joined(separator: " → ")
+    }
+
     private var yaroLanguageDescription: String {
         if yaroScanning { return "Recherche de la langue…" }
         if let selected = yaroSelectedLanguage { return "Langue choisie : \(selected.title)" }
@@ -2469,6 +2548,7 @@ private struct StudioSignatureView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                yaroDiagnostics
             }
         }
         .padding(10)
@@ -2593,6 +2673,7 @@ private struct StudioSignatureView: View {
     }
 
     private func submitYaroInstruction() {
+        yaroChatDiagnosticError = nil
         let instruction = String(yaroInput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
         guard !instruction.isEmpty, !yaroBusy, !yaroScanning else { return }
         yaroInput = ""
@@ -2646,6 +2727,7 @@ private struct StudioSignatureView: View {
                         : "Vérifiez chaque proposition avant de l’appliquer au document."
                 } catch {
                     guard token == yaroGeneration else { return }
+                    yaroChatDiagnosticError = yaroErrorCodes(error)
                     yaroMessage = "Je n’ai pas pu préparer les propositions. Le remplissage guidé reste disponible."
                 }
                 if token == yaroGeneration { yaroBusy = false }

@@ -1,14 +1,14 @@
 name: Open a shared PDF in signature editor
 on:
   push:
-    branches: [feature/open-shared-pdf-to-sign]
+    branches: [feature/open-shared-pdf-to-sign, beta/yaro-iphone-diagnostics]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - name: Boot iPhone 17
@@ -37,8 +37,6 @@ jobs:
           xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$QR_STUDIO_DEVICE" \
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/ExternalPDFDerived" -resultBundlePath "$RUNNER_TEMP/StudioPDF.xcresult" \
-            -only-testing:QRPermanentUITests/ExternalPDFSignatureTests \
-            -only-testing:QRPermanentUITests/YaroCameraGuidanceTests \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/studio-pdf-tests.log"
       - name: Verify the built app declares itself an alternate PDF editor
         run: |
