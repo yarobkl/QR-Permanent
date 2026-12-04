@@ -115,6 +115,74 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testYaroDetectsSpanishAndPortugueseAddressAliases() {
+        verifyYaroLanguage(code: "es", name: "Español", address: "Dirección postal", imageOnly: false)
+        verifyYaroLanguage(code: "pt", name: "Português", address: "Endereço postal", imageOnly: false)
+    }
+
+    func testYaroDetectsSpanishAndPortugueseImageOnlyDocuments() {
+        verifyYaroLanguage(code: "es", name: "Español", address: nil, imageOnly: true)
+        verifyYaroLanguage(code: "pt", name: "Português", address: nil, imageOnly: true)
+    }
+
+    func testYaroDocumentLanguageCanBeOverriddenWithoutChangingAppLanguage() {
+        let app = launchYaroLanguageForm(code: "es", imageOnly: false)
+        let summary = app.staticTexts["studio-yaro-language-summary"]
+        let menu = app.buttons["studio-yaro-language"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let portuguese = app.buttons["Português"]
+        XCTAssertTrue(portuguese.waitForExistence(timeout: 8))
+        portuguese.tap()
+        let predicate = NSPredicate(format: "label == %@", "Langue choisie : Português")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: summary)],
+                                     timeout: 15) == .completed)
+        XCTAssertTrue(app.buttons["Ajouter du texte manuellement"].exists)
+        capture("Langue-du-PDF-choix-manuel")
+    }
+
+    private func verifyYaroLanguage(code: String, name: String, address: String?, imageOnly: Bool) {
+        let app = launchYaroLanguageForm(code: code, imageOnly: imageOnly)
+        defer { app.terminate() }
+        let summary = app.staticTexts["studio-yaro-language-summary"]
+        let expected = NSPredicate(format: "label CONTAINS %@", name)
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expected, object: summary)],
+                                     timeout: 25) == .completed, "Expected \(name), observed \(summary.label)")
+        if imageOnly {
+            XCTAssertTrue(app.staticTexts["studio-yaro-language-ocr"].exists, "Image-only PDF must run Vision OCR")
+        }
+        if let address {
+            let guide = app.buttons["Me guider"]
+            XCTAssertTrue(guide.waitForExistence(timeout: 10))
+            guide.tap()
+            XCTAssertTrue(app.staticTexts["\(address) · Page 1"].waitForExistence(timeout: 10))
+        }
+        capture("Langue-du-PDF-\(code)-\(imageOnly ? "scan" : "texte")")
+    }
+
+    private func launchYaroLanguageForm(code: String, imageOnly: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture",
+                               "--qr-yaro-language-fixture=\(code)"]
+        if imageOnly { app.launchArguments.append("--qr-yaro-image-fixture") }
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let summary = app.staticTexts["studio-yaro-language-summary"]
+        if !summary.waitForExistence(timeout: 12) {
+            let toggle = app.buttons["studio-yaro-toggle"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+            toggle.tap()
+        }
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        return app
+    }
+
     func testYaroScansBeforeGuidedFillAndSupportsUndoRedo() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
