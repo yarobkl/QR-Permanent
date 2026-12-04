@@ -45,7 +45,22 @@ if [[ "$mode" == distribution ]]; then
 fi
 framework="$app/Frameworks/PDFium.framework"
 [[ -s "$framework/PDFium" ]] || fail "PDFium.framework absent"
-for binary in "$app/$(plist CFBundleExecutable "$app/Info.plist")" "$framework/PDFium"; do
+main_executable="$app/$(plist CFBundleExecutable "$app/Info.plist")"
+# Verify loader resolution, not merely the presence of the signed framework.
+# A signed archive can still fail before main() if LC_RPATH omits Frameworks.
+main_rpaths="$(xcrun otool -l -arch arm64 "$main_executable" | awk '
+  $1=="cmd" { active=($2=="LC_RPATH") }
+  active && $1=="path" { print $2; active=0 }
+')"
+grep -Fx '@executable_path/Frameworks' <<<"$main_rpaths" >/dev/null ||
+  fail "LC_RPATH @executable_path/Frameworks absent dans l’application"
+deps="$(xcrun otool -L -arch arm64 "$main_executable")"
+awk '$1=="@rpath/PDFium.framework/PDFium" {found=1} END{exit !found}' <<<"$deps" ||
+  fail "dépendance PDFium absente ou chemin de chargement inattendu"
+install_name="$(xcrun otool -D -arch arm64 "$framework/PDFium" | tail -n 1)"
+[[ "$install_name" == '@rpath/PDFium.framework/PDFium' ]] ||
+  fail "nom d’installation PDFium inattendu"
+for binary in "$main_executable" "$framework/PDFium"; do
   [[ -s "$binary" ]] || fail "exécutable absent"
   [[ "$(xcrun lipo -archs "$binary")" == arm64 ]] || fail "binaire iPhone arm64 attendu : $binary"
   xcrun vtool -show-build "$binary" | grep -Eq '^[[:space:]]*platform (IOS|2)$' || fail "binaire iPhoneOS attendu : $binary"
@@ -62,4 +77,4 @@ for bundle in "$app" "$framework"; do
     grep -E '^Authority=Apple (Development|Distribution):' <<<"$details" >/dev/null || fail "signature Apple attendue : $bundle"
   fi
 done
-printf 'Archive QR Permanent %s : signature (%s), iPhone arm64 et notices vérifiés.\n' "$build" "$mode"
+printf 'Archive QR Permanent %s : signature (%s), iPhone arm64, chargement PDFium et notices vérifiés.\n' "$build" "$mode"
