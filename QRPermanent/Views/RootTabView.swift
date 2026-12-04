@@ -2787,6 +2787,10 @@ private struct StudioSignatureView: View {
     #if DEBUG
     private func makeFormFixture() {
         let args = ProcessInfo.processInfo.arguments
+        if let language = chatQALanguage {
+            makeChatQAFixture(language)
+            return
+        }
         if let flag = args.first(where: { $0.hasPrefix("--qr-yaro-language-fixture=") }) {
             let code = String(flag.dropFirst("--qr-yaro-language-fixture=".count))
             makeLanguageFixture(portuguese: code == "pt", imageOnly: args.contains("--qr-yaro-image-fixture"))
@@ -2843,6 +2847,89 @@ private struct StudioSignatureView: View {
             #endif
         }
     }
+    private var chatQALanguage: String? {
+        let prefix = "--qr-yaro-chat-fixture="
+        return ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) })
+            .map { String($0.dropFirst(prefix.count)) }
+    }
+
+    private func makeChatQAFixture(_ language: String) {
+        let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
+        let samples: [String: ([String], [String])] = [
+            "fr": (["Fiche d'inscription à la médiathèque",
+                    "Ce formulaire permet de demander une carte",
+                    "pour emprunter des livres et participer aux activités.",
+                    "Veuillez écrire vos coordonnées dans les zones prévues."],
+                   ["Prénom et nom", "Adresse postale"]),
+            "en": (["Library membership application form",
+                    "Please complete this form to request a library card.",
+                    "Members may borrow books and register for workshops.",
+                    "Write your contact information in the spaces provided."],
+                   ["Full name", "Address"]),
+            "es": (["Formulario de inscripción en la biblioteca",
+                    "Este formulario permite solicitar una tarjeta para",
+                    "préstamos de libros y actividades de la biblioteca.",
+                    "Escriba a continuación sus datos de contacto."],
+                   ["Nombre completo", "Dirección postal"]),
+            "pt": (["Formulário de inscrição na biblioteca",
+                    "Este formulário deve ser preenchido por quem",
+                    "quer receber informações sobre empréstimos de livros.",
+                    "Preencha os seus dados de contacto abaixo."],
+                   ["Nome completo", "Endereço postal"])
+        ]
+        guard let (paragraphs, labels) = samples[language] else { return }
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            UIColor.white.setFill()
+            context.cgContext.fill(bounds)
+            let font = UIFont.systemFont(ofSize: 15)
+            let attr: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+            for (index, line) in paragraphs.enumerated() {
+                (line as NSString).draw(at: CGPoint(x: 25, y: 46 + CGFloat(index) * 25), withAttributes: attr)
+            }
+            for (index, name) in labels.enumerated() {
+                let text = (name + " :") as NSString
+                let y: CGFloat = index == 0 ? 190 : 250
+                text.draw(at: CGPoint(x: 25, y: y), withAttributes: attr)
+                let line = UIBezierPath()
+                line.move(to: CGPoint(x: 25 + text.size(withAttributes: attr).width + 10, y: y + 14))
+                line.addLine(to: CGPoint(x: 349, y: y + 14))
+                line.lineWidth = 1.15
+                UIColor.black.setStroke()
+                line.stroke()
+            }
+            ("Signature : " as NSString).draw(at: CGPoint(x: 25, y: 395), withAttributes: attr)
+        }
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage(); image.draw(in: bounds)
+        }
+        guard let form = PDFDocument(data: data), let page = form.page(at: 0),
+              (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              page.annotations.isEmpty
+        else { return }
+        document = form
+        scanYaro(form, sourceData: data)
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent("Yaro-\(language)-original.pdf")
+        try? data.write(to: original, options: .atomic)
+    }
+
+    private func verifyChatQACopy(_ url: URL, language: String) throws {
+        let values = ["fr": "12 rue Exemple", "en": "12 Example Road", "es": "12 Calle Ejemplo", "pt": "12 Rua Exemplo"]
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent("Yaro-\(language)-original.pdf")
+        guard let expectedAddress = values[language], let before = PDFDocument(url: original)?.page(at: 0),
+              before.annotations.isEmpty, let opened = PDFDocument(url: url), opened.pageCount == 1,
+              let page = opened.page(at: 0), page.bounds(for: .cropBox) == before.bounds(for: .cropBox),
+              page.annotations.count == 2,
+              let name = page.annotations.first(where: { $0.type == "FreeText" && $0.contents == "Alma Demo" }),
+              let address = page.annotations.first(where: { $0.type == "FreeText" && $0.contents == expectedAddress }),
+              abs(name.bounds.midY - 403) <= 23, abs(address.bounds.midY - 343) <= 23,
+              page.bounds(for: .cropBox).contains(name.bounds), page.bounds(for: .cropBox).contains(address.bounds),
+              !name.bounds.intersects(address.bounds)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("Yaro-\(language)-rempli.pdf")
+        try Data(contentsOf: url).write(to: copy, options: .atomic)
+        print("[YARO-CHAT-REAL] \(language) PDF reopened: exact values in both intended boxes, original unchanged, signature blank.")
+    }
+
     private func makeLanguageFixture(portuguese: Bool, imageOnly: Bool) {
         let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
         let lines = portuguese ? [
@@ -2893,7 +2980,7 @@ private struct StudioSignatureView: View {
                 throw CocoaError(.fileWriteUnknown)
             }
             #if DEBUG
-            if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+            if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") && chatQALanguage == nil {
                 let args = ProcessInfo.processInfo.arguments
                 if args.contains("--qr-yaro-static-fixture") {
                     guard let reopened = PDFDocument(data: data),
@@ -2926,6 +3013,9 @@ private struct StudioSignatureView: View {
             }
             #endif
             let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
+            #if DEBUG
+            if let language = chatQALanguage { try verifyChatQACopy(url, language: language) }
+            #endif
             if fillMode && onExport == nil { formOutputs.append(url) }
             output = url
             let copy = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))

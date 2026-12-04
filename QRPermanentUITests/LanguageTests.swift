@@ -115,6 +115,69 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testYaroChatFrenchScan() {
+        runRealModelChat("fr", name: "Prénom et nom", address: "Adresse postale",
+                         message: "Mon prénom et nom sont Alma Demo. Mon adresse postale est 12 rue Exemple.")
+    }
+    func testYaroChatEnglishScan() {
+        runRealModelChat("en", name: "Full name", address: "Address",
+                         message: "My full name is Alma Demo. My address is 12 Example Road.")
+    }
+    func testYaroChatSpanishScan() {
+        runRealModelChat("es", name: "Nombre completo", address: "Dirección postal",
+                         message: "Mi nombre completo es Alma Demo. Mi dirección postal es 12 Calle Ejemplo.")
+    }
+    func testYaroChatPortugueseScan() {
+        runRealModelChat("pt", name: "Nome completo", address: "Endereço postal",
+                         message: "Meu nome completo é Alma Demo. Meu endereço postal é 12 Rua Exemplo.")
+    }
+
+    private func runRealModelChat(_ code: String, name: String, address: String, message: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture",
+                               "--qr-yaro-chat-fixture=\(code)"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let summary = app.staticTexts["studio-yaro-language-summary"]
+        if !summary.waitForExistence(timeout: 12) { app.buttons["studio-yaro-toggle"].tap() }
+        XCTAssertTrue(summary.waitForExistence(timeout: 12))
+        let status = app.staticTexts["studio-yaro-message"]
+        let two = NSPredicate(format: "label CONTAINS %@", "2 zone(s) de texte à vérifier")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: two, object: status)],
+                                     timeout: 35) == .completed, "Vision did not find both empty scan fields (\(code)): \(status.label)")
+        XCTAssertTrue(app.staticTexts["studio-yaro-language-ocr"].exists)
+        capture("Yaro-\(code)-scan-et-zones")
+        let input = app.descendants(matching: .any)["studio-yaro-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10),
+                      "Apple Foundation Models unavailable in this simulator for \(code). No mocked or guided substitution. UI: \(app.debugDescription)")
+        print("[YARO-CHAT-REAL] \(code) Vision found two zones and actual Foundation Models chat is enabled.")
+        input.tap()
+        input.typeText(message)
+        let send = app.buttons["studio-yaro-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 12))
+        send.tap()
+        let apply = app.buttons["studio-yaro-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 75),
+                      "No real Apple Intelligence proposals for \(code): \(status.label)")
+        XCTAssertTrue(app.staticTexts["\(name) · Page 1"].exists)
+        XCTAssertTrue(app.staticTexts["\(address) · Page 1"].exists)
+        capture("Yaro-\(code)-propositions")
+        apply.tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 12))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 18),
+                      "Exact model values must reopen in the two matching fields; signature and source stay intact. UI: \(app.debugDescription)")
+        capture("Yaro-\(code)-PDF-reouvert")
+    }
+
     func testYaroDetectsSpanishAndPortugueseAddressAliases() {
         verifyYaroLanguage(code: "es", name: "Español", address: "Dirección postal", imageOnly: false)
         verifyYaroLanguage(code: "pt", name: "Português", address: "Endereço postal", imageOnly: false)
