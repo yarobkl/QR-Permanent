@@ -115,6 +115,45 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testYaroScansBeforeGuidedFillAndSupportsUndoRedo() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let toggle = app.buttons["studio-yaro-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        let message = app.staticTexts["studio-yaro-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 8))
+        XCTAssertTrue(message.label.contains("1 champ(s)"))
+        let guide = app.buttons["Me guider"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        guide.tap()
+        let value = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 8))
+        value.tap()
+        value.typeText("Camille Test")
+        app.buttons["Appliquer"].tap()
+        let undo = app.buttons["studio-undo-direct"]
+        let redo = app.buttons["studio-redo-direct"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8))
+        XCTAssertTrue(undo.isEnabled)
+        undo.tap()
+        XCTAssertTrue(redo.isEnabled)
+        redo.tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
+        capture("Yaro-IA-guided-form-roundtrip")
+    }
+
     func testFillSignDateAndReopenPDFCopy() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
