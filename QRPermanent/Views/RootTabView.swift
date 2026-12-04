@@ -1589,6 +1589,7 @@ private struct StudioSignatureView: View {
     @State private var yaroLastInstruction = ""
     @State private var yaroMessage = "Analyse du document…"
     @State private var yaroExpanded = false
+    @State private var yaroPanelTouched = false
     @State private var yaroBusy = false
     @State private var yaroGeneration = UUID()
     @State private var yaroScanning = false
@@ -1656,7 +1657,7 @@ private struct StudioSignatureView: View {
                         formToolbar
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(.regularMaterial)
-                        if fillMode {
+                        if fillMode && (tool == .fields || tool == .text) {
                             yaroPanel
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.regularMaterial)
@@ -1884,7 +1885,7 @@ private struct StudioSignatureView: View {
 
     private var formToolbar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if fillMode {
+            if fillMode && (tool == .fields || tool == .text) {
                 HStack(spacing: 16) {
                     Spacer()
                     Button(action: undoEdit) {
@@ -1976,6 +1977,7 @@ private struct StudioSignatureView: View {
     private var yaroPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
+                yaroPanelTouched = true
                 withAnimation(.easeInOut(duration: 0.18)) { yaroExpanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
@@ -2100,7 +2102,7 @@ private struct StudioSignatureView: View {
         return "\(name) · P. \(pageNumber) · \(index + 1)"
     }
 
-    private func scanYaro(_ pdf: PDFDocument) {
+    private func scanYaro(_ pdf: PDFDocument, sourceData: Data? = nil) {
         yaroScanTask?.cancel()
         yaroGeneration = UUID()
         yaroPending.removeAll()
@@ -2126,10 +2128,11 @@ private struct StudioSignatureView: View {
         }
         yaroFields = detected
         yaroExpanded = false
+        yaroPanelTouched = false
         yaroScanning = true
         yaroMessage = "J’analyse les champs PDF, le texte et les zones à compléter."
         let token = yaroGeneration
-        guard let bytes = pdf.dataRepresentation() else {
+        guard let bytes = sourceData ?? pdf.dataRepresentation() else {
             yaroScanning = false
             yaroMessage = "J’ai détecté \(detected.count) champ(s) interactif(s). L’analyse des autres zones n’a pas pu démarrer."
             return
@@ -2166,6 +2169,11 @@ private struct StudioSignatureView: View {
             }
             yaroScanning = false
             yaroScanTask = nil
+            // Do not change the PDF canvas while the user is signing or placing a date.
+            // On completion, initiate the conversation if the user has not dismissed it.
+            if !yaroPanelTouched && tool == .fields && !fields.isEmpty {
+                yaroExpanded = true
+            }
             let inferredCount = fields.filter { $0.inferred }.count
             let limitations = report.limitedPages > 0
                 ? " \(report.limitedPages) page(s) : détection visuelle limitée." : ""
@@ -2307,7 +2315,7 @@ private struct StudioSignatureView: View {
         currentPage = 0
         pageJump = nil
         document = imported
-        if fillMode { scanYaro(imported) }
+        if fillMode { scanYaro(imported, sourceData: data) }
         drawing = PKDrawing()
         showingSignaturePad = false
         tool = startWithText ? .text : (fillMode ? .fields : .signature)
