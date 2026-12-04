@@ -115,6 +115,44 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testYaroLanguageRecording() {
+        continueAfterFailure = false
+        print("[YARO-VIDEO] ES-OPEN")
+        let spanish = launchYaroLanguageForm(code: "es", imageOnly: false)
+        let esSummary = spanish.staticTexts["studio-yaro-language-summary"]
+        let es = NSPredicate(format: "label CONTAINS %@", "Español")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: es, object: esSummary)],
+                                     timeout: 25) == .completed, spanish.debugDescription)
+        print("[YARO-VIDEO] ES-DETECTED")
+        Thread.sleep(forTimeInterval: 3)
+        spanish.buttons["Me guider"].tap()
+        XCTAssertTrue(spanish.staticTexts["Dirección postal · Page 1"].waitForExistence(timeout: 10))
+        print("[YARO-VIDEO] ES-FIELD")
+        Thread.sleep(forTimeInterval: 3)
+        spanish.terminate()
+
+        print("[YARO-VIDEO] PT-OPEN")
+        let portuguese = launchYaroLanguageForm(code: "pt", imageOnly: true)
+        let ptSummary = portuguese.staticTexts["studio-yaro-language-summary"]
+        let pt = NSPredicate(format: "label CONTAINS %@", "Português")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pt, object: ptSummary)],
+                                     timeout: 25) == .completed, portuguese.debugDescription)
+        XCTAssertTrue(portuguese.staticTexts["studio-yaro-language-ocr"].exists)
+        print("[YARO-VIDEO] PT-OCR")
+        Thread.sleep(forTimeInterval: 3)
+        portuguese.buttons["studio-yaro-language"].tap()
+        XCTAssertTrue(portuguese.buttons["Português"].waitForExistence(timeout: 8))
+        print("[YARO-VIDEO] LANGUAGE-MENU")
+        Thread.sleep(forTimeInterval: 2)
+        portuguese.buttons["Português"].tap()
+        let chosen = NSPredicate(format: "label == %@", "Langue choisie : Português")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: ptSummary)],
+                                     timeout: 20) == .completed, portuguese.debugDescription)
+        print("[YARO-VIDEO] PT-CHOSEN")
+        Thread.sleep(forTimeInterval: 3)
+        print("[YARO-VIDEO] END")
+    }
+
     func testYaroDetectsSpanishAndPortugueseAddressAliases() {
         verifyYaroLanguage(code: "es", name: "Español", address: "Dirección postal", imageOnly: false)
         verifyYaroLanguage(code: "pt", name: "Português", address: "Endereço postal", imageOnly: false)
