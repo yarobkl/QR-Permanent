@@ -7,36 +7,56 @@ permissions:
   contents: read
 jobs:
   native-proof:
-    runs-on: macos-26
-    timeout-minutes: 18
+    name: Foundation Models on SDK and runtime ${{ matrix.runtime }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - code: fr
             test: testYaroChatFrenchScan
+            runner: macos-26
+            xcode: "26.5"
+            runtime: "26-5"
+          - code: fr
+            test: testYaroChatFrenchScan
+            runner: xcode-27
+            xcode: "27.2"
+            runtime: "27-2"
     steps:
       - uses: actions/checkout@v5
-      - name: Boot iPhone 17
+      - name: Select a matching Xcode SDK and Simulator runtime
+        env:
+          YARO_XCODE: ${{ matrix.xcode }}
+          YARO_RUNTIME: ${{ matrix.runtime }}
         run: |
           set -euo pipefail
+          developer="/Applications/Xcode_$YARO_XCODE.app/Contents/Developer"
+          test -d "$developer"
+          export DEVELOPER_DIR="$developer"
+          echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+          sw_vers
           xcodebuild -version
-          xcrun simctl list devices available --json > "$RUNNER_TEMP/studio-devices.json"
-          device="$(python3 - "$RUNNER_TEMP/studio-devices.json" <<'PY'
-          import json, sys
-          runtimes = json.load(open(sys.argv[1]))["devices"]
-          for runtime in sorted(runtimes, reverse=True):
-              for item in runtimes[runtime]:
-                  if "iOS-" in runtime and item.get("isAvailable") and item["name"] == "iPhone 17":
-                      print(item["udid"])
-                      raise SystemExit(0)
-          raise SystemExit("iPhone 17 Simulator is not installed")
-          PY
-          )"
-          xcrun simctl boot "$device" || true
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          expected="${YARO_RUNTIME/-/.}"
+          [[ "$sdk" == "$expected" || "$sdk" == "$expected".* ]]
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-$YARO_RUNTIME"
+          xcrun simctl list runtimes available --json > "$RUNNER_TEMP/yaro-runtimes.json"
+          python3 -c 'import json,sys; assert any(r["identifier"] == sys.argv[2] and r["isAvailable"] for r in json.load(open(sys.argv[1]))["runtimes"]), sys.argv[2]' "$RUNNER_TEMP/yaro-runtimes.json" "$runtime"
+          device="$(xcrun simctl create "Yaro matched iPhone 17" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")"
+          xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl status_bar "$device" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState discharging --batteryLevel 100
+          echo "Selected SDK $sdk, runtime $runtime, device $device"
           echo "QR_STUDIO_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Resolve verified PDF dependencies with one retry for transport errors
+        run: |
+          set -euo pipefail
+          resolve() {
+            xcodebuild -resolvePackageDependencies -project QRPermanent.xcodeproj -scheme QRPermanent \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/YaroPackages"
+          }
+          if ! resolve; then sleep 10; resolve; fi
       - name: Run real Apple Intelligence chat and verify PDF export
         env:
           YARO_SCENARIO: ${{ matrix.test }}
@@ -45,6 +65,7 @@ jobs:
           xcodebuild test -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$QR_STUDIO_DEVICE" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/YaroChat.xcresult" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/YaroPackages" \
             "-only-testing:QRPermanentUITests/PDFFormTests/$YARO_SCENARIO" CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/yaro-chat-log.txt"
       - name: Collect native attachments and the proof PDFs
@@ -69,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: yaro-chat-proof-${{ matrix.code }}
+          name: yaro-chat-proof-${{ matrix.code }}-${{ matrix.runtime }}
           path: |
             ${{ runner.temp }}/yaro-chat-log.txt
             ${{ runner.temp }}/yaro-chat-summary.json
