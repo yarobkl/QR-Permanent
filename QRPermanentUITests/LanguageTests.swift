@@ -602,3 +602,187 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertFalse(app.buttons["Utiliser ma signature"].exists)
     }
 }
+
+// Yaro IA end-to-end flow: scan → detection → chat message → proposals → user approval →
+// writing → export → reopened copy verified in-app (exact zones, original bytes unchanged).
+// "Engine" tests replace ONLY the model with a fixed label → value table and are labelled
+// as such in the UI; "Model" tests use Apple's on-device model with no substitute.
+final class YaroParcoursTests: XCTestCase {
+    private struct Case {
+        let code: String
+        let message: String
+        let expected: [(label: String, value: String)]
+    }
+
+    private static let cases: [String: Case] = [
+        "fr": Case(code: "fr", message: "Je m’appelle Alma Démo, j’habite au 12 rue des Lilas",
+                   expected: [("Prénom et nom", "Alma Démo"), ("Adresse postale", "12 rue des Lilas")]),
+        "en": Case(code: "en", message: "My name is Alma Demo, I live at 12 Lilac Street",
+                   expected: [("Full name", "Alma Demo"), ("Address", "12 Lilac Street")]),
+        "es": Case(code: "es", message: "Me llamo Alma Demo, vivo en Calle de las Lilas 12",
+                   expected: [("Nombre completo", "Alma Demo"), ("Dirección postal", "Calle de las Lilas 12")]),
+        "pt": Case(code: "pt", message: "Meu nome é Alma Demo, moro na Rua das Lilases 12",
+                   expected: [("Nome completo", "Alma Demo"), ("Endereço postal", "Rua das Lilases 12")])
+    ]
+
+    private static let realForm = Case(code: "schirmeck", message: "Je m’appelle Alma Démo, j’habite au 12 rue des Lilas",
+                                       expected: [("Prénom", "Alma"), ("Nom", "Démo"), ("Adresse postale", "12 rue des Lilas")])
+
+    // MARK: PDF engine (no model)
+    func testEngineRealPublicFormFrench() throws { try runEngine(Self.realForm, fixture: realFormArgument()) }
+    func testEngineScanFrench() throws { try runEngine(Self.cases["fr"]!, fixture: "--qr-yaro-chat-fixture=fr") }
+    func testEngineScanEnglish() throws { try runEngine(Self.cases["en"]!, fixture: "--qr-yaro-chat-fixture=en") }
+    func testEngineScanSpanish() throws { try runEngine(Self.cases["es"]!, fixture: "--qr-yaro-chat-fixture=es") }
+    func testEngineScanPortuguese() throws { try runEngine(Self.cases["pt"]!, fixture: "--qr-yaro-chat-fixture=pt") }
+
+    // MARK: Apple on-device model (no substitute)
+    func testModelRealPublicFormFrench() throws { try runModel(Self.realForm, fixture: realFormArgument()) }
+    func testModelScanFrench() { runModel(Self.cases["fr"]!, fixture: "--qr-yaro-chat-fixture=fr") }
+    func testModelScanEnglish() { runModel(Self.cases["en"]!, fixture: "--qr-yaro-chat-fixture=en") }
+    func testModelScanSpanish() { runModel(Self.cases["es"]!, fixture: "--qr-yaro-chat-fixture=es") }
+    func testModelScanPortuguese() { runModel(Self.cases["pt"]!, fixture: "--qr-yaro-chat-fixture=pt") }
+
+    // MARK: Diagnostic button: plain → structured → PDF, step by step
+    func testModelDiagnosticSteps() {
+        let app = launch(["--qr-yaro-chat-fixture=fr"])
+        waitForDetection(app, count: 2)
+        let group = app.buttons["Diagnostic de la bêta"]
+        if !group.isHittable { app.swipeUp() }
+        XCTAssertTrue(group.waitForExistence(timeout: 8), app.debugDescription)
+        group.tap()
+        let run = app.buttons["Tester Apple Intelligence"]
+        XCTAssertTrue(run.waitForExistence(timeout: 8))
+        run.tap()
+        let result = app.staticTexts["studio-yaro-diagnostic"]
+        let done = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "Première étape en échec", "Toutes les étapes ont réussi")
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: done, object: result)], timeout: 150)
+        print("[YARO-DIAG-UI]\n\(result.label)")
+        capture("Yaro-diagnostic")
+        XCTAssertTrue(result.label.contains("3a. Moteur PDF seul (valeurs fixes, sans modèle) : OK"), result.label)
+        XCTAssertTrue(result.label.contains("Toutes les étapes ont réussi"), result.label)
+    }
+
+    // MARK: When the model fails, the user is not blocked and nothing is presented as an AI result.
+    func testModelFailureLeavesManualPaths() throws {
+        let c = Self.cases["fr"]!
+        let app = launch(["--qr-yaro-chat-fixture=fr"])
+        waitForDetection(app, count: 2)
+        let input = app.descendants(matching: .any)["studio-yaro-input"].firstMatch
+        guard input.waitForExistence(timeout: 10) else {
+            throw XCTSkip("Model reported unavailable: chat hidden, guided fill shown instead.")
+        }
+        send(c.message, app: app)
+        let status = app.staticTexts["studio-yaro-message"]
+        let apply = app.buttons["studio-yaro-apply"]
+        let failed = NSPredicate(format: "label CONTAINS %@", "Aucune valeur n’a été proposée")
+        let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            apply.exists || failed.evaluate(with: status)
+        }, object: nil)
+        _ = XCTWaiter.wait(for: [ended], timeout: 150)
+        if apply.exists { throw XCTSkip("The model answered on this device: fallback not applicable.") }
+        print("[YARO-FALLBACK] \(status.label)")
+        XCTAssertFalse(status.label.contains("Vérifiez chaque proposition"))
+        XCTAssertFalse(app.staticTexts["Proposé par Apple Intelligence · sur l’appareil"].exists)
+        capture("Yaro-fallback-message")
+        let guide = app.buttons["Me guider"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 8))
+        guide.tap()
+        XCTAssertTrue(app.staticTexts["\(c.expected[0].label) · Page 1"].waitForExistence(timeout: 10),
+                      "Guided fill must open the first detected field. UI: \(app.debugDescription)")
+        capture("Yaro-fallback-guided")
+    }
+
+    // MARK: Flow
+    private func realFormArgument() throws -> String {
+        guard ProcessInfo.processInfo.environment["YARO_REAL_FORM"] == "1" else {
+            throw XCTSkip("Real public form not installed in the app container (set YARO_REAL_FORM=1).")
+        }
+        return "--qr-yaro-form-file=Schirmeck-QA-Original.pdf"
+    }
+
+    private func launch(_ extra: [String]) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr",
+                               "--qr-pdf-form-fixture", "--qr-yaro-verify"] + extra
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 15))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        return app
+    }
+
+    private func waitForDetection(_ app: XCUIApplication, count: Int?) {
+        let status = app.staticTexts["studio-yaro-message"]
+        if !status.waitForExistence(timeout: 15) { app.buttons["studio-yaro-toggle"].tap() }
+        let found = NSPredicate(format: "label CONTAINS %@", "champ(s) :")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: found, object: status)], timeout: 45) == .completed,
+                      "Detection did not finish: \(status.label)")
+        if let count { XCTAssertTrue(status.label.contains("\(count) zone(s) de texte à vérifier"), status.label) }
+        print("[YARO-DETECTION] \(status.label)")
+    }
+
+    private func send(_ message: String, app: XCUIApplication) {
+        let input = app.descendants(matching: .any)["studio-yaro-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10), "Chat input missing. UI: \(app.debugDescription)")
+        input.tap()
+        input.typeText(message)
+        let send = app.buttons["studio-yaro-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        send.tap()
+    }
+
+    private func runEngine(_ c: Case, fixture: String) throws {
+        let stub = c.expected.map { "\($0.label)=\($0.value)" }.joined(separator: ";")
+        let app = launch([fixture, "--qr-yaro-engine-stub=\(stub)"])
+        flow(app, c, engine: true)
+    }
+
+    private func runModel(_ c: Case, fixture: String) {
+        let app = launch([fixture])
+        flow(app, c, engine: false)
+    }
+
+    private func flow(_ app: XCUIApplication, _ c: Case, engine: Bool) {
+        let tag = (engine ? "moteur" : "modele") + "-" + c.code
+        waitForDetection(app, count: nil)
+        capture("\(tag)-1-detection")
+        send(c.message, app: app)
+        let status = app.staticTexts["studio-yaro-message"]
+        let apply = app.buttons["studio-yaro-apply"]
+        let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            apply.exists || status.label.contains("Aucune valeur") || status.label.contains("association suffisamment")
+        }, object: nil)
+        _ = XCTWaiter.wait(for: [ended], timeout: engine ? 20 : 150)
+        let chatError = app.staticTexts["studio-yaro-chat-error"]
+        print("[YARO-\(tag)] statut : \(status.label)" + (chatError.exists ? " | \(chatError.label)" : ""))
+        XCTAssertTrue(apply.exists, "No proposals (\(tag)): \(status.label)")
+        let origin = engine ? "Proposition de test (sans Apple Intelligence)" : "Proposé par Apple Intelligence · sur l’appareil"
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", origin)).count, c.expected.count,
+                       "Every proposal must show its origin")
+        for item in c.expected {
+            XCTAssertTrue(app.staticTexts["\(item.label) · Page 1"].exists, "Missing proposal for \(item.label)")
+            XCTAssertTrue(app.staticTexts[item.value].exists, "Missing value \(item.value)")
+        }
+        capture("\(tag)-2-propositions")
+        apply.tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 12))
+        capture("\(tag)-3-applique")
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 20),
+                      "In-app verification of the reopened copy failed. UI: \(app.debugDescription)")
+        capture("\(tag)-4-copie-rouverte")
+        print("[YARO-\(tag)] parcours complet OK")
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
