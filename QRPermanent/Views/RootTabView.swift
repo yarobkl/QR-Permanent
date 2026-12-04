@@ -1655,6 +1655,8 @@ private struct StudioSignatureView: View {
     @State private var yaroGeneration = UUID()
     @State private var yaroScanning = false
     @State private var yaroScanTask: Task<YaroRegionScan, Never>?
+    @State private var manualTextEditing = false
+    @State private var manualTextCommand: StudioManualTextCommand?
     @State private var yaroSelectedLanguage: YaroDocumentLanguage?
     @State private var yaroDetectedLanguages: Set<YaroDocumentLanguage> = []
     @State private var yaroOCRPages = 0
@@ -1691,6 +1693,8 @@ private struct StudioSignatureView: View {
                                                placements: placements, editableText: manualAnnotations,
                                                selected: placed, canPlaceSignature: tool == .signature,
                                                revision: revision, pageJump: $pageJump,
+                                               manualTextCommand: manualTextCommand,
+                                               onManualTextEditing: { manualTextEditing = $0 },
                                                onPageChange: { currentPage = $0 },
                                                onPlace: { annotation, page in
                             add(annotation, to: page, signature: true)
@@ -1987,8 +1991,20 @@ private struct StudioSignatureView: View {
                     }
                 }
             case .text:
-                Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
-                    .font(.caption).foregroundStyle(.secondary)
+                if manualTextEditing {
+                    HStack(spacing: 10) {
+                        Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
+                            .buttonStyle(.bordered)
+                        Button("Valider le texte", systemImage: "checkmark") {
+                            manualTextCommand = StudioManualTextCommand(save: true)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("studio-form-manual-confirm")
+                    }
+                } else {
+                    Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             case .date:
                 DatePicker("Date à poser", selection: $date, displayedComponents: .date)
             case .signature:
@@ -2902,6 +2918,11 @@ private struct StudioSignatureCanvas: UIViewRepresentable {
     }
 }
 
+private struct StudioManualTextCommand {
+    let id = UUID()
+    let save: Bool
+}
+
 private struct StudioSignaturePDFView: UIViewRepresentable {
     let document: PDFDocument
     let drawing: PKDrawing
@@ -2911,6 +2932,8 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let canPlaceSignature: Bool
     let revision: Int
     @Binding var pageJump: Int?
+    let manualTextCommand: StudioManualTextCommand?
+    let onManualTextEditing: (Bool) -> Void
     let onPageChange: (Int) -> Void
     let onPlace: (PDFAnnotation, PDFPage) -> Void
     let onSelect: (PDFAnnotation) -> Void
@@ -2982,6 +3005,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        if let command = manualTextCommand { coordinator.handleManualCommand(command) }
         if view.document !== document {
             coordinator.cancelText()
             view.document = document
@@ -3017,6 +3041,24 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         let outline = UIView()
         let handle = UIView()
         var lastRevision = -1
+        private var handledManualCommand: UUID?
+
+        func handleManualCommand(_ command: StudioManualTextCommand) {
+            guard handledManualCommand != command.id else { return }
+            handledManualCommand = command.id
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.handledManualCommand == command.id else { return }
+                if command.save { self.commitText() }
+                else { self.cancelText() }
+            }
+        }
+
+        private func reportManualEditing() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.parent.onManualTextEditing(self.editor != nil)
+            }
+        }
         private var dragOrigin: CGRect?
         private var dragging: PDFAnnotation?
         private var resizing = false
@@ -3237,13 +3279,16 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             positionTextEditor(in: view)
             updateSelection(in: view)
             textView.becomeFirstResponder()
+            reportManualEditing()
         }
 
         @objc func cancelText() {
+            let wasEditing = editor != nil
             editor?.resignFirstResponder()
             editor?.removeFromSuperview()
             editor = nil
             textTarget = nil
+            if wasEditing { reportManualEditing() }
             if let view { updateSelection(in: view) }
         }
 
