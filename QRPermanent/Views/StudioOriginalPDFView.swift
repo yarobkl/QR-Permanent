@@ -133,24 +133,23 @@ struct StudioOriginalPDFView: View {
                 let scannedFixture = fixtureArgs.contains("--qr-original-pdf-scan-fixture")
                 if bytes == nil, scannedFixture || fixtureArgs.contains("--qr-original-pdf-fixture") {
                     let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
-                    let raster = scannedFixture ? UIGraphicsImageRenderer(size: bounds.size).image { context in
-                        context.cgContext.setFillColor(UIColor.white.cgColor)
-                        context.cgContext.fill(bounds)
-                        let style: [NSAttributedString.Key: Any] = [
-                            .font: UIFont.systemFont(ofSize: 28, weight: .semibold),
-                            .foregroundColor: UIColor.black
-                        ]
-                        ("FACTURE SCAN 2026" as NSString).draw(at: CGPoint(x: 45, y: 120), withAttributes: style)
-                    } : nil
-                    let sample = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
-                        context.beginPage()
-                        if let raster {
-                            raster.draw(in: bounds)
-                        } else {
-                            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20)]
-                            ("DATE 2026" as NSString).draw(at: CGPoint(x: 72, y: 148), withAttributes: style)
-                            ("UNTOUCHED 0123456789" as NSString).draw(at: CGPoint(x: 72, y: 360), withAttributes: style)
+                    let sample: Data
+                    if scannedFixture {
+                        let raster = UIGraphicsImageRenderer(size: bounds.size).image { context in
+                            context.cgContext.setFillColor(UIColor.white.cgColor)
+                            context.cgContext.fill(bounds)
+                            let style: [NSAttributedString.Key: Any] = [
+                                .font: UIFont.systemFont(ofSize: 28, weight: .semibold),
+                                .foregroundColor: UIColor.black
+                            ]
+                            ("FACTURE SCAN 2026" as NSString).draw(at: CGPoint(x: 45, y: 120), withAttributes: style)
                         }
+                        sample = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+                            context.beginPage()
+                            raster.draw(in: bounds)
+                        }
+                    } else {
+                        sample = Self.editableTestPDF()
                     }
                     initial = sample
                     loadSnapshot(sample)
@@ -242,6 +241,34 @@ struct StudioOriginalPDFView: View {
             } message: { Text(failure ?? "") }
         }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // An editable reference PDF using a standard, non-subset font.
+    // UIKit's PDF renderer can emit subset-encoded fonts with different editability.
+    private static func editableTestPDF() -> Data {
+        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\n"
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            "<< /Length \(stream.utf8.count) >>\nstream\n\(stream)endstream"
+        ]
+        var pdf = Data("%PDF-1.4\n".utf8)
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(pdf.count)
+            pdf.append(contentsOf: "\(index + 1) 0 obj\n\(object)\nendobj\n".utf8)
+        }
+        let xref = pdf.count
+        pdf.append(contentsOf: "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n".utf8)
+        for offset in offsets {
+            pdf.append(contentsOf: String(format: "%010d 00000 n \n", offset).utf8)
+        }
+        pdf.append(contentsOf: "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n".utf8)
+        return pdf
+    }
+    #endif
 
     private func load(_ url: URL) throws {
         let accessed = url.startAccessingSecurityScopedResource()

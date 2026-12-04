@@ -292,12 +292,15 @@ final class StudioOriginalPDFTests: XCTestCase {
         input.tap()
         input.typeText("DATE 2020")
         app.buttons["Valider"].tap()
+        let editError = app.alerts["Édition PDF"]
+        XCTAssertFalse(editError.exists, "The editor rejected the replacement: \(editError.debugDescription)")
+        guard !editError.exists else { return }
         XCTAssertTrue(blocks.waitForExistence(timeout: 10))
         blocks.tap()
         XCTAssertTrue(app.buttons["DATE 2020"].waitForExistence(timeout: 5))
         XCTAssertFalse(oldBlock.exists)
         XCTAssertTrue(app.buttons["UNTOUCHED 0123456789"].exists)
-        app.buttons["Fermer"].tap()
+        app.navigationBars["Blocs de texte"].buttons["Fermer"].tap()
         let options = app.buttons["original-pdf-options"]
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         options.tap()
