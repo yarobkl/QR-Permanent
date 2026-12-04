@@ -1387,7 +1387,7 @@ private enum YaroRegionDetector {
         "nom", "prenom", "nom et prenom", "prenom et nom", "nom complet",
         "nom de famille", "specialisation", "formation", "filiere", "promotion",
         "annee", "annee scolaire", "annee d'etudes", "date", "date de naissance",
-        "lieu de naissance", "adresse", "ville", "code postal", "telephone",
+        "lieu de naissance", "adresse", "adresse postale", "adresse de domicile", "ville", "code postal", "telephone",
         "numero de telephone", "email", "e-mail", "courriel",
         "full name", "first name", "last name", "name", "surname", "specialization",
         "specialisation", "course", "year", "date of birth", "birthplace",
@@ -2042,6 +2042,13 @@ private struct StudioSignatureView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 126)
+                Button("Ajouter du texte manuellement", systemImage: "text.cursor") {
+                    yaroPanelTouched = true
+                    yaroExpanded = false
+                    tool = .text
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("studio-yaro-manual")
                 if !yaroPending.isEmpty {
                     Button("Appliquer les propositions", systemImage: "checkmark", action: applyYaroProposals)
                         .buttonStyle(.borderedProminent)
@@ -2622,9 +2629,11 @@ private struct StudioSignatureView: View {
               let originalText = before.string, let savedText = after.string,
               savedText == originalText,
               after.bounds(for: .cropBox) == before.bounds(for: .cropBox),
-              after.annotations.count == before.annotations.count + 2
+              after.annotations.count == before.annotations.count + 5,
+              after.annotations.filter({ $0.type == "FreeText" && $0.contents == "Note QA" }).count == 1
         else { throw CocoaError(.fileReadCorruptFile) }
-        for (label, expected) in [("Nom", "TestQA"), ("Prénom", "Camille")] {
+        for (label, expected) in [("Nom", "TestQA"), ("Prénom", "Camille"),
+                                  ("Date de naissance", "01/01/2000"), ("Adresse postale", "12 rue Exemple")] {
             let matching = after.annotations.filter { $0.type == "FreeText" && $0.contents == expected }
             let labelRange = (originalText as NSString).range(of: label)
             guard labelRange.location != NSNotFound,
@@ -2638,7 +2647,7 @@ private struct StudioSignatureView: View {
         }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("Schirmeck-QA-Copie.pdf")
         try Data(contentsOf: copy).write(to: output, options: .atomic)
-        print("[YARO-QA] Reopened PDF: two exact field values at their original labels, unchanged original text and crop, no extra fill or signature.")
+        print("[YARO-QA] Reopened PDF: four exact field values at their original labels, manual note, unchanged original text and crop, no extra fill or signature.")
     }
     #endif
 
@@ -3090,10 +3099,12 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             textView.textContainerInset = UIEdgeInsets(top: 2, left: 3, bottom: 2, right: 3)
             textView.textContainer.lineFragmentPadding = 0
             let toolbar = UIToolbar()
+            let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(commitText))
+            done.accessibilityIdentifier = "studio-form-manual-done"
             toolbar.items = [
                 UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancelText)),
                 UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
-                UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(commitText))
+                done
             ]
             toolbar.sizeToFit()
             textView.inputAccessoryView = toolbar

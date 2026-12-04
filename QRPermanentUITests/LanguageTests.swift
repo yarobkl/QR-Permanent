@@ -131,10 +131,11 @@ final class PDFFormTests: XCTestCase {
         let guide = app.buttons["Me guider"]
         XCTAssertTrue(guide.waitForExistence(timeout: 25),
                       "The original public PDF should trigger automatic guided detection. UI: \(app.debugDescription)")
-        XCTAssertTrue(message.label.contains("zone(s) de texte à vérifier"), message.label)
+        XCTAssertTrue(message.label.contains("6 zone(s) de texte à vérifier"), message.label)
         print("[YARO-QA] \(message.label)")
         capture("Schirmeck-Yaro-detection")
-        for (field, value) in [("Nom", "TestQA"), ("Prénom", "Camille")] {
+        for (field, value) in [("Nom", "TestQA"), ("Prénom", "Camille"),
+                               ("Date de naissance", "01/01/2000"), ("Adresse postale", "12 rue Exemple")] {
             XCTAssertTrue(guide.waitForExistence(timeout: 10))
             guide.tap()
             XCTAssertTrue(app.staticTexts["\(field) · Page 1"].waitForExistence(timeout: 10),
@@ -146,6 +147,20 @@ final class PDFFormTests: XCTestCase {
             app.buttons["Appliquer"].tap()
             XCTAssertTrue(guide.waitForExistence(timeout: 8))
         }
+        let manual = app.buttons["studio-yaro-manual"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 8))
+        manual.tap()
+        let help = app.staticTexts["Touchez la page à l’endroit où vous voulez l’ajouter."]
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 8))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.41)).tap()
+        let editor = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Manual fallback must open an editor directly on the PDF")
+        editor.typeText("Note QA")
+        let done = app.buttons["studio-form-manual-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        done.tap()
         let undo = app.buttons["studio-undo-direct"]
         let redo = app.buttons["studio-redo-direct"]
         XCTAssertTrue(undo.waitForExistence(timeout: 8) && undo.isEnabled)
