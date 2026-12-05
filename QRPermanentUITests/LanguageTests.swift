@@ -786,3 +786,59 @@ final class YaroParcoursTests: XCTestCase {
         add(attachment)
     }
 }
+
+final class StudioDraftResumeTests: XCTestCase {
+    func testResumesUncommittedTextOnSecondPageAfterTermination() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-resume-draft-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        app.buttons["studio-fill-sign"].tap()
+        let pageIndex = app.buttons["studio-page-index"]
+        XCTAssertTrue(pageIndex.waitForExistence(timeout: 12))
+        pageIndex.tap()
+        let second = app.buttons["studio-page-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+        let pageTwo = NSPredicate(format: "value == %@", "2 / 2")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pageTwo, object: pageIndex)], timeout: 10), .completed)
+        app.buttons["studio-form-tools-toggle"].tap()
+        app.buttons["Texte"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["studio-placement-hint"].waitForExistence(timeout: 8))
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.typeText("Texte avant appel")
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let recent = app.buttons.matching(identifier: "studio-resume-draft").firstMatch
+        for _ in 0..<4 where !recent.isHittable { app.swipeUp() }
+        XCTAssertTrue(recent.waitForExistence(timeout: 10))
+        recent.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(input.value as? String, "Texte avant appel")
+        XCTAssertEqual(pageIndex.value as? String, "2 / 2")
+        app.buttons["studio-form-manual-confirm"].tap()
+        let copy = app.buttons["Créer une copie"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 10))
+    }
+
+    func testSharedPDFOffersTheTwoActionsAndKeepsBothPages() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-external-pdf-fixture", "--qr-external-actions"]
+        app.launch()
+        let router = app.navigationBars["PDF partagé"]
+        XCTAssertTrue(router.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Réduire le poids"].exists)
+        app.buttons["Remplir et signer"].tap()
+        let pages = app.buttons["studio-page-index"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 8))
+        XCTAssertEqual(pages.value as? String, "1 / 2")
+    }
+}

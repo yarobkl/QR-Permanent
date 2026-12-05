@@ -1,7 +1,7 @@
 name: Open a shared PDF in signature editor
 on:
   push:
-    branches: [feature/open-shared-pdf-to-sign, beta/yaro-iphone-diagnostics]
+    branches: [feature/open-shared-pdf-to-sign, beta/yaro-iphone-diagnostics, qa/studio-pdf-drafts]
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           case "${{ matrix.suite }}" in
             editor) suites=(StudioOriginalPDFTests LanguageTests QRDocumentComposerTests) ;;
-            form) suites=(PDFFormTests YaroCameraGuidanceTests) ;;
+            form) suites=(PDFFormTests YaroCameraGuidanceTests StudioDraftResumeTests) ;;
             signature) suites=(ExternalPDFSignatureTests StudioPDFMultipageTests) ;;
           esac
           targets=()

@@ -35,6 +35,8 @@ struct StudioOriginalPDFView: View {
     @Environment(\.dismiss) private var dismiss
     var source: URL? = nil
     var onExport: ((URL) -> Void)? = nil
+    var startingPage: Int = 0
+    var returnToEditor = false
 
     @State private var bytes: Data?
     @State private var pdf: PDFDocument?
@@ -118,7 +120,7 @@ struct StudioOriginalPDFView: View {
                         Menu {
                             Button("Annuler", systemImage: "arrow.uturn.backward") { travel(back: true) }.disabled(undo.isEmpty)
                             Button("Rétablir", systemImage: "arrow.uturn.forward") { travel(back: false) }.disabled(redo.isEmpty)
-                            Button("Créer une copie", systemImage: "square.and.arrow.down") { save() }.disabled(bytes == initial)
+                            Button(returnToEditor ? "Appliquer au brouillon" : "Créer une copie", systemImage: "square.and.arrow.down") { save() }.disabled(bytes == initial)
                             if let export { ShareLink(item: export) { Label("Partager la copie", systemImage: "square.and.arrow.up") } }
                         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Options de modification") }
                             .accessibilityIdentifier("original-pdf-options")
@@ -158,7 +160,10 @@ struct StudioOriginalPDFView: View {
                 }
                 #endif
                 if let source, bytes == nil {
-                    do { try load(source) } catch { failure = error.localizedDescription }
+                    do {
+                        try load(source)
+                        if let pdf { go(min(max(0, startingPage), pdf.pageCount - 1)) }
+                    } catch { failure = error.localizedDescription }
                 }
             }
             .sheet(item: $editing) { block in

@@ -26,6 +26,7 @@ struct RootTabView: View {
     private struct SharedSignaturePDF: Identifiable {
         let id = UUID()
         let data: Data
+        let name: String
     }
 
     var body: some View {
@@ -45,7 +46,16 @@ struct RootTabView: View {
         .tint(.blue)
         .onOpenURL { url in Task { await openSharedPDF(url) } }
         .sheet(item: $sharedPDF) { file in
-            StudioSignatureView(startingPDFData: file.data)
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--qr-external-pdf-fixture")
+                && !ProcessInfo.processInfo.arguments.contains("--qr-external-actions") {
+                StudioSignatureView(startingPDFData: file.data)
+            } else {
+                StudioSharedPDFActions(data: file.data, name: file.name)
+            }
+            #else
+            StudioSharedPDFActions(data: file.data, name: file.name)
+            #endif
         }
         .alert("Impossible de traiter le document", isPresented: Binding(
             get: { sharedPDFError != nil },
@@ -92,7 +102,7 @@ struct RootTabView: View {
             let data = try await Task.detached(priority: .userInitiated) {
                 try Self.readSharedPDF(url)
             }.value
-            sharedPDF = SharedSignaturePDF(data: data)
+            sharedPDF = SharedSignaturePDF(data: data, name: url.lastPathComponent)
         } catch {
             sharedPDFError = studioError(error, locale: locale)
         }
@@ -121,9 +131,49 @@ struct RootTabView: View {
     }
 }
 
+private struct StudioSharedPDFActions: View {
+    private enum Action: Identifiable {
+        case fill, compress
+        var id: Self { self }
+    }
+    let data: Data
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var action: Action?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button("Remplir et signer", systemImage: "signature") { action = .fill }
+                    Button("Réduire le poids", systemImage: "arrow.down.right.and.arrow.up.left") { action = .compress }
+                } header: {
+                    Text(name).textCase(nil)
+                }
+            }
+            .navigationTitle("PDF partagé")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+            .sheet(item: $action) { selected in
+                switch selected {
+                case .fill: StudioSignatureView(fillMode: true, startingPDFData: data, sourceName: name)
+                case .compress: PDFStudioView(sharedCompressionData: data, sharedCompressionName: name)
+                }
+            }
+        }
+    }
+}
+
 private struct PDFStudioView: View {
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var sharedCompressionData: Data? = nil
+    var sharedCompressionName: String? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var didStartSharedCompression = false
+    @State private var recentDrafts: [StudioDrafts.Record] = []
+    @State private var resumingDraft: StudioDrafts.Record?
+    @State private var deletingDraft: StudioDrafts.Record?
     @State private var importing = false
     @State private var advancedTool: StudioTool?
     @State private var signing = false
@@ -143,18 +193,6 @@ private struct PDFStudioView: View {
     @State private var documentPreview: URL?
     @State private var openedPDF: StudioOpenedPDF?
     @State private var scannedPDF: StudioOpenedPDF?
-    @State private var compressionMode = 0
-    @State private var targetKB = 1000
-    @State private var customTarget = "1000"
-
-    private var selectedTarget: Int? {
-        guard compressionMode == 2 else { return nil }
-        let raw = customTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard targetKB != 0 || raw.allSatisfy({ ($0.wholeNumberValue ?? 10) < 10 }) else { return nil }
-        let size = targetKB == 0 ? Int(raw.compactMap { $0.wholeNumberValue }.map { String($0) }.joined()) : targetKB
-        guard let size, (1...50_000).contains(size) else { return nil }
-        return size * 1000
-    }
     @State private var processing = false
     @State private var result: URL?
     @State private var error: String?
@@ -165,7 +203,18 @@ private struct PDFStudioView: View {
                 .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: merging, onCompletion: handleImport)
                 .sheet(isPresented: $libraryOpen) { StudioLibraryView() }
                 .sheet(isPresented: $signing) { StudioSignatureView() }
-                .sheet(isPresented: $fillingAndSigning) { StudioSignatureView(fillMode: true) }
+                .sheet(isPresented: $fillingAndSigning, onDismiss: refreshDrafts) { StudioSignatureView(fillMode: true) }
+                .sheet(item: $resumingDraft, onDismiss: refreshDrafts) { StudioSignatureView(fillMode: true, recent: $0) }
+                .confirmationDialog("Supprimer le brouillon local ?", isPresented: Binding(
+                    get: { deletingDraft != nil }, set: { if !$0 { deletingDraft = nil } }
+                ), titleVisibility: .visible, presenting: deletingDraft) { draft in
+                    Button("Supprimer", role: .destructive) {
+                        do { try StudioDrafts.remove(draft.id); refreshDrafts() }
+                        catch { self.error = studioError(error, locale: locale) }
+                    }
+                } message: { _ in
+                    Text("Le fichier d’origine ne sera pas modifié.")
+                }
                 .sheet(isPresented: $editingOriginal) { StudioOriginalPDFView() }
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
@@ -174,6 +223,20 @@ private struct PDFStudioView: View {
                     StudioCompressionCompareView(comparison: $0)
                 }
                 .quickLookPreview($documentPreview)
+                .onAppear(perform: refreshDrafts)
+                .task {
+                    guard !didStartSharedCompression, let data = sharedCompressionData else { return }
+                    didStartSharedCompression = true
+                    do {
+                        try prepareCompression(data, name: sharedCompressionName ?? "Document.pdf")
+                        startCompression()
+                    } catch { self.error = studioError(error, locale: locale) }
+                }
+                .toolbar {
+                    if sharedCompressionData != nil {
+                        ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                    }
+                }
                 .alert(LocalizedStringKey(compressionFailed ? "Compression impossible" : "Impossible de traiter le document"), isPresented: errorPresented) {
                     Button("OK") { error = nil; compressionFailed = false }
                 } message: {
@@ -187,42 +250,60 @@ private struct PDFStudioView: View {
     }
 
     private var studioList: some View {
-        ScrollViewReader { proxy in
-            List {
-                librarySection
-                pdfToolsSection
-                documentResultSection
-                compressionSection
-                conversionSection
-                wordAndSignatureSection
-            }
-            .disabled(processing)
-            .listStyle(.insetGrouped)
-            .onChange(of: pendingPDF?.url) { _, newValue in
-                guard newValue != nil else { return }
-                if reduceMotion { proxy.scrollTo("studio-compression", anchor: .top) }
-                else { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo("studio-compression", anchor: .top) } }
-            }
+        List {
+            pdfToolsSection
+            compressionSection
+            documentResultSection
+            conversionSection
+            wordAndSignatureSection
+            librarySection
         }
+        .disabled(processing)
+        .listStyle(.insetGrouped)
         .navigationTitle(Text(verbatim: AppLanguage.text("Studio PDF", locale: locale)))
     }
 
     @ViewBuilder
     private var librarySection: some View {
-        Section("Bibliothèque") {
+        Section("Documents") {
             Button { libraryOpen = true } label: { tool("Mes documents", "Bibliothèque locale", "folder.fill") }
         }
+        Section("Récents") {
+            if recentDrafts.isEmpty {
+                Text("Vos brouillons s’affichent ici.").foregroundStyle(.secondary)
+            }
+            ForEach(recentDrafts) { draft in
+                Button { resumingDraft = draft } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(draft.title).font(.headline)
+                        Text("Reprendre · page \(draft.page + 1)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("studio-resume-draft")
+                .swipeActions {
+                    Button("Supprimer", role: .destructive) { deletingDraft = draft }
+                }
+            }
+        }
+    }
+
+    private func refreshDrafts() {
+        if let drafts = try? StudioDrafts.recents() { recentDrafts = drafts }
     }
 
     @ViewBuilder
     private var pdfToolsSection: some View {
         Section("Outils PDF") {
             Button { fillingAndSigning = true } label: {
-                tool("Remplir et signer", "Champs, signature et date", "character.cursor.ibeam")
+                tool("Remplir et signer", "Modifier le texte, remplir et signer", "character.cursor.ibeam")
             }.accessibilityIdentifier("studio-fill-sign")
-            Button { editingOriginal = true } label: {
-                tool("Modifier le PDF", "Modifier le texte original", "square.and.pencil")
-            }.accessibilityIdentifier("studio-edit-original")
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qr-original-pdf-") }) {
+                Button { editingOriginal = true } label: {
+                    tool("Modifier le PDF", "Modifier le texte original", "square.and.pencil")
+                }.accessibilityIdentifier("studio-edit-original")
+            }
+            #endif
             Button(action: startCameraScan) {
                 tool("Scanner un document", "Photo vers PDF", "doc.viewfinder")
             }
@@ -230,12 +311,6 @@ private struct PDFStudioView: View {
             .accessibilityIdentifier("studio-camera-scan")
             Button { compressing = false; extracting = false; merging = true; importing = true } label: {
                 tool("Fusionner des PDF", "Regroupez plusieurs fichiers", "doc.on.doc")
-            }
-            Button { compressing = false; extracting = false; merging = false; importing = true } label: {
-                tool("Ouvrir le fichier", "Lire, annoter et partager", "folder")
-            }
-            Button(action: choosePDFForCompression) {
-                tool("Réduire le poids d’un PDF", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
             }
         }
     }
@@ -276,88 +351,14 @@ private struct PDFStudioView: View {
 
     @ViewBuilder
     private var compressionSection: some View {
-        Section("Compression et pages") {
-            Picker("Mode", selection: $compressionMode) {
-                Text("Compression recommandée").tag(0)
-                Text("Taille maximale").tag(2)
-                Text("Compression forte · objectif −80 %").tag(3)
-            }
-            .disabled(processing)
-
-            if compressionMode == 2 {
-                Picker("Limite", selection: $targetKB) {
-                    Text("500 Ko").tag(500)
-                    Text("1 Mo").tag(1000)
-                    Text("2 Mo").tag(2000)
-                    Text("Autre").tag(0)
-                }
-                .pickerStyle(.segmented)
-                .disabled(processing)
-                if targetKB == 0 {
-                    HStack {
-                        TextField("Taille maximale", text: $customTarget)
-                            .keyboardType(.numberPad)
-                            .accessibilityLabel("Taille maximale en kilo-octets")
-                        Text("Ko").foregroundStyle(.secondary)
-                    }
-                    .disabled(processing)
-                    if selectedTarget == nil {
-                        Text("Saisis une taille entre 1 et 50 000 Ko.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            if compressionMode == 0 {
-                Text("Réduit le poids en privilégiant la lisibilité et le texte sélectionnable. L’original reste intact.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else {
-                Text("Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            compressionControls.id("studio-compression")
-            Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
-            Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...max(firstPage, 10000))
-            Button { merging = false; compressing = false; extracting = true; importing = true } label: {
-                tool("Extraire les pages", "Créer un nouveau PDF", "scissors")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var compressionControls: some View {
-        if let pendingPDF {
-            Button { documentPreview = pendingPDF.url } label: {
-                HStack(spacing: 12) {
-                    Image(uiImage: pendingPDF.thumbnail)
-                        .resizable().scaledToFit().frame(width: 56, height: 72)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(pendingPDF.name).font(.headline).lineLimit(2)
-                        Text("Poids d’origine : \(pdfSize(pendingPDF.bytes))")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Label("Aperçu du PDF", systemImage: "eye")
-                            .font(.footnote)
-                    }
-                }
-            }
-            if processing {
+        Section("Réduire le poids") {
+            if processing && pendingPDF != nil {
                 ProgressView("Compression en cours…")
             } else {
-                let alreadyWithinLimit = selectedTarget.map { pendingPDF.bytes <= $0 } ?? false
-                if alreadyWithinLimit {
-                    Text("Ce PDF respecte déjà la taille maximale.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                Button(action: choosePDFForCompression) {
+                    tool("Réduire le poids", "Choisir un fichier PDF", "arrow.down.right.and.arrow.up.left")
                 }
-                Button(LocalizedStringKey(alreadyWithinLimit ? "Utiliser le PDF tel quel" : "Compresser maintenant"), action: startCompression)
-                    .fontWeight(.semibold)
-                    .disabled(compressionMode == 2 && selectedTarget == nil)
-                Button("Annuler la sélection", role: .cancel, action: discardPendingPDF)
-            }
-        } else {
-            Button(action: choosePDFForCompression) {
-                tool("Choisir un PDF à compresser", "Aperçu et poids avant validation", "arrow.down.right.and.arrow.up.left")
+                .accessibilityIdentifier("studio-compress-direct")
             }
         }
     }
@@ -412,6 +413,11 @@ private struct PDFStudioView: View {
             data.append(chunk)
         }
         guard data.count <= maxBytes else { throw CocoaError(.fileReadTooLarge) }
+        try prepareCompression(data, name: url.lastPathComponent)
+    }
+
+    private func prepareCompression(_ data: Data, name component: String) throws {
+        guard data.count <= 50_000_000 else { throw CocoaError(.fileReadTooLarge) }
         guard let document = PDFDocument(data: data), !document.isLocked, !document.isEncrypted,
               document.pageCount > 0, let firstPage = document.page(at: 0) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -419,7 +425,6 @@ private struct PDFStudioView: View {
         guard document.pageCount <= 100 else { throw CocoaError(.fileReadTooLarge) }
 
         let thumbnail = firstPage.thumbnail(of: CGSize(width: 112, height: 144), for: .mediaBox)
-        let component = url.lastPathComponent
         let name = component.isEmpty || component == "." || component == ".." ? "Document.pdf" : component
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -452,27 +457,24 @@ private struct PDFStudioView: View {
     private func startCompression() {
         guard let pendingPDF, !processing else { return }
         let input = pendingPDF.url
-        let mode = compressionMode
-        let target = mode == 3 ? max(1, pendingPDF.bytes / 5) : selectedTarget
-        guard mode != 2 || target != nil else { return }
+        let target = max(1, pendingPDF.bytes / 5)
         processing = true
         Task { @MainActor in
             defer { processing = false }
             do {
                 let output = try await Task.detached(priority: .userInitiated) {
                     let original = try Data(contentsOf: input)
-                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0)
+                    let optimized = try PDFCompressionEngine.compressAutomatically(original, target: target)
                     return optimized.count < original.count ? optimized : original
                 }.value
                 try saveData(output)
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
-                                                targetBytes: target)
+                                                targetBytes: nil)
                 compressionResult = outcome
                 if let result {
                     let sizes = AppLanguage.format("Avant : %@ · Après : %@", locale: locale, pdfSize(outcome.originalBytes), pdfSize(outcome.outputBytes))
                     var details = outcome.savedBytes > 0 ? AppLanguage.text("Poids du PDF réduit", locale: locale) + "\n" + AppLanguage.format("Économie : %@ · %@", locale: locale, outcome.savedPercent, pdfSize(outcome.savedBytes)) : AppLanguage.text("Aucune réduction possible avec ce réglage. Le PDF d’origine est conservé.", locale: locale)
                     if outcome.alreadyWithinTarget { details = AppLanguage.text("Le PDF respecte déjà la taille maximale. L’original est conservé.", locale: locale) }
-                    if outcome.missedTarget, let target { details += " " + AppLanguage.format("Limite de %@ non atteinte.", locale: locale, pdfSize(target)) }
                     cleanComparisonInput()
                     comparisonInput = input
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { self.pendingPDF = nil }
@@ -492,6 +494,11 @@ private struct PDFStudioView: View {
     @ViewBuilder
     private var conversionSection: some View {
         Section("Conversion et reconnaissance") {
+            DisclosureGroup("Extraire les pages") {
+                Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
+                Stepper("Dernière page : \(lastPage)", value: $lastPage, in: firstPage...10000)
+                Button("Choisir un PDF") { merging = false; compressing = false; extracting = true; importing = true }
+            }
             Button { advancedTool = .ocr } label: { tool("Extraire le texte", "OCR local", "text.viewfinder") }
             Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
             Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
@@ -513,6 +520,7 @@ private struct PDFStudioView: View {
             guard let first = urls.first else { return }
             if compressing {
                 try prepareCompression(first)
+                startCompression()
                 return
             }
             if !merging && !extracting {
@@ -1189,6 +1197,41 @@ private struct PDFDocumentScanner: UIViewControllerRepresentable {
 }
 
 private enum PDFCompressionEngine {
+    nonisolated static func compressAutomatically(_ original: Data, target: Int) throws -> Data {
+        guard let document = PDFDocument(data: original), !document.isLocked, !document.isEncrypted,
+              document.pageCount > 0, document.pageCount <= 100 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        // Do not turn interactive PDFs or searchable scans into a stack of images.
+        // Leave documents with annotations or an outline untouched in this automatic path.
+        if original.range(of: Data("/ByteRange".utf8)) != nil || document.outlineRoot != nil
+            || (0..<document.pageCount).contains(where: {
+            guard let page = document.page(at: $0) else { return true }
+            return !page.annotations.isEmpty
+        }) { return original }
+
+        let optimized = optimizedWithText(document, original: original)
+        if optimized.count <= target ||
+            !(document.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return optimized
+        }
+
+        // Only image-only documents go through rasterization, with a resolution floor.
+        var best = optimized
+        let attempts: [(CGFloat, CGFloat)] = [(1800, 0.78), (1440, 0.66), (1120, 0.55)]
+        for (limit, quality) in attempts {
+            try Task.checkCancellation()
+            guard let candidate = try? rasterize(document, limit: limit, quality: quality),
+                  let verified = PDFDocument(data: candidate),
+                  verified.pageCount == document.pageCount else { continue }
+            if candidate.count < best.count { best = candidate }
+            if best.count <= target { break }
+        }
+        try Task.checkCancellation()
+        return best
+    }
+
     nonisolated static func compress(_ original: Data, mode: Int, quality: Double, target: Int) throws -> Data {
         guard let document = PDFDocument(data: original), !document.isLocked, !document.isEncrypted,
               document.pageCount > 0, document.pageCount <= 100 else {
@@ -1925,20 +1968,116 @@ private enum YaroRegionDetector {
     }
 }
 
+private struct StudioDraftText: Codable, Equatable {
+    let value: String
+    let page: Int
+    let bounds: CGRect
+    let annotationIndex: Int?
+}
+
+private enum StudioDrafts {
+    struct Owned: Codable {
+        let page: Int
+        let index: Int
+        let type: String
+        let bounds: CGRect
+    }
+    struct Record: Codable, Identifiable {
+        let id: UUID
+        var title: String
+        var lastOpened: Date
+        var page: Int = 0
+        var changed = false
+        var owned: [Owned] = []
+        var generation = UUID()
+        var text: StudioDraftText?
+    }
+    struct Snapshot: Codable {
+        var record: Record
+        var pdf: Data
+    }
+
+    private static func folder() throws -> URL {
+        let fm = FileManager.default
+        let parent = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true)
+        var folder = parent.appendingPathComponent("StudioDrafts", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        return folder
+    }
+    private static func url(_ id: UUID, _ suffix: String) throws -> URL {
+        try folder().appendingPathComponent(id.uuidString + suffix)
+    }
+    static func writePDF(_ bytes: Data, record: Record) throws {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try encoder.encode(Snapshot(record: record, pdf: bytes))
+            .write(to: url(record.id, ".draft"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try writePosition(record)
+    }
+    static func writePosition(_ record: Record) throws {
+        try JSONEncoder().encode(record).write(to: url(record.id, ".json"),
+                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    static func load(_ id: UUID) throws -> Snapshot {
+        var value = try PropertyListDecoder().decode(Snapshot.self, from: Data(contentsOf: url(id, ".draft")))
+        if let position = try? JSONDecoder().decode(Record.self, from: Data(contentsOf: url(id, ".json"))),
+           position.generation == value.record.generation {
+            value.record = position
+        }
+        return value
+    }
+    static func recents() throws -> [Record] {
+        let fm = FileManager.default
+        return try fm.contentsOfDirectory(at: folder(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .compactMap { file in
+                guard let data = try? Data(contentsOf: file),
+                      let record = try? JSONDecoder().decode(Record.self, from: data),
+                      fm.fileExists(atPath: file.deletingPathExtension().appendingPathExtension("draft").path)
+                else { return nil }
+                return record
+            }
+            .sorted { $0.lastOpened > $1.lastOpened }
+    }
+    static func remove(_ id: UUID) throws {
+        let fm = FileManager.default
+        let snapshot = try url(id, ".draft")
+        let position = try url(id, ".json")
+        if fm.fileExists(atPath: snapshot.path) { try fm.removeItem(at: snapshot) }
+        if fm.fileExists(atPath: position.path) { try fm.removeItem(at: position) }
+    }
+}
+
 private struct StudioSignatureView: View {
     let fillMode: Bool
     let startingPDF: URL?
     let startingPDFData: Data?
     let startWithText: Bool
     let onExport: ((StudioOpenedPDF) -> Void)?
+    let recent: StudioDrafts.Record?
+    let sourceName: String?
     init(fillMode: Bool = false, startingPDF: URL? = nil, startingPDFData: Data? = nil, startWithText: Bool = false,
+         recent: StudioDrafts.Record? = nil, sourceName: String? = nil,
          onExport: ((StudioOpenedPDF) -> Void)? = nil) {
         self.fillMode = fillMode
         self.startingPDF = startingPDF
         self.startingPDFData = startingPDFData
         self.startWithText = startWithText
         self.onExport = onExport
+        self.recent = recent
+        self.sourceName = sourceName
     }
+
+    @State private var draft: StudioDrafts.Record?
+    @State private var restoredText: StudioDraftText?
+    @State private var originalTextEdit: StudioOpenedPDF?
+    @State private var originalTextCandidate: Data?
+    @State private var savedDraftText: StudioDraftText?
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum FillTool: String, CaseIterable {
         case fields, text, signature, date
@@ -1957,6 +2096,23 @@ private struct StudioSignatureView: View {
         let annotation: PDFAnnotation
     }
 
+    @State private var toolsExpanded = false
+    private var expandedForLegacyFixture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        return !args.contains("--qr-resume-draft-fixture")
+            && (args.contains("--qr-pdf-form-fixture") || args.contains("--qr-external-pdf-fixture"))
+        #else
+        return false
+        #endif
+    }
+    private var yaroBetaEnabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--qr-yaro-") }
+        #else
+        return false
+        #endif
+    }
     @State private var tool: FillTool = .fields
     @State private var currentPage = 0
     @State private var pageJump: Int?
@@ -2057,8 +2213,18 @@ private struct StudioSignatureView: View {
                                                selected: placed, canPlaceSignature: tool == .signature,
                                                revision: revision, pageJump: $pageJump,
                                                manualTextCommand: manualTextCommand, guideTarget: focusedGuide,
+                                               restoredText: restoredText, onRestoreText: { restoredText = nil },
+                                               onDraftText: { value in
+                                                   guard savedDraftText != value else { return }
+                                                   savedDraftText = value
+                                                   persistDraftPosition()
+                                               },
                                                onManualTextEditing: { manualTextEditing = $0 },
-                                               onPageChange: { currentPage = $0 },
+                                               onPageChange: { page in
+                                                   guard currentPage != page else { return }
+                                                   currentPage = page
+                                                   persistDraftPosition()
+                                               },
                                                onPlace: { annotation, page in
                             add(annotation, to: page, signature: true)
                         }, onSelect: { annotation in
@@ -2080,21 +2246,56 @@ private struct StudioSignatureView: View {
                                 register(undo: { annotation.bounds = previous }, redo: { annotation.bounds = next })
                             }
                         }, onTextCommit: { value, annotation, page, bounds in
+                            savedDraftText = nil
                             commitText(value, editing: annotation, page: page, bounds: bounds)
+                            persistDraftPosition()
                         }, canAddText: tool == .text, onOtherTap: formTap)
                         .accessibilityIdentifier("studio-form-page")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
-                            if fillMode && yaroScanning { StudioScanProgress() }
+                            if fillMode && yaroBetaEnabled && yaroScanning { StudioScanProgress() }
                         }
                         .layoutPriority(1)
-                        formToolbar
-                            .padding(.horizontal, 12).padding(.vertical, 8)
+                        if !manualTextEditing {
+                            if !toolsExpanded { placementHint }
+                            if toolsExpanded || yaroBetaEnabled || expandedForLegacyFixture {
+                                formToolbar
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                            }
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) { toolsExpanded.toggle() }
+                            } label: {
+                                Label(toolsExpanded ? "Replier les outils" : "Outils du PDF",
+                                      systemImage: toolsExpanded ? "chevron.down" : "chevron.up")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("studio-form-tools-toggle")
                             .background(.regularMaterial)
-                        if fillMode && (tool == .fields || tool == .text) {
-                            yaroPanel
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(.regularMaterial)
+                            .gesture(DragGesture(minimumDistance: 16).onEnded { drag in
+                                guard abs(drag.translation.height) > abs(drag.translation.width) else { return }
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    toolsExpanded = drag.translation.height < 0
+                                }
+                            })
+                            if fillMode && yaroBetaEnabled && (tool == .fields || tool == .text) {
+                                yaroPanel
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(.regularMaterial)
+                            }
+                        } else {
+                            HStack {
+                                Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
+                                Button("Valider le texte", systemImage: "checkmark") {
+                                    manualTextCommand = StudioManualTextCommand(save: true)
+                                }
+                                .accessibilityIdentifier("studio-form-manual-confirm")
+                            }
+                            .buttonStyle(.bordered)
+                            .padding(4)
+                            .background(.regularMaterial)
                         }
                     }
                 } else {
@@ -2114,20 +2315,35 @@ private struct StudioSignatureView: View {
                 let saved = try? StudioSignatureVault.load()
                 hasSavedSignature = saved != nil
                 #if DEBUG
-                if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                if document == nil && fillMode && recent == nil
+                    && ProcessInfo.processInfo.arguments.contains("--qr-resume-draft-fixture") {
+                    let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 600)).pdfData { context in
+                        for page in 1...2 {
+                            context.beginPage()
+                            ("Démonstration – page \(page)" as NSString).draw(at: CGPoint(x: 40, y: 45), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+                        }
+                    }
+                    do { try openPDFData(bytes, title: "Test de reprise.pdf") }
+                    catch { self.error = studioError(error, locale: locale) }
+                } else if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
                     makeFormFixture()
                 }
                 #endif
                 if !fillMode { tool = .signature }
                 if document == nil {
                     do {
-                        if let startingPDFData { try openPDFData(startingPDFData) }
+                        if let recent { try reopenDraft(recent.id) }
+                        else if let startingPDFData { try openPDFData(startingPDFData, title: sourceName) }
                         else if let startingPDF { try openPDF(startingPDF) }
                     } catch { self.error = studioError(error, locale: locale) }
                 }
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { persistDraftPosition() }
+            }
             .onDisappear {
-                // A form can contain sensitive personal data; only explicit exports or library saves persist.
+                persistDraftPosition()
+                // Explicit exports are temporary; the editable draft is stored separately.
                 if fillMode {
                     yaroGeneration = UUID()
                     yaroBusy = false
@@ -2139,7 +2355,7 @@ private struct StudioSignatureView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if document != nil {
+                if document != nil && !manualTextEditing {
                     Button(fillMode ? LocalizedStringKey("Créer une copie") : "Créer une copie signée",
                            systemImage: "checkmark.seal", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
@@ -2198,6 +2414,16 @@ private struct StudioSignatureView: View {
                         }
                     }
                 }
+            }
+            .sheet(item: $originalTextEdit, onDismiss: applyOriginalTextCandidate) { working in
+                StudioOriginalPDFView(source: working.url, onExport: { output in
+                    defer {
+                        try? FileManager.default.removeItem(at: working.url.deletingLastPathComponent())
+                        try? FileManager.default.removeItem(at: output.deletingLastPathComponent())
+                    }
+                    do { originalTextCandidate = try StudioConversionEngine.read(output, remaining: 50_000_000) }
+                    catch { self.error = studioError(error, locale: locale) }
+                }, startingPage: currentPage, returnToEditor: true)
             }
             .sheet(isPresented: $showingPages) {
                 if let document {
@@ -2331,6 +2557,26 @@ private struct StudioSignatureView: View {
         return value
     }
 
+    @ViewBuilder
+    private var placementHint: some View {
+        let prompt: LocalizedStringKey = switch tool {
+        case .fields: "Touchez un champ du PDF pour le remplir."
+        case .text: "Touchez la page pour ajouter du texte."
+        case .signature: drawing.strokes.isEmpty
+            ? "Ouvrez les outils pour choisir ou dessiner votre signature."
+            : "Touchez la page pour poser votre signature."
+        case .date: "Touchez la page pour poser la date."
+        }
+        Text(prompt)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .accessibilityIdentifier("studio-placement-hint")
+    }
+
     private var formToolbar: some View {
         VStack(alignment: .leading, spacing: 6) {
             if fillMode && (tool == .fields || tool == .text) {
@@ -2353,6 +2599,15 @@ private struct StudioSignatureView: View {
             Picker("Outil", selection: $tool) {
                 ForEach(FillTool.allCases, id: \.self) { option in Text(option.title).tag(option) }
             }.pickerStyle(.segmented)
+            .onChange(of: tool) { _, selected in
+                if selected == .text || selected == .date || (selected == .signature && !drawing.strokes.isEmpty) {
+                    if !yaroBetaEnabled { toolsExpanded = false }
+                }
+            }
+            if fillMode {
+                Button("Modifier le texte existant", systemImage: "square.and.pencil", action: openOriginalTextEditor)
+                    .accessibilityIdentifier("studio-form-edit-original")
+            }
             switch tool {
             case .fields:
                 if let document {
@@ -2400,6 +2655,7 @@ private struct StudioSignatureView: View {
                             #endif
                             drawing = try StudioSignatureVault.load()
                             showingSignaturePad = false
+                            toolsExpanded = false
                         } catch { self.error = studioError(error, locale: locale) }
                     }.buttonStyle(.bordered)
                 }
@@ -2762,6 +3018,7 @@ private struct StudioSignatureView: View {
     }
 
     private func scanYaro(_ pdf: PDFDocument, sourceData: Data? = nil, keepingPanelOpen: Bool = false) {
+        guard yaroBetaEnabled else { return }
         yaroScanTask?.cancel()
         yaroGeneration = UUID()
         yaroPending.removeAll()
@@ -3032,10 +3289,10 @@ private struct StudioSignatureView: View {
     }
 
     private func openPDF(_ url: URL) throws {
-        try openPDFData(StudioConversionEngine.read(url, remaining: 50_000_000))
+        try openPDFData(StudioConversionEngine.read(url, remaining: 50_000_000), title: url.lastPathComponent)
     }
 
-    private func openPDFData(_ data: Data) throws {
+    private func openPDFData(_ data: Data, title: String? = nil, existing: StudioDrafts.Record? = nil) throws {
         let imported = try StudioConversionEngine.pdf(data)
         clearPlacements()
         manualAnnotations.removeAll()
@@ -3047,6 +3304,28 @@ private struct StudioSignatureView: View {
         currentPage = 0
         pageJump = nil
         document = imported
+        if let existing {
+            draft = existing
+            currentPage = min(max(0, existing.page), imported.pageCount - 1)
+            pageJump = currentPage
+            workspaceChanged = existing.changed
+            savedDraftText = existing.text
+            restoredText = existing.text
+            recoverDraftAnnotations(existing, in: imported)
+            persistDraftPosition()
+        } else {
+            draft = nil
+            savedDraftText = nil
+            restoredText = nil
+            let debugFixture = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--qr-") }
+            if fillMode && (!debugFixture || ProcessInfo.processInfo.arguments.contains("--qr-resume-draft-fixture")
+                            || ProcessInfo.processInfo.arguments.contains("--qr-external-actions")) {
+                let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let record = StudioDrafts.Record(id: UUID(), title: name.isEmpty ? "Document PDF" : name, lastOpened: Date())
+                try StudioDrafts.writePDF(data, record: record)
+                draft = record
+            }
+        }
         yaroSelectedLanguage = nil
         yaroInput = ""
         focusedGuide = nil
@@ -3056,8 +3335,116 @@ private struct StudioSignatureView: View {
         if fillMode { scanYaro(imported, sourceData: data, keepingPanelOpen: true) }
         drawing = PKDrawing()
         showingSignaturePad = false
-        tool = startWithText ? .text : (fillMode ? .fields : .signature)
+        tool = (startWithText || restoredText != nil) ? .text : (fillMode ? .fields : .signature)
         date = Date()
+    }
+
+    private func openOriginalTextEditor() {
+        do {
+            guard let document, let bytes = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+            let url = try StudioConversionEngine.export(bytes, ext: "pdf", name: "PDF-en-cours")
+            formOutputs.append(url)
+            originalTextEdit = StudioOpenedPDF(url: url, title: "Modifier le texte existant")
+        } catch { self.error = studioError(error, locale: locale) }
+    }
+
+    private func applyOriginalTextCandidate() {
+        guard let data = originalTextCandidate, let before = document else { return }
+        originalTextCandidate = nil
+        do {
+            let after = try StudioConversionEngine.pdf(data)
+            guard before.pageCount == after.pageCount else { throw CocoaError(.fileWriteUnknown) }
+            // Keep fields, links and signatures intact; don't accept a lossy rewrite.
+            for index in 0..<after.pageCount {
+                guard let a = before.page(at: index), let b = after.page(at: index) else { throw CocoaError(.fileWriteUnknown) }
+                let keys: (PDFPage) -> [String] = { page in
+                    page.annotations.map { item in
+                        [item.type ?? "", item.fieldName ?? "", item.widgetStringValue ?? "",
+                         item.contents ?? "", NSStringFromCGRect(item.bounds)].joined(separator: "|")
+                    }.sorted()
+                }
+                guard keys(a) == keys(b), a.rotation == b.rotation else { throw CocoaError(.fileWriteUnknown) }
+            }
+            let beforeInk = placements, beforeText = manualAnnotations
+            func matches(_ annotations: [PDFAnnotation], in destination: PDFDocument) -> [PDFAnnotation] {
+                annotations.compactMap { original in
+                    guard let page = original.page,
+                          let destinationPage = destination.page(at: before.index(for: page)) else { return nil }
+                    return destinationPage.annotations.first {
+                        $0.type == original.type && $0.bounds == original.bounds
+                            && $0.contents == original.contents
+                    }
+                }
+            }
+            let afterInk = matches(beforeInk, in: after), afterText = matches(beforeText, in: after)
+            guard beforeInk.count == afterInk.count, beforeText.count == afterText.count else { throw CocoaError(.fileWriteUnknown) }
+            let page = currentPage
+            func switchDocument(_ pdf: PDFDocument, _ ink: [PDFAnnotation], _ text: [PDFAnnotation]) {
+                document = pdf
+                placements = ink
+                manualAnnotations = text
+                placed = nil
+                pageJump = page
+            }
+            switchDocument(after, afterInk, afterText)
+            register(undo: { switchDocument(before, beforeInk, beforeText) },
+                     redo: { switchDocument(after, afterInk, afterText) })
+        } catch { self.error = studioError(error, locale: locale) }
+    }
+
+    private func reopenDraft(_ id: UUID) throws {
+        let snapshot = try StudioDrafts.load(id)
+        try openPDFData(snapshot.pdf, existing: snapshot.record)
+    }
+
+    private func recoverDraftAnnotations(_ record: StudioDrafts.Record, in pdf: PDFDocument) {
+        for item in record.owned {
+            guard let page = pdf.page(at: item.page) else { continue }
+            let annotations = page.annotations
+            let annotation = annotations.indices.contains(item.index) ? annotations[item.index] : nil
+            func matches(_ candidate: PDFAnnotation) -> Bool {
+                let b = candidate.bounds
+                return candidate.type == item.type && abs(b.minX - item.bounds.minX) < 1
+                    && abs(b.minY - item.bounds.minY) < 1 && abs(b.width - item.bounds.width) < 1
+                    && abs(b.height - item.bounds.height) < 1
+            }
+            guard let match = annotation.flatMap({ matches($0) ? $0 : nil })
+                ?? annotations.first(where: matches) else { continue }
+            if item.type == "Ink" && !placements.contains(where: { $0 === match }) { placements.append(match) }
+            else if item.type == "FreeText" && !manualAnnotations.contains(where: { $0 === match }) { manualAnnotations.append(match) }
+        }
+    }
+
+    private func persistDraftPosition() {
+        guard var record = draft else { return }
+        record.page = currentPage
+        record.text = savedDraftText
+        record.lastOpened = Date()
+        do {
+            try StudioDrafts.writePosition(record)
+            draft = record
+        } catch { self.error = studioError(error, locale: locale) }
+    }
+
+    private func persistDraftContents() {
+        guard var record = draft, let document else { return }
+        record.page = currentPage
+        record.text = savedDraftText
+        record.lastOpened = Date()
+        record.changed = workspaceChanged
+        record.generation = UUID()
+        record.owned = (placements + manualAnnotations).compactMap { annotation in
+            guard let page = annotation.page,
+                  let index = page.annotations.firstIndex(where: { $0 === annotation }),
+                  let type = annotation.type else { return nil }
+            return StudioDrafts.Owned(page: document.index(for: page), index: index,
+                                     type: type, bounds: annotation.bounds)
+        }
+        do {
+            guard let data = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+            try StudioDrafts.writePDF(data, record: record)
+            draft = record
+        } catch { self.error = studioError(error, locale: locale) }
     }
 
     private func formTap(_ view: PDFView, _ page: PDFPage, _ tap: CGPoint) {
@@ -3132,6 +3519,7 @@ private struct StudioSignatureView: View {
         workspaceChanged = true
         output = nil
         revision &+= 1
+        persistDraftContents()
     }
 
     private func undoEdit() {
@@ -3752,6 +4140,9 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     @Binding var pageJump: Int?
     let manualTextCommand: StudioManualTextCommand?
     let guideTarget: StudioGuideTarget?
+    let restoredText: StudioDraftText?
+    let onRestoreText: () -> Void
+    let onDraftText: (StudioDraftText?) -> Void
     let onManualTextEditing: (Bool) -> Void
     let onPageChange: (Int) -> Void
     let onPlace: (PDFAnnotation, PDFPage) -> Void
@@ -3821,6 +4212,8 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.viewportChanged(_:)),
                                                    name: notification, object: view)
         }
+        NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.revealTextEditor),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         // Only a one-finger drag that begins on an editable annotation can win.
         // Never install a PDF annotation pinch: the document always owns two-finger zoom.
         view.layoutIfNeeded()
@@ -3833,7 +4226,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         coordinator.parent = self
         if let command = manualTextCommand { coordinator.handleManualCommand(command) }
         if view.document !== document {
-            coordinator.cancelText()
+            coordinator.closeText(updateDraft: false)
             view.document = document
             view.autoScales = true
         }
@@ -3863,9 +4256,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             view.documentView?.setNeedsDisplay()
         }
         coordinator.updateSelection(in: view)
+        if let restoredText { coordinator.restoreText(restoredText) }
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UITextViewDelegate {
         var parent: StudioSignaturePDFView
         weak var view: PDFView?
         let outline = UIView()
@@ -3897,6 +4291,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         private var editor: UITextView?
         private var textTarget: (PDFAnnotation?, PDFPage, CGRect)?
         private var observing: NSKeyValueObservation?
+        private var restoringText = false
 
         init(_ parent: StudioSignaturePDFView) { self.parent = parent }
         deinit { NotificationCenter.default.removeObserver(self) }
@@ -4093,10 +4488,11 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             cancelText()
             let textView = UITextView()
             textView.text = value
+            textView.delegate = self
             textView.accessibilityLabel = NSLocalizedString("Texte à ajouter", comment: "")
             textView.accessibilityIdentifier = "studio-form-manual-text"
             textView.textColor = annotation?.fontColor ?? .black
-            textView.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+            textView.backgroundColor = UIColor.white.withAlphaComponent(0.96)
             textView.layer.borderWidth = 1
             textView.layer.borderColor = UIColor.systemBlue.cgColor
             textView.layer.cornerRadius = 3
@@ -4119,22 +4515,68 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             updateSelection(in: view)
             textView.becomeFirstResponder()
             reportManualEditing()
+            textViewDidChange(textView)
         }
 
-        @objc func cancelText() {
+        func textViewDidChange(_ textView: UITextView) {
+            guard let target = textTarget else { return }
+            let index = parent.document.index(for: target.1)
+            guard (0..<parent.document.pageCount).contains(index) else { return }
+            let annotationIndex = target.0.flatMap { annotation in
+                target.1.annotations.firstIndex(where: { $0 === annotation })
+            }
+            parent.onDraftText(StudioDraftText(value: String((textView.text ?? "").prefix(2000)),
+                                               page: index, bounds: target.2, annotationIndex: annotationIndex))
+        }
+
+        func restoreText(_ text: StudioDraftText) {
+            guard !restoringText, let view, let page = parent.document.page(at: text.page) else { return }
+            restoringText = true
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self else { return }
+                defer { self.restoringText = false }
+                guard let view, view.document === self.parent.document, self.editor == nil else { return }
+                let annotations = page.annotations
+                let existing: PDFAnnotation? = text.annotationIndex.flatMap { index in
+                    guard annotations.indices.contains(index) else { return nil }
+                    let annotation = annotations[index]
+                    return self.parent.editableText.contains(where: { $0 === annotation }) ? annotation : nil
+                }
+                self.parent.onRestoreText()
+                self.openText(text.value, annotation: existing, page: page, bounds: text.bounds, in: view)
+            }
+        }
+
+        @objc func revealTextEditor(_ notification: Notification) {
+            guard let view, let target = textTarget, editor?.isFirstResponder == true else { return }
+            positionTextEditor(in: view)
+            if let editor, !view.bounds.insetBy(dx: 4, dy: 16).contains(editor.frame) {
+                view.go(to: target.2.insetBy(dx: -8, dy: -22)
+                    .intersection(target.1.bounds(for: view.displayBox)), on: target.1)
+                positionTextEditor(in: view)
+            }
+        }
+
+        @objc func cancelText() { closeText(updateDraft: true) }
+
+        func closeText(updateDraft: Bool) {
             let wasEditing = editor != nil
             editor?.resignFirstResponder()
             editor?.removeFromSuperview()
             editor = nil
             textTarget = nil
-            if wasEditing { reportManualEditing() }
+            if wasEditing {
+                if updateDraft { parent.onDraftText(nil) }
+                reportManualEditing()
+            }
             if let view { updateSelection(in: view) }
         }
 
         @objc private func commitText() {
             guard let target = textTarget, let value = editor?.text else { return }
-            cancelText()
+            closeText(updateDraft: false)
             parent.onTextCommit(value, target.0, target.1, target.2)
+            parent.onDraftText(nil)
         }
 
         private func placeSignature(at tap: CGPoint, in view: PDFView, page: PDFPage) {
