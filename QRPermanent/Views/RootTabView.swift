@@ -3360,7 +3360,7 @@ private struct StudioSignatureView: View {
                 let keys: (PDFPage) -> [String] = { page in
                     page.annotations.map { item in
                         [item.type ?? "", item.fieldName ?? "", item.widgetStringValue ?? "",
-                         item.contents ?? "", NSStringFromCGRect(item.bounds)].joined(separator: "|")
+                         item.contents ?? "", NSCoder.string(for: item.bounds)].joined(separator: "|")
                     }.sorted()
                 }
                 guard keys(a) == keys(b), a.rotation == b.rotation else { throw CocoaError(.fileWriteUnknown) }
