@@ -268,7 +268,7 @@ final class PDFFormTests: XCTestCase {
     func testYaroScansBeforeGuidedFillAndSupportsUndoRedo() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
-                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture"]
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-yaro-regression"]
         app.launch()
         let studio = app.tabBars.buttons["Studio PDF"]
         XCTAssertTrue(studio.waitForExistence(timeout: 12))
