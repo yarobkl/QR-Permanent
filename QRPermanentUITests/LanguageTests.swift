@@ -437,6 +437,15 @@ final class StudioPDFMultipageTests: XCTestCase {
         let useSignature = app.buttons["Utiliser ma signature"]
         XCTAssertTrue(useSignature.waitForExistence(timeout: 8))
         useSignature.tap()
+        let hint = app.staticTexts["studio-placement-hint"]
+        let armed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            hint.exists && hint.label.contains("poser votre signature")
+        }, object: nil)
+        guard XCTWaiter.wait(for: [armed], timeout: 10) == .completed else {
+            capture("Studio-\(count)-signature-non-active")
+            XCTFail("The saved signature must be selected before tapping the PDF")
+            return
+        }
 
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
@@ -446,16 +455,20 @@ final class StudioPDFMultipageTests: XCTestCase {
             if page != 1 { goToPage(page, in: app) }
             assertPageCounter(page, total: count, in: app)
             // Portrait placement follows the proven one-page path; rotated pages are shorter.
-            let offsets: [Double] = rotatesSecondPage && page == 2 ? [0.30, 0.23, 0.40, 0.54] : [0.68, 0.58, 0.42, 0.28]
+            let offsets: [Double] = rotatesSecondPage && page == 2 ? [0.30, 0.23, 0.40, 0.54] : [0.50, 0.42, 0.58, 0.28, 0.68]
             let counter = app.buttons["studio-page-index"]
             for y in offsets {
                 canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: y)).tap()
                 let ink = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     (counter.value as? String ?? "").contains("ink=1")
                 }, object: nil)
-                if XCTWaiter.wait(for: [ink], timeout: 2) == .completed { break }
+                if XCTWaiter.wait(for: [ink], timeout: 5) == .completed { break }
             }
-            XCTAssertTrue((counter.value as? String ?? "").contains("ink=1"), "A signature must land on page \(page)")
+            guard (counter.value as? String ?? "").contains("ink=1") else {
+                capture("Studio-\(count)-page-\(page)-signature-non-posee")
+                XCTFail("A signature must land on page \(page); cursor: \(counter.value as? String ?? "indisponible")")
+                return
+            }
             XCTAssertTrue(create.isEnabled, "A signature must make the edited copy available")
             capture("Studio-\(count)-page-\(page)-signature")
         }
