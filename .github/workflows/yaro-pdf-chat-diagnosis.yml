@@ -125,8 +125,7 @@ jobs:
           TEST_RUNNER_YARO_REAL_FORM=1 xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/DD" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Yaro.xcresult" "${args[@]}" \
-            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/yaro-tests.log" 2>&1
-          status=$?
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/yaro-tests.log" 2>&1 && status=0 || status=$?
           kill -INT "$rec"; wait "$rec" || true
           grep -E "\[YARO|Test Case .*(passed|failed|skipped)|error: |Première étape|^[0-9a-zA-Z]+\. |Apple Intelligence :|Langue|QR Permanent .* · iOS|Note :" "$RUNNER_TEMP/yaro-tests.log" || true
           if [[ $status -ne 0 ]]; then echo "----- last 150 log lines -----"; tail -n 150 "$RUNNER_TEMP/yaro-tests.log"; fi
