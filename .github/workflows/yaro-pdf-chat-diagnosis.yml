@@ -128,12 +128,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/yaro-tests.log" 2>&1
           status=$?
           kill -INT "$rec"; wait "$rec" || true
-          grep -E "^\[YARO|Test Case .*(passed|failed|skipped)|error: |Première étape|^[0-9a-zA-Z]+\. |Apple Intelligence :|Langue|QR Permanent .* · iOS|Note :" "$RUNNER_TEMP/yaro-tests.log" || true
+          grep -E "\[YARO|Test Case .*(passed|failed|skipped)|error: |Première étape|^[0-9a-zA-Z]+\. |Apple Intelligence :|Langue|QR Permanent .* · iOS|Note :" "$RUNNER_TEMP/yaro-tests.log" || true
+          if [[ $status -ne 0 ]]; then echo "----- last 150 log lines -----"; tail -n 150 "$RUNNER_TEMP/yaro-tests.log"; fi
           exit $status
       - name: Check the original form in the app container is byte-identical
         if: always()
         run: |
           set -euo pipefail
+          # The test run reinstalls the app; read the current container path again.
+          APPDATA="$(xcrun simctl get_app_container "$DEV" com.yaroconsulting.qrpermanent data)"
           cmp "$APPDATA/Documents/Schirmeck-QA-Original.pdf" "$RUNNER_TEMP/Schirmeck-QA-Original.pdf" && echo "Original unchanged."
           mkdir -p "$RUNNER_TEMP/copies"
           cp "$APPDATA"/tmp/*copie-remplie.pdf "$RUNNER_TEMP/copies/" 2>/dev/null || true
