@@ -349,3 +349,14 @@
 
 "Poids cible" = "Target size";
 "Texte, signature et date" = "Text, signature and date";
+
+/* PDF Studio and compression */
+"Réduire le poids" = "Compress PDF";
+"Choisir un fichier PDF" = "Choose a PDF";
+"Options de compression" = "Compression Options";
+"Outils du PDF" = "PDF Tools";
+"Replier les outils" = "Hide Tools";
+"Touchez la page pour ajouter du texte." = "Tap the page to add text.";
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "Open the tools to choose or draw your signature.";
+"Touchez la page pour poser votre signature." = "Tap the page to place your signature.";
+"Touchez la page pour poser la date." = "Tap the page to add the date.";
