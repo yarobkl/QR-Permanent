@@ -1093,6 +1093,20 @@ extension PDFFormTests {
         outputSnapshot("compression-formulaire-protege")
     }
 
+    @objc func testSelectiveCompressionKeepsLinkAndFilledField() throws {
+        let app = launchOutputQA("interactive-compression")
+        try runOutputCompression(app)
+        let proof = try outputProof(app, id: "studio-qa-compression", fields: 12)
+        let source = try XCTUnwrap(Int(proof[0]))
+        let exported = try XCTUnwrap(Int(proof[1]))
+        XCTAssertGreaterThan(source, 1_000_000)
+        XCTAssertLessThan(exported, source / 5)
+        XCTAssertEqual(proof[2], proof[3], "Source PDF changed")
+        XCTAssertEqual(proof[2], proof[4], "Before preview changed")
+        XCTAssertEqual(Array(proof[6...11]), ["1", "1", "1", "Camille QA", "1", "1"])
+        outputSnapshot("compression-selective-formulaire-lien")
+    }
+
     @objc func testReaderExportsTwoJPEGsIncludingCorrectRotatedCropWithoutChangingSource() throws {
         let app = launchOutputQA("images")
         let share = app.buttons["studio-reader-share-menu"]

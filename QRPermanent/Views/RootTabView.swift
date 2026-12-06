@@ -396,6 +396,7 @@ private struct PDFStudioView: View {
                 .accessibilityIdentifier("studio-compression-mode")
                 if compressionMode == 2 {
                     Picker("Limite", selection: $targetKB) {
+                        Text(pdfSize(33_000)).tag(33)
                         Text("500 Ko").tag(500)
                         Text("1 Mo").tag(1000)
                         Text("2 Mo").tag(2000)
@@ -1383,11 +1384,31 @@ private enum PDFCompressionEngine {
         }
         let hasOutline = (document.outlineRoot?.numberOfChildren ?? 0) > 0
         if original.range(of: Data("/ByteRange".utf8)) != nil { return original }
-        if !allowFlattening && (hasAnnotations || hasOutline) { return original }
-        let optimized = optimizedWithText(document, original: original)
+        // Keep signatures, protected files, tagged accessibility and embedded files intact.
+        if original.withUnsafeBytes({ qrpdf_preserve_original($0.baseAddress, $0.count) }) != 0 { return original }
+        let guarded = hasAnnotations || hasOutline
+        // Structural optimisation only for simple documents. For interactive
+        // files try replacing eligible photos, never flattening by default.
+        let optimized = guarded ? original : optimizedWithText(document, original: original)
+        var selective = optimized
+        if mode != 0 && selective.count > targetBytes {
+            let profiles: [(UInt32, Double)] = (mode == 2 && targetBytes <= 100_000)
+                ? [(1440, 0.62), (960, 0.48), (680, 0.36), (480, 0.26)]
+                : [(1680, 0.76), (1320, 0.64), (1080, 0.51)]
+            for (edge, jpegQuality) in profiles {
+                try Task.checkCancellation()
+                let trial = replacePhotos(in: original, maxEdge: edge, quality: jpegQuality)
+                if trial.protected { return original }
+                if let data = trial.data, data.count < selective.count,
+                   verifiedCopy(data, matching: document) { selective = data }
+                if selective.count <= targetBytes { break }
+            }
+        }
         if mode == 0 { return optimized }
+        if (mode == 2 || mode == 3) && selective.count <= targetBytes { return selective }
+        if !allowFlattening && guarded { return selective }
         let hasText = (document.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        if !allowFlattening && hasText { return optimized }
+        if !allowFlattening && hasText { return selective }
         let attempts: [(CGFloat, CGFloat)]
         if mode == 3 {
             attempts = [(1800, 0.78), (1440, 0.66), (1120, 0.55)]
@@ -1398,7 +1419,7 @@ private enum PDFCompressionEngine {
             attempts = [(quality > 0.8 ? 1800 : quality > 0.5 ? 1400 : 900, CGFloat(quality))]
         }
         let aimsForTarget = mode == 2 || mode == 3
-        var best = optimized
+        var best = selective
         if aimsForTarget && best.count <= targetBytes { return best }
         for (limit, q) in attempts {
             try Task.checkCancellation()
@@ -1413,6 +1434,117 @@ private enum PDFCompressionEngine {
             if aimsForTarget && best.count <= targetBytes { break }
         }
         return best
+    }
+
+    nonisolated private static func replacePhotos(in input: Data, maxEdge: UInt32,
+                                                 quality: Double) -> (data: Data?, protected: Bool) {
+        var out: UnsafeMutablePointer<UInt8>?
+        var count = 0
+        let status = input.withUnsafeBytes {
+            qrpdf_compress_images($0.baseAddress, $0.count, maxEdge, quality, encodeJPEG, &out, &count)
+        }
+        guard status == QRPDF_OK, let out, count > 0 else { return (nil, status == QRPDF_PROTECTED) }
+        defer { qrpdf_free(out) }
+        return (Data(bytes: out, count: count), false)
+    }
+
+    private static let encodeJPEG: QRPDFEncodeJPEG = { format, pointer, width, height, pitch, maxEdge, quality, output, length in
+        guard let pointer, let output, let length, width > 0, height > 0,
+              width <= 4096, height <= 4096 else { return 0 }
+        let w = Int(width), h = Int(height), stride = Int(pitch)
+        let gray = format == 1
+        let components = gray ? 1 : 4
+        let space = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
+        let info = gray ? CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue) :
+            CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+        let pixels: Data
+        if format == 2 {
+            guard stride >= w * 3 else { return 0 }
+            let source = pointer.assumingMemoryBound(to: UInt8.self)
+            var converted = Data(count: w * h * 4)
+            converted.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                guard let dest = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for y in 0..<h {
+                    for x in 0..<w {
+                        let from = y * stride + x * 3, to = (y * w + x) * 4
+                        dest[to] = source[from]
+                        dest[to + 1] = source[from + 1]
+                        dest[to + 2] = source[from + 2]
+                        dest[to + 3] = 255
+                    }
+                }
+            }
+            pixels = converted
+        } else {
+            guard (gray || format == 3), stride >= w * components, stride <= 32_768 else { return 0 }
+            pixels = Data(bytes: pointer, count: stride * h)
+        }
+        guard let provider = CGDataProvider(data: pixels as CFData),
+              let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: components * 8,
+                                  bytesPerRow: format == 2 ? w * 4 : stride, space: space, bitmapInfo: info,
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return 0 }
+        let factor = min(1.0, Double(maxEdge) / Double(max(w, h)))
+        var scaled = image
+        if factor < 1 {
+            let sw = max(1, Int((Double(w) * factor).rounded())), sh = max(1, Int((Double(h) * factor).rounded()))
+            guard let context = CGContext(data: nil, width: sw, height: sh, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: space, bitmapInfo: info.rawValue)
+            else { return 0 }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(sw), height: CGFloat(sh)))
+            guard let resized = context.makeImage() else { return 0 }
+            scaled = resized
+        }
+        let data = NSMutableData()
+        guard let encoder = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return 0 }
+        let options = [kCGImageDestinationLossyCompressionQuality as String: quality] as CFDictionary
+        CGImageDestinationAddImage(encoder, scaled, options)
+        guard CGImageDestinationFinalize(encoder), data.length > 0,
+              let copy = malloc(data.length)?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        memcpy(copy, data.bytes, data.length)
+        output.pointee = copy
+        length.pointee = data.length
+        return 1
+    }
+
+    nonisolated private static func verifiedCopy(_ data: Data, matching before: PDFDocument) -> Bool {
+        guard let after = PDFDocument(data: data), after.pageCount == before.pageCount,
+              after.string == before.string,
+              outline(before.outlineRoot, document: before) == outline(after.outlineRoot, document: after)
+        else { return false }
+        for i in 0..<before.pageCount {
+            guard let old = before.page(at: i), let new = after.page(at: i), old.rotation == new.rotation,
+                  old.bounds(for: .mediaBox) == new.bounds(for: .mediaBox),
+                  old.bounds(for: .cropBox) == new.bounds(for: .cropBox), old.string == new.string,
+                  old.annotations.count == new.annotations.count else { return false }
+            for (a, b) in zip(old.annotations, new.annotations) {
+                guard a.type == b.type, a.bounds == b.bounds, a.contents == b.contents,
+                      a.fieldName == b.fieldName, a.widgetStringValue == b.widgetStringValue,
+                      a.url == b.url, (a.action as? PDFActionURL)?.url == (b.action as? PDFActionURL)?.url,
+                      destination(a.destination ?? (a.action as? PDFActionGoTo)?.destination, document: before) ==
+                        destination(b.destination ?? (b.action as? PDFActionGoTo)?.destination, document: after)
+                else { return false }
+            }
+        }
+        return true
+    }
+
+    nonisolated private static func destination(_ destination: PDFDestination?, document: PDFDocument) -> String {
+        guard let destination, let page = destination.page else { return "" }
+        return "\(document.index(for: page))|\(destination.point.x)|\(destination.point.y)"
+    }
+
+    nonisolated private static func outline(_ root: PDFOutline?, document: PDFDocument, depth: Int = 0) -> [String] {
+        guard let root else { return [] }
+        guard depth < 24, root.numberOfChildren <= 1024 else { return ["<depth-limit>"] }
+        var values = [root.label ?? "", destination(root.destination ?? (root.action as? PDFActionGoTo)?.destination, document: document),
+                      (root.action as? PDFActionURL)?.url.absoluteString ?? "", String(root.numberOfChildren)]
+        for index in 0..<root.numberOfChildren {
+            values += outline(root.child(at: index), document: document, depth: depth + 1)
+        }
+        return values
     }
 
     nonisolated private static func optimizedWithText(_ document: PDFDocument, original: Data) -> Data {
@@ -1623,7 +1755,7 @@ private enum StudioOutputQA {
 
     static func fixture(_ kind: String) throws -> Data {
         switch kind {
-        case "scan":
+        case "scan", "interactive-compression":
             let width = 1224, height = 1584
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
@@ -1653,6 +1785,19 @@ private enum StudioOutputQA {
                 rgb.append(pixels[i * 4])
                 rgb.append(pixels[i * 4 + 1])
                 rgb.append(pixels[i * 4 + 2])
+            }
+            if kind == "interactive-compression" {
+                return pdf([
+                    ascii("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /DA (/F1 14 Tf 0 g) /DR << /Font << /F1 5 0 R >> >> >> >>"),
+                    ascii("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                    ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /Im 8 0 R >> >> /Contents 4 0 R /Annots [6 0 R 7 0 R 9 0 R] >>"),
+                    stream(ascii("q 450 0 0 450 50 50 cm /Im Do Q BT /F1 18 Tf 42 710 Td (FORMULAIRE QA) Tj ET")),
+                    ascii("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+                    ascii("<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [42 600 290 630] /P 3 0 R /T (NomQA) /V (Camille QA) /DA (/F1 14 Tf 0 g) /F 4 >>"),
+                    ascii("<< /Type /Annot /Subtype /Text /Rect [335 600 355 620] /P 3 0 R /Contents (Annotation QA) /F 4 >>"),
+                    stream(rgb, extras: "/Type /XObject /Subtype /Image /Width \(width) /Height \(height) /ColorSpace /DeviceRGB /BitsPerComponent 8"),
+                    ascii("<< /Type /Annot /Subtype /Link /Rect [42 685 130 705] /Border [0 0 0] /A << /S /URI /URI (https://example.org/) >> >>")
+                ])
             }
             return pdf([
                 ascii("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -1737,10 +1882,14 @@ private enum StudioOutputQA {
             renderText = page.string ?? ""
         }
         let wanted = kind == "scan" ? "ATTESTATION DE TEST" : "FORMULAIRE QA"
-        return ["\(originalData.count)", "\(outputData.count)", baseline, digest(sourceData),
+        let facts = ["\(originalData.count)", "\(outputData.count)", baseline, digest(sourceData),
                 digest(originalData), digest(outputData), "\(after.pageCount)", geometry ? "1" : "0",
                 renderText.uppercased().contains(wanted) ? "1" : "0", widget?.widgetStringValue ?? "",
-                note == nil ? "0" : "1"].joined(separator: "|")
+                note == nil ? "0" : "1"]
+        let link = page.annotations.contains {
+            ($0.url ?? ($0.action as? PDFActionURL)?.url)?.absoluteString == "https://example.org/"
+        }
+        return (facts + (kind == "interactive-compression" ? [link ? "1" : "0"] : [])).joined(separator: "|")
     }
 
     private static func bands(_ image: CGImage) -> Set<Character> {

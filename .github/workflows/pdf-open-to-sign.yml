@@ -1,7 +1,7 @@
 name: Open a shared PDF in signature editor
 on:
   push:
-    branches: [feature/open-shared-pdf-to-sign, beta/yaro-iphone-diagnostics, qa/studio-pdf-drafts]
+    branches: [feature/open-shared-pdf-to-sign, beta/yaro-iphone-diagnostics, qa/studio-pdf-drafts, fix/pdf-selective-compression]
   workflow_dispatch:
 permissions:
   contents: read

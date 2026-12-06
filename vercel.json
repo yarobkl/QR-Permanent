@@ -8,7 +8,8 @@
       "feature/qr-pdf-fill-sign": false,
       "claude/yaro-chat-diagnosis-1796428140": false,
       "qa/studio-pdf-drafts": false,
-      "fix/studio-pdf-form-reliability": false
+      "fix/studio-pdf-form-reliability": false,
+      "fix/pdf-selective-compression": false
     }
   }
 }

@@ -8,6 +8,8 @@
 #include <PDFium/fpdf_text.h>
 #include <PDFium/fpdf_save.h>
 #include <PDFium/fpdf_signature.h>
+#include <PDFium/fpdf_catalog.h>
+#include <PDFium/fpdf_attachment.h>
 #include <PDFium/fpdf_transformpage.h>
 #else
 #include <fpdfview.h>
@@ -15,6 +17,8 @@
 #include <fpdf_text.h>
 #include <fpdf_save.h>
 #include <fpdf_signature.h>
+#include <fpdf_catalog.h>
+#include <fpdf_attachment.h>
 #include <fpdf_transformpage.h>
 #endif
 #include <pthread.h>
@@ -241,3 +245,127 @@ QRPDFStatus qrpdf_edit(const void *b, size_t n, int page, const QRPDFEdit *edit,
     return qrpdf_edit_group(b,n,page,edit,1,out,len);
 }
 void qrpdf_free(void *p) { free(p); }
+
+
+typedef struct { const unsigned char *data; size_t length; } QRJPEGInput;
+static int jpeg_read(void *opaque, unsigned long position, unsigned char *buffer, unsigned long length) {
+    QRJPEGInput *jpeg = opaque;
+    if (position > jpeg->length || length > jpeg->length - position) return 0;
+    memcpy(buffer, jpeg->data + position, length);
+    return 1;
+}
+
+// The untransformed bitmap deliberately doesn't include a soft mask. Check
+// the rendered bitmap separately and never turn a transparent object opaque.
+static int rendered_image_is_opaque(FPDF_DOCUMENT d, FPDF_PAGE p, FPDF_PAGEOBJECT image) {
+    FPDF_BITMAP bitmap = FPDFImageObj_GetRenderedBitmap(d, p, image);
+    if (!bitmap) return 0;
+    int format = FPDFBitmap_GetFormat(bitmap), w = FPDFBitmap_GetWidth(bitmap);
+    int h = FPDFBitmap_GetHeight(bitmap), stride = FPDFBitmap_GetStride(bitmap);
+    const unsigned char *pixels = FPDFBitmap_GetBuffer(bitmap);
+    int okay = pixels && w > 0 && w <= 4096 && h > 0 && h <= 4096;
+    if (okay && (format == FPDFBitmap_BGRA || format == FPDFBitmap_BGRA_Premul)) {
+        okay = stride >= w * 4;
+        for (int y = 0; okay && y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (pixels[(size_t)y * (size_t)stride + (size_t)x * 4 + 3] != 255) { okay = 0; break; }
+    } else {
+        okay = okay && (format == FPDFBitmap_BGR || format == FPDFBitmap_BGRx || format == FPDFBitmap_Gray);
+    }
+    FPDFBitmap_Destroy(bitmap);
+    return okay;
+}
+
+static int must_preserve_original(FPDF_DOCUMENT doc) {
+    return FPDF_GetSecurityHandlerRevision(doc) != -1 || FPDF_GetSignatureCount(doc) != 0 ||
+        FPDFCatalog_IsTagged(doc) || FPDFDoc_GetAttachmentCount(doc) != 0;
+}
+
+int qrpdf_preserve_original(const void *data, size_t length) {
+    if (!data || length < 8 || length > MAX_FILE) return 1;
+    pthread_once(&init_once, init);
+    pthread_mutex_lock(&lock);
+    FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(data, length, NULL);
+    int preserve = !doc || must_preserve_original(doc);
+    if (doc) FPDF_CloseDocument(doc);
+    pthread_mutex_unlock(&lock);
+    return preserve;
+}
+
+QRPDFStatus qrpdf_compress_images(const void *data, size_t length, unsigned max_edge, double quality,
+                                 QRPDFEncodeJPEG encode, unsigned char **output, size_t *out_length) {
+    if (!output || !out_length) return QRPDF_INVALID;
+    *output = NULL; *out_length = 0;
+    if (!data || length < 8 || length > MAX_FILE || !encode || max_edge < 360 ||
+        max_edge > 2400 || !(quality > 0 && quality <= 1)) return QRPDF_INVALID;
+    pthread_once(&init_once, init);
+    pthread_mutex_lock(&lock);
+    FPDF_DOCUMENT doc = FPDF_LoadMemDocument64(data, length, NULL);
+    FPDF_PAGE page = NULL;
+    Writer writer = {.api = {.version = 1, .WriteBlock = write_block}};
+    QRPDFStatus result = QRPDF_UNSUPPORTED;
+    if (!doc) { result = QRPDF_INVALID; goto done; }
+    if (must_preserve_original(doc)) {
+        result = QRPDF_PROTECTED;
+        goto done;
+    }
+    int pages = FPDF_GetPageCount(doc), changed = 0, attempts = 0;
+    if (pages < 1 || pages > 100) goto done;
+    for (int i = 0; i < pages && attempts < 36; ++i) {
+        page = FPDF_LoadPage(doc, i);
+        if (!page) goto done;
+        int n = FPDFPage_CountObjects(page), dirty = 0;
+        if (n < 0 || n > MAX_OBJECTS) goto done;
+        for (int j = 0; j < n && attempts < 36; ++j) {
+            FPDF_PAGEOBJECT image = FPDFPage_GetObject(page, j);
+            if (!image || FPDFPageObj_GetType(image) != FPDF_PAGEOBJ_IMAGE ||
+                FPDFPageObj_HasTransparency(image)) continue;
+            FS_MATRIX matrix;
+            if (!FPDFPageObj_GetMatrix(image, &matrix) || !isfinite(matrix.a) || !isfinite(matrix.d) ||
+                fabsf(matrix.b) > .001f || fabsf(matrix.c) > .001f ||
+                matrix.a <= 0 || matrix.d <= 0 || matrix.a > 3000 || matrix.d > 3000) continue;
+            FPDF_IMAGEOBJ_METADATA meta;
+            if (!FPDFImageObj_GetImageMetadata(image, page, &meta) || meta.bits_per_pixel < 8 ||
+                (meta.colorspace != FPDF_COLORSPACE_DEVICEGRAY && meta.colorspace != FPDF_COLORSPACE_DEVICERGB) ||
+                meta.width < 128 || meta.height < 128 || meta.width > 4096 || meta.height > 4096 ||
+                (size_t)meta.width * meta.height > 12000000u) continue;
+            unsigned long before = FPDFImageObj_GetImageDataRaw(image, NULL, 0);
+            if (before < 20u * 1024u) continue;
+            ++attempts;
+            if (!rendered_image_is_opaque(doc, page, image)) continue;
+            FPDF_BITMAP raw = FPDFImageObj_GetBitmap(image);
+            if (!raw) continue;
+            unsigned char *out = NULL;
+            size_t out_size = 0;
+            int format = FPDFBitmap_GetFormat(raw);
+            int ok = (format == FPDFBitmap_Gray || format == FPDFBitmap_BGR || format == FPDFBitmap_BGRx) &&
+                encode(format, FPDFBitmap_GetBuffer(raw), FPDFBitmap_GetWidth(raw),
+                       FPDFBitmap_GetHeight(raw), FPDFBitmap_GetStride(raw), max_edge, quality, &out, &out_size);
+            FPDFBitmap_Destroy(raw);
+            if (ok && out && out_size && out_size < before) {
+                QRJPEGInput jpeg = {out, out_size};
+                FPDF_FILEACCESS access = {.m_FileLen = (unsigned long)out_size, .m_GetBlock = jpeg_read, .m_Param = &jpeg};
+                if (!FPDFImageObj_LoadJpegFileInline(&page, 1, image, &access)) { free(out); goto done; }
+                ++dirty; ++changed;
+            }
+            free(out);
+        }
+        if (dirty && !FPDFPage_GenerateContent(page)) { result = QRPDF_SAVE_FAILED; goto done; }
+        FPDF_ClosePage(page);
+        page = NULL;
+    }
+    if (changed) {
+        if (!FPDF_SaveAsCopy(doc, &writer.api, FPDF_NO_INCREMENTAL)) { result = QRPDF_SAVE_FAILED; goto done; }
+        if (writer.count < length) {
+            *output = writer.data; *out_length = writer.count;
+            writer.data = NULL;
+            result = QRPDF_OK;
+        }
+    }
+done:
+    if (page) FPDF_ClosePage(page);
+    if (doc) FPDF_CloseDocument(doc);
+    free(writer.data);
+    pthread_mutex_unlock(&lock);
+    return result;
+}
