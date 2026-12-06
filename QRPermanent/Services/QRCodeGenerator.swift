@@ -30,18 +30,34 @@ struct QRCodeGenerator {
             throw QRCodeGeneratorError.generationFailed
         }
 
-        let scale = max(size / output.extent.width, size / output.extent.height)
-        let transformed = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let extent = output.extent
+        let pixels = floor(size)
+        // Each module spans a whole number of pixels with at least four
+        // light modules around the code, including in the stored PNG.
+        let moduleScale = floor(pixels / (max(extent.width, extent.height) + 8))
+        guard moduleScale >= 1 else { throw QRCodeGeneratorError.generationFailed }
+        let offsetX = floor((pixels - extent.width * moduleScale) / 2)
+        let offsetY = floor((pixels - extent.height * moduleScale) / 2)
         let colorFilter = CIFilter.falseColor()
-        colorFilter.inputImage = transformed
+        colorFilter.inputImage = output
         colorFilter.color0 = CIColor(color: foregroundColor)
         colorFilter.color1 = CIColor(color: backgroundColor)
 
         guard let coloredOutput = colorFilter.outputImage,
-              let cgImage = Self.context.createCGImage(coloredOutput, from: coloredOutput.extent) else {
+              let matrix = Self.context.createCGImage(coloredOutput, from: extent) else {
             throw QRCodeGeneratorError.generationFailed
         }
-        let image = UIImage(cgImage: cgImage)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = backgroundColor.cgColor.alpha == 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: pixels, height: pixels), format: format).image { rendered in
+            rendered.cgContext.setFillColor(backgroundColor.cgColor)
+            rendered.cgContext.fill(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            rendered.cgContext.interpolationQuality = .none
+            UIImage(cgImage: matrix).draw(in: CGRect(x: offsetX, y: offsetY,
+                                                      width: extent.width * moduleScale,
+                                                      height: extent.height * moduleScale))
+        }
         guard let symbolName else { return image }
         return drawSymbol(symbolName, over: image, backgroundColor: backgroundColor)
     }

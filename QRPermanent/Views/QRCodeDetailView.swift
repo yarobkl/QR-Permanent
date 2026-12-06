@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import PassKit
 import Vision
+import CoreImage
 
 struct QRCodeDetailView: View {
     let code: QRCodeItem
@@ -86,10 +87,17 @@ struct QRCodeDetailView: View {
                         let matches = await Task.detached(priority: .userInitiated) {
                             let request = VNDetectBarcodesRequest()
                             request.symbologies = [.qr]
-                            do {
-                                try VNImageRequestHandler(data: data).perform([request])
-                                return request.results?.contains { $0.payloadStringValue == payload } ?? false
-                            } catch { return false }
+                            try? VNImageRequestHandler(data: data).perform([request])
+                            if request.results?.contains(where: { $0.payloadStringValue == payload }) == true {
+                                return true
+                            }
+                            // Match the exact decoded text even when the primary detector cannot read it.
+                            guard let pixels = CIImage(data: data),
+                                  let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                                           options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]) else { return false }
+                            return detector.features(in: pixels).contains {
+                                ($0 as? CIQRCodeFeature)?.messageString == payload
+                            }
                         }.value
                         if !Task.isCancelled { contentMatches = matches }
                     }
