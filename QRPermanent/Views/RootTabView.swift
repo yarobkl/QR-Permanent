@@ -1540,7 +1540,7 @@ private enum PDFCompressionEngine {
         guard let root else { return [] }
         guard depth < 24, root.numberOfChildren <= 1024 else { return ["<depth-limit>"] }
         var values = [root.label ?? "", destination(root.destination ?? (root.action as? PDFActionGoTo)?.destination, document: document),
-                      (root.action as? PDFActionURL)?.url.absoluteString ?? "", String(root.numberOfChildren)]
+                      (root.action as? PDFActionURL)?.url?.absoluteString ?? "", String(root.numberOfChildren)]
         for index in 0..<root.numberOfChildren {
             values += outline(root.child(at: index), document: document, depth: depth + 1)
         }
