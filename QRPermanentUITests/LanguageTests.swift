@@ -197,6 +197,35 @@ final class QRDocumentComposerTests: XCTestCase {
 }
 
 final class PDFFormTests: XCTestCase {
+    func testCompressionDefaultsToEightyPercentReduction() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-compression-fixture"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let target = app.descendants(matching: .any)["studio-compression-target"].firstMatch
+        for _ in 0..<5 {
+            if target.exists && target.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(target.waitForExistence(timeout: 12), app.debugDescription)
+        let original = app.descendants(matching: .any)["studio-compression-original"].firstMatch
+        XCTAssertTrue(original.exists, app.debugDescription)
+        guard let originalBytes = Int(original.value as? String ?? ""),
+              let targetBytes = Int(target.value as? String ?? "") else {
+            XCTFail("Compression byte counts must be available")
+            return
+        }
+        XCTAssertEqual(targetBytes, max(1, originalBytes / 5))
+        let compress = app.buttons["Compresser maintenant"]
+        if !compress.isHittable { app.swipeUp() }
+        XCTAssertTrue(compress.waitForExistence(timeout: 8))
+        compress.tap()
+        XCTAssertTrue(app.segmentedControls["qr-compression-compare"].waitForExistence(timeout: 30), app.debugDescription)
+    }
+
     func testYaroDetectsSpanishAndPortugueseAddressAliases() {
         verifyYaroLanguage(code: "es", name: "Español", address: "Dirección postal", imageOnly: false)
         verifyYaroLanguage(code: "pt", name: "Português", address: "Endereço postal", imageOnly: false)

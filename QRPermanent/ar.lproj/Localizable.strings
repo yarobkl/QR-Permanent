@@ -342,3 +342,9 @@
 "PDF prêt" = "ملف PDF جاهز";
 
 "Exporter en images" = "تصدير كصور";
+
+"Objectif de taille, sans garantie. Le texte et les champs sont préservés par défaut." = "الحجم المستهدف غير مضمون. يتم الحفاظ على النص والحقول افتراضيًا.";
+
+"Autoriser l’aplatissement du PDF" = "السماح بتسطيح ملف PDF";
+
+"Poids cible" = "الحجم المستهدف";

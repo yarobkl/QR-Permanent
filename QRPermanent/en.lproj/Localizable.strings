@@ -342,3 +342,9 @@
 "PDF prêt" = "PDF ready";
 
 "Exporter en images" = "Export as images";
+
+"Objectif de taille, sans garantie. Le texte et les champs sont préservés par défaut." = "Size target, not a guarantee. Text and fields are preserved by default.";
+
+"Autoriser l’aplatissement du PDF" = "Allow PDF flattening";
+
+"Poids cible" = "Target size";

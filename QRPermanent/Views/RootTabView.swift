@@ -143,7 +143,8 @@ private struct PDFStudioView: View {
     @State private var documentPreview: URL?
     @State private var openedPDF: StudioOpenedPDF?
     @State private var scannedPDF: StudioOpenedPDF?
-    @State private var compressionMode = 0
+    @State private var compressionMode = 3
+    @State private var allowCompressionFlattening = false
     @State private var targetKB = 1000
     @State private var customTarget = "1000"
 
@@ -174,6 +175,14 @@ private struct PDFStudioView: View {
                     StudioCompressionCompareView(comparison: $0)
                 }
                 .quickLookPreview($documentPreview)
+                .task {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if pendingPDF == nil, result == nil,
+                       ProcessInfo.processInfo.arguments.contains("--qr-compression-fixture") {
+                        prepareCompressionFixture()
+                    }
+                    #endif
+                }
                 .alert(LocalizedStringKey(compressionFailed ? "Compression impossible" : "Impossible de traiter le document"), isPresented: errorPresented) {
                     Button("OK") { error = nil; compressionFailed = false }
                 } message: {
@@ -278,10 +287,11 @@ private struct PDFStudioView: View {
     private var compressionSection: some View {
         Section("Compression et pages") {
             Picker("Mode", selection: $compressionMode) {
+                Text("Compression forte · objectif −80 %").tag(3)
                 Text("Compression recommandée").tag(0)
                 Text("Taille maximale").tag(2)
-                Text("Compression forte · objectif −80 %").tag(3)
             }
+            .accessibilityIdentifier("studio-compression-mode")
             .disabled(processing)
 
             if compressionMode == 2 {
@@ -312,8 +322,15 @@ private struct PDFStudioView: View {
                 Text("Réduit le poids en privilégiant la lisibilité et le texte sélectionnable. L’original reste intact.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.")
+                Text("Objectif de taille, sans garantie. Le texte et les champs sont préservés par défaut.")
                     .font(.footnote).foregroundStyle(.secondary)
+                Toggle("Autoriser l’aplatissement du PDF", isOn: $allowCompressionFlattening)
+                    .accessibilityIdentifier("studio-compression-flatten")
+                    .disabled(processing)
+                if allowCompressionFlattening {
+                    Text("Si nécessaire, les pages peuvent être converties en images. La qualité peut baisser et le texte sélectionnable, les liens et les formulaires peuvent disparaître. Une compression peut invalider une signature numérique.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             compressionControls.id("studio-compression")
             Stepper("Première page : \(firstPage)", value: $firstPage, in: 1...10000)
@@ -337,15 +354,23 @@ private struct PDFStudioView: View {
                         Text(pendingPDF.name).font(.headline).lineLimit(2)
                         Text("Poids d’origine : \(pdfSize(pendingPDF.bytes))")
                             .font(.subheadline).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("studio-compression-original")
+                            .accessibilityValue(String(pendingPDF.bytes))
                         Label("Aperçu du PDF", systemImage: "eye")
                             .font(.footnote)
                     }
                 }
             }
+            if let target = compressionTarget(for: pendingPDF.bytes) {
+                LabeledContent("Poids cible", value: pdfSize(target))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("studio-compression-target")
+                    .accessibilityValue(String(target))
+            }
             if processing {
                 ProgressView("Compression en cours…")
             } else {
-                let alreadyWithinLimit = selectedTarget.map { pendingPDF.bytes <= $0 } ?? false
+                let alreadyWithinLimit = compressionTarget(for: pendingPDF.bytes).map { pendingPDF.bytes <= $0 } ?? false
                 if alreadyWithinLimit {
                     Text("Ce PDF respecte déjà la taille maximale.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -394,6 +419,23 @@ private struct PDFStudioView: View {
         formatter.includesActualByteCount = true
         return formatter.string(fromByteCount: Int64(bytes))
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func prepareCompressionFixture() {
+        let bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.beginPage()
+            ("Document de compression · texte sélectionnable" as NSString)
+                .draw(at: CGPoint(x: 25, y: 30), withAttributes: [.font: UIFont.systemFont(ofSize: 13)])
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Compression-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            try prepareCompression(url)
+        } catch { self.error = error.localizedDescription }
+    }
+    #endif
 
     private func prepareCompression(_ url: URL) throws {
         let access = url.startAccessingSecurityScopedResource()
@@ -449,11 +491,16 @@ private struct PDFStudioView: View {
         self.comparisonInput = nil
     }
 
+    private func compressionTarget(for bytes: Int) -> Int? {
+        compressionMode == 3 ? PDFCompressionEngine.target80(bytes) : selectedTarget
+    }
+
     private func startCompression() {
         guard let pendingPDF, !processing else { return }
         let input = pendingPDF.url
         let mode = compressionMode
-        let target = mode == 3 ? max(1, pendingPDF.bytes / 5) : selectedTarget
+        let allowFlattening = mode != 0 && allowCompressionFlattening
+        let target = compressionTarget(for: pendingPDF.bytes)
         guard mode != 2 || target != nil else { return }
         processing = true
         Task { @MainActor in
@@ -461,7 +508,7 @@ private struct PDFStudioView: View {
             do {
                 let output = try await Task.detached(priority: .userInitiated) {
                     let original = try Data(contentsOf: input)
-                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0)
+                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0, allowFlattening: allowFlattening)
                     return optimized.count < original.count ? optimized : original
                 }.value
                 try saveData(output)
@@ -1213,13 +1260,26 @@ private struct PDFDocumentScanner: UIViewControllerRepresentable {
 }
 
 private enum PDFCompressionEngine {
-    nonisolated static func compress(_ original: Data, mode: Int, quality: Double, target: Int) throws -> Data {
+    nonisolated static func target80(_ bytes: Int) -> Int { max(1, bytes / 5) }
+
+    nonisolated static func compress(_ original: Data, mode: Int, quality: Double, target: Int,
+                                     allowFlattening: Bool = false) throws -> Data {
         guard let document = PDFDocument(data: original), !document.isLocked, !document.isEncrypted,
               document.pageCount > 0, document.pageCount <= 100 else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        if mode == 0 { return optimizedWithText(document, original: original) }
-        if (mode == 2 || mode == 3) && original.count <= target { return original }
+        let targetBytes = mode == 3 ? target80(original.count) : target
+        if (mode == 2 || mode == 3) && original.count <= targetBytes { return original }
+        // Avoid silently destroying annotations, form fields, links, or signatures.
+        let hasAnnotations = (0..<document.pageCount).contains { index in
+            !(document.page(at: index)?.annotations.isEmpty ?? false)
+        }
+        let hasOutline = (document.outlineRoot?.numberOfChildren ?? 0) > 0
+        if !allowFlattening && (hasAnnotations || hasOutline) { return original }
+        let optimized = optimizedWithText(document, original: original)
+        if mode == 0 { return optimized }
+        let hasText = (document.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        if !allowFlattening && hasText { return optimized }
         let attempts: [(CGFloat, CGFloat)]
         if mode == 3 {
             attempts = [(1800, 0.78), (1440, 0.66), (1120, 0.55),
@@ -1230,24 +1290,20 @@ private enum PDFCompressionEngine {
             attempts = [(quality > 0.8 ? 1800 : quality > 0.5 ? 1400 : 900, CGFloat(quality))]
         }
         let aimsForTarget = mode == 2 || mode == 3
-        var best = aimsForTarget ? optimizedWithText(document, original: original) : original
-        if aimsForTarget && best.count <= target { return best }
-        var firstRasterError: Error?
-        var hadValidRaster = false
+        var best = optimized
+        if aimsForTarget && best.count <= targetBytes { return best }
         for (limit, q) in attempts {
             try Task.checkCancellation()
             let candidate: Data
             do { candidate = try rasterize(document, limit: limit, quality: q) }
             catch is CancellationError { throw CancellationError() }
             catch {
-                if firstRasterError == nil { firstRasterError = error }
+                // Retain the smallest valid candidate even if another attempt fails.
                 continue
             }
-            hadValidRaster = true
             if candidate.count < best.count { best = candidate }
-            if aimsForTarget && best.count <= target { break }
+            if aimsForTarget && best.count <= targetBytes { break }
         }
-        if !hadValidRaster && best.count >= original.count, let firstRasterError { throw firstRasterError }
         return best
     }
 
@@ -1259,6 +1315,13 @@ private enum PDFCompressionEngine {
         guard let candidate = document.dataRepresentation(options: options), candidate.count < original.count,
               let verified = PDFDocument(data: candidate), verified.pageCount == document.pageCount,
               verified.string == document.string else { return original }
+        for index in 0..<document.pageCount {
+            guard let before = document.page(at: index), let after = verified.page(at: index),
+                  before.rotation == after.rotation,
+                  before.bounds(for: .mediaBox) == after.bounds(for: .mediaBox),
+                  before.bounds(for: .cropBox) == after.bounds(for: .cropBox),
+                  before.annotations.count == after.annotations.count else { return original }
+        }
         return candidate
     }
 
