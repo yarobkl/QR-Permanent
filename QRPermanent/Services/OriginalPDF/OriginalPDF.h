@@ -20,6 +20,7 @@ typedef struct {
     float dx, dy, point_size;
     unsigned red, green, blue;
     const uint16_t *text;
+    int replace_guide;
 } QRPDFEdit;
 QRPDFStatus qrpdf_inspect(const void *, size_t, int, QRPDFVisit, void *);
 QRPDFStatus qrpdf_edit(const void *, size_t, int, const QRPDFEdit *, unsigned char **, size_t *);

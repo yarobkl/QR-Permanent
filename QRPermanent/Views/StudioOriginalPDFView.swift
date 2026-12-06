@@ -14,6 +14,21 @@ private struct OriginalPDFBlock: Identifiable {
         !text.isEmpty && text.allSatisfy { $0.isWhitespace || ":：._…·•-–—".contains($0) }
     }
 
+    var guidePrefix: String? {
+        let spaces: Set<Character> = [" ", "\u{00a0}", "\u{202f}"]
+        var end = text.startIndex
+        while end < text.endIndex && spaces.contains(text[end]) { text.formIndex(after: &end) }
+        if end < text.endIndex && ":：".contains(text[end]) { text.formIndex(after: &end) }
+        while end < text.endIndex && spaces.contains(text[end]) { text.formIndex(after: &end) }
+        var marks = 0
+        for character in text[end...] {
+            if character == "…" { marks += 3 }
+            else if "._·".contains(character) { marks += 1 }
+            else if !spaces.contains(character) { return nil }
+        }
+        return marks >= 3 ? String(text[..<end]) : nil
+    }
+
     var listText: String {
         let cleaned = text.replacingOccurrences(
             of: #"(?:\s*[:：])?\s*[._…·•]{3,}(?:[ \t]+[._…·•]{2,})*\s*$"#,
@@ -31,6 +46,7 @@ private struct OriginalPDFRow: Identifiable {
     var title: String { parts.map(\.listText).joined() }
     var text: String { parts.map(\.text).joined() }
     var size: Float { parts[0].size }
+    var guidePrefix: String? { parts.count == 1 ? parts[0].guidePrefix : nil }
     var box: CGRect { parts.dropFirst().reduce(parts[0].box) { $0.union($1.box) } }
 
     static func make(_ blocks: [OriginalPDFBlock]) -> [Self] {
@@ -110,15 +126,18 @@ struct StudioOriginalPDFView: View {
     @State private var initial: Data?
 
     private var rows: [OriginalPDFRow] { OriginalPDFRow.make(blocks) }
+    private var guideRows: [OriginalPDFRow] {
+        blocks.filter { $0.guidePrefix != nil }.map { OriginalPDFRow(parts: [$0]) }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
                 if let pdf {
                     VStack(spacing: 0) {
-                        StudioOriginalCanvas(document: pdf, index: page, blocks: rows, selected: selection,
+                        StudioOriginalCanvas(document: pdf, index: page, blocks: rows + guideRows, selected: selection,
                             onSelect: { candidate in
-                                if selection?.id == candidate?.id, let candidate { startEditing(candidate) }
+                                if let candidate, candidate.guidePrefix != nil || selection?.id == candidate.id { startEditing(candidate) }
                                 else { selection = candidate; if candidate != nil { UISelectionFeedbackGenerator().selectionChanged() } }
                             }, onGesture: { block, delta, resize in
                                 apply(block, dx: resize ? 0 : Float(delta.width), dy: resize ? 0 : Float(delta.height),
@@ -131,7 +150,7 @@ struct StudioOriginalPDFView: View {
                                 Button("Supprimer", systemImage: "trash", role: .destructive) { apply(selection, remove: true) }
                             }.padding(12)
                         } else {
-                            Text(blocks.isEmpty ? "Aucun bloc de texte éditable sur cette page." : "Touchez un bloc pour le sélectionner. Touchez-le à nouveau pour modifier son texte.")
+                            Text(blocks.isEmpty ? "Aucun bloc de texte éditable sur cette page." : "Touchez les pointillés pour remplir une ligne, ou un bloc pour modifier son texte.")
                                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(10)
                         }
                         if let export {
@@ -190,7 +209,8 @@ struct StudioOriginalPDFView: View {
                 #if DEBUG && targetEnvironment(simulator)
                 let fixtureArgs = ProcessInfo.processInfo.arguments
                 let scannedFixture = fixtureArgs.contains("--qr-original-pdf-scan-fixture")
-                if bytes == nil, scannedFixture || fixtureArgs.contains("--qr-original-pdf-fixture") {
+                let guideFixture = fixtureArgs.contains("--qr-original-pdf-guide-fixture")
+                if bytes == nil, scannedFixture || guideFixture || fixtureArgs.contains("--qr-original-pdf-fixture") {
                     let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
                     let sample: Data
                     if scannedFixture {
@@ -208,7 +228,7 @@ struct StudioOriginalPDFView: View {
                             raster.draw(in: bounds)
                         }
                     } else {
-                        sample = Self.editableTestPDF()
+                        sample = Self.editableTestPDF(guide: guideFixture)
                     }
                     initial = sample
                     loadSnapshot(sample)
@@ -225,7 +245,7 @@ struct StudioOriginalPDFView: View {
             .sheet(item: $editing) { block in
                 NavigationStack {
                     Form {
-                        Section("Texte original") {
+                        Section(block.guidePrefix != nil ? String(localized: "Ligne à remplir") : String(localized: "Texte original")) {
                             TextField("Texte", text: $draft, axis: .vertical)
                                 .lineLimit(4...9).textInputAutocapitalization(.never)
                                 .autocorrectionDisabled(true)
@@ -239,26 +259,33 @@ struct StudioOriginalPDFView: View {
                                     .accessibilityIdentifier("original-pdf-draft-error")
                             }
                         }
-                        Section("Mise en forme") {
-                            Stepper("Taille : \(Int(size)) pt", value: $size, in: 5...144)
-                            Picker("Alignement", selection: $alignment) {
-                                Text("Gauche").tag(0); Text("Centré").tag(1); Text("Droite").tag(2)
+                        if block.guidePrefix == nil {
+                            Section("Mise en forme") {
+                                Stepper("Taille : \(Int(size)) pt", value: $size, in: 5...144)
+                                Picker("Alignement", selection: $alignment) {
+                                    Text("Gauche").tag(0); Text("Centré").tag(1); Text("Droite").tag(2)
+                                }
+                                Toggle("Changer la couleur", isOn: $recolor)
+                                if recolor { ColorPicker("Couleur", selection: $ink, supportsOpacity: false) }
+                                Text("La police d’origine est conservée. Certaines polices incorporées n’acceptent pas de nouveaux caractères.")
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
-                            Toggle("Changer la couleur", isOn: $recolor)
-                            if recolor { ColorPicker("Couleur", selection: $ink, supportsOpacity: false) }
-                            Text("La police d’origine est conservée. Certaines polices incorporées n’acceptent pas de nouveaux caractères.")
-                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     .onChange(of: draft) { _, _ in draftFailure = nil }
-                    .navigationTitle("Modifier le bloc")
+                    .navigationTitle(block.guidePrefix != nil ? String(localized: "Remplir la ligne") : String(localized: "Modifier le bloc"))
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("Annuler") { editing = nil } }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Valider") {
                                 draftFailure = nil
-                                apply(block, text: draft, points: size == Double(block.size) ? 0 : Float(size),
-                                      align: alignment, color: recolor ? UIColor(ink) : nil, fromDraft: true)
+                                if let prefix = block.guidePrefix {
+                                    apply(block, text: prefix + draft.trimmingCharacters(in: .whitespacesAndNewlines),
+                                          fromDraft: true)
+                                } else {
+                                    apply(block, text: draft, points: size == Double(block.size) ? 0 : Float(size),
+                                          align: alignment, color: recolor ? UIColor(ink) : nil, fromDraft: true)
+                                }
                             }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.contains("\n"))
                         }
                     }
@@ -287,7 +314,15 @@ struct StudioOriginalPDFView: View {
                                 }
                             }
                         } footer: {
-                            Text("Les pointillés ne sont pas éditables. Les fragments compatibles se modifient ensemble. Pour saisir des réponses, utilisez Remplir et signer.")
+                            Text("Les fragments compatibles se modifient ensemble.")
+                        }
+                        if !guideRows.isEmpty {
+                            Section("Lignes à remplir") {
+                                ForEach(guideRows.indices, id: \.self) { index in
+                                    blockButton(guideRows[index], title: String(localized: "Ligne à remplir \(index + 1)"))
+                                        .accessibilityIdentifier("original-pdf-guide-\(index)")
+                                }
+                            }
                         }
                     }
                     .navigationTitle("Blocs de texte")
@@ -322,8 +357,11 @@ struct StudioOriginalPDFView: View {
     #if DEBUG && targetEnvironment(simulator)
     // An editable reference PDF using a standard, non-subset font.
     // UIKit's PDF renderer can emit subset-encoded fonts with different editability.
-    private static func editableTestPDF() -> Data {
-        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 375 Td (D) Tj ET\nBT /F1 20 Tf 86.44 375 Td (emeurant) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\nBT /F1 12 Tf 72 150 Td (: ....................) Tj ET\n"
+    private static func editableTestPDF(guide: Bool = false) -> Data {
+        let standardStream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 375 Td (D) Tj ET\nBT /F1 20 Tf 86.44 375 Td (emeurant) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\nBT /F1 12 Tf 72 150 Td (: ....................) Tj ET\n"
+        let stream = guide
+            ? "BT /F1 14 Tf 50 350 Td (Pr\\351nom) Tj ET\nBT /F1 14 Tf 107 350 Td (: ....................) Tj ET\nBT /F1 14 Tf 220 350 Td (Voisin) Tj ET\n"
+            : standardStream
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -381,14 +419,14 @@ struct StudioOriginalPDFView: View {
     private func scan() {
         guard let bytes else { return }
         let (code, found) = OriginalPDFScan.read(bytes, page: page)
-        blocks = found.filter { !$0.isWritingGuide }
+        blocks = found
         selection = nil
         if code != 0 { showFailure(code) }
     }
 
     private func startEditing(_ block: OriginalPDFRow) {
         draftFailure = nil
-        draft = block.text
+        draft = block.guidePrefix == nil ? block.text : ""
         size = min(144, max(5, Double(block.size)))
         alignment = 0; recolor = false; editing = block
     }
@@ -403,6 +441,7 @@ struct StudioOriginalPDFView: View {
         guard let old = bytes else { return }
         var cmd = QRPDFEdit()
         cmd.index = Int32(block.id); cmd.remove = remove ? 1 : 0
+        cmd.replace_guide = block.guidePrefix != nil ? 1 : 0
         cmd.replace = (text != nil && text != block.text) ? 1 : 0
         cmd.dx = dx; cmd.dy = dy; cmd.point_size = points; cmd.alignment = Int32(align)
         if let color {

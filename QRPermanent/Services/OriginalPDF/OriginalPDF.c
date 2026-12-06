@@ -122,10 +122,30 @@ QRPDFStatus qrpdf_inspect(const void *buf, size_t size, int i, QRPDFVisit visit,
     if (d) FPDF_CloseDocument(d);
     pthread_mutex_unlock(&lock); return status;
 }
+static int guide_space(uint16_t c) { return c == ' ' || c == 0xa0 || c == 0x202f; }
+static int writing_guide_prefix(const uint16_t *text, size_t count) {
+    size_t i = 0;
+    while (i < count && guide_space(text[i])) ++i;
+    if (i < count && (text[i] == ':' || text[i] == 0xff1a)) ++i;
+    while (i < count && guide_space(text[i])) ++i;
+    size_t prefix = i;
+    unsigned marks = 0;
+    for (; i < count; ++i) {
+        switch (text[i]) {
+        case ' ': case 0xa0: case 0x202f: continue;
+        case '.': case '_': case 0xb7: ++marks; break;
+        case 0x2026: marks += 3; break;
+        default: return -1;
+        }
+    }
+    return marks >= 3 ? (int)prefix : -1;
+}
 QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const QRPDFEdit *edit, int span, unsigned char **output, size_t *out_length) {
     if (!output || !out_length) return QRPDF_INVALID;
     *output=NULL; *out_length=0;
     if (!edit || edit->index < 0 || span < 1 || span > 32 ||
+        (edit->replace_guide && (span != 1 || !edit->replace || edit->remove ||
+                                edit->alignment || edit->dx || edit->dy || edit->set_color)) ||
         (span > 1 && !edit->remove && !edit->replace) ||
         !isfinite(edit->dx) || !isfinite(edit->dy) ||
         !isfinite(edit->point_size) || edit->point_size < 0 || edit->point_size > 144 ||
@@ -155,6 +175,11 @@ QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const 
     if (!o || !text_matrix(o,&m) || !bounds(o,&old)) goto done;
     t=FPDFText_LoadPage(p);
     if (!t || !(before=read_text(o,t,&original_len))) goto done;
+    if (edit->replace_guide) {
+        int prefix = writing_guide_prefix(before, original_len);
+        if (prefix < 0 || authored_len <= (size_t)prefix ||
+            memcmp(before, edit->text, (size_t)prefix * sizeof(*before)) != 0) goto done;
+    }
     FPDF_FONT font = FPDFTextObj_GetFont(o);
     int embedded = font && FPDFFont_GetIsEmbedded(font) == 1;
     FPDF_PAGEOBJECT fragments[32] = { o };
@@ -186,6 +211,31 @@ QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const 
         for (int j=span-1; j>=0; --j) {
             if (!FPDFPage_RemoveObject(p,fragments[j])) goto done;
             FPDFPageObj_Destroy(fragments[j]);
+        }
+    } else if (edit->replace_guide) {
+        float size = 0;
+        unsigned r, g, b, a;
+        char family[128] = {0};
+        if (!FPDFTextObj_GetFontSize(o, &size) ||
+            !FPDFPageObj_GetFillColor(o, &r, &g, &b, &a)) goto done;
+        if (font) FPDFFont_GetBaseFontName(font, family, sizeof(family));
+        family[sizeof(family)-1] = 0;
+        const char *standard = strstr(family, "Times") ? "Times-Roman" :
+                               strstr(family, "Courier") ? "Courier" : "Helvetica";
+        FPDF_PAGEOBJECT replacement = FPDFPageObj_NewTextObj(d, standard, edit->point_size > 0 ? edit->point_size : size);
+        if (!replacement) goto done;
+        if (!FPDFText_SetText(replacement, edit->text) ||
+            !FPDFPageObj_SetFillColor(replacement, r, g, b, a) ||
+            !FPDFPageObj_SetMatrix(replacement, &m) || !bounds(replacement, &changed)) {
+            FPDFPageObj_Destroy(replacement); goto done;
+        }
+        if (changed.right > old.right + .5f || clashes(p, o, edit->index, 1, old, changed)) {
+            FPDFPageObj_Destroy(replacement); result = QRPDF_COLLISION; goto done;
+        }
+        if (!FPDFPage_RemoveObject(p, o)) { FPDFPageObj_Destroy(replacement); goto done; }
+        FPDFPageObj_Destroy(o);
+        if (!FPDFPage_InsertObjectAtIndex(p, replacement, (size_t)edit->index)) {
+            FPDFPageObj_Destroy(replacement); goto done;
         }
     } else {
         if (edit->replace && !FPDFText_SetText(o,edit->text)) {
@@ -222,7 +272,7 @@ QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const 
         const uint16_t *expected=edit->replace?edit->text:before;
         size_t target_len=edit->replace?authored_len:original_len;
         if (!after || actual_len!=target_len || memcmp(after,expected,target_len*sizeof(*after))!=0) {
-            if (edit->replace && embedded) result=QRPDF_FONT_LIMIT;
+            if (edit->replace && (embedded || edit->replace_guide)) result=QRPDF_FONT_LIMIT;
             goto done;
         }
         QRPDFBounds check_bounds;

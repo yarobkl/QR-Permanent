@@ -723,6 +723,37 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
+    func testFillPrintedGuideKeepsOriginalLabelAndNeighbor() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-guide-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let blocks = app.buttons["original-pdf-blocks"]
+        XCTAssertTrue(blocks.waitForExistence(timeout: 10))
+        blocks.tap()
+        let line = app.buttons["original-pdf-guide-0"]
+        XCTAssertTrue(line.waitForExistence(timeout: 6))
+        line.tap()
+        let input = app.descendants(matching: .any)["original-pdf-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        input.tap()
+        input.typeText("Camille")
+        app.buttons["Valider"].tap()
+        XCTAssertTrue(blocks.waitForExistence(timeout: 6))
+        blocks.tap()
+        XCTAssertTrue(app.buttons[": Camille"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["Prénom"].exists)
+        XCTAssertTrue(app.buttons["Voisin"].exists)
+        XCTAssertFalse(line.exists)
+        app.navigationBars["Blocs de texte"].buttons["Fermer"].tap()
+        app.buttons["original-pdf-options"].tap()
+        app.buttons["Enregistrer ou partager"].tap()
+        XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
+    }
+
     func testRejectedEditKeepsDraftAndOriginalPDF() {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
