@@ -1,7 +1,7 @@
 name: Studio PDF 2.0 iPhone proof
 on:
   push:
-    branches: [feature/studio-pdf-2, feature/studio-pdf-original-editing, feature/yaro-ia-document-assistant]
+    branches: [feature/studio-pdf-2, feature/studio-pdf-original-editing, feature/yaro-ia-document-assistant, fix/studio-pdf-form-reliability]
   workflow_dispatch:
 permissions:
   contents: read
