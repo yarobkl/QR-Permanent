@@ -189,13 +189,17 @@ struct CreateView: View {
         }
     }
 
-    private var generatedImage: UIImage? {
+    private var generatedImage: UIImage? { generateImage(size: 540) }
+
+    private func generateImage(size: CGFloat) -> UIImage? {
         guard isValid else { return nil }
-        return try? QRCodeGenerator().makeImage(payload: payload, foregroundColor: UIColor(foregroundColor), symbolName: selectedSymbol)
+        return try? QRCodeGenerator().makeImage(payload: payload, foregroundColor: UIColor(foregroundColor),
+                                                symbolName: selectedSymbol, size: size)
     }
 
     private func save() {
-        guard let generatedImage, let imageData = generatedImage.pngData() else { return }
+        // The stored and shared QR remains full resolution.
+        guard let imageData = generateImage(size: 1200)?.pngData() else { return }
         let fallbackTitle: String
         switch selectedType {
         case .link: fallbackTitle = AppLanguage.text("Nouveau lien", locale: locale)

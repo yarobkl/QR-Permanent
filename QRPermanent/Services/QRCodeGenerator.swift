@@ -8,7 +8,8 @@ enum QRCodeGeneratorError: Error {
 }
 
 struct QRCodeGenerator {
-    private let context = CIContext()
+    // Reuse the renderer across keystrokes instead of creating a Core Image context per preview.
+    private static let context = CIContext()
 
     func makeImage(
         payload: String,
@@ -37,7 +38,7 @@ struct QRCodeGenerator {
         colorFilter.color1 = CIColor(color: backgroundColor)
 
         guard let coloredOutput = colorFilter.outputImage,
-              let cgImage = context.createCGImage(coloredOutput, from: coloredOutput.extent) else {
+              let cgImage = Self.context.createCGImage(coloredOutput, from: coloredOutput.extent) else {
             throw QRCodeGeneratorError.generationFailed
         }
         let image = UIImage(cgImage: cgImage)

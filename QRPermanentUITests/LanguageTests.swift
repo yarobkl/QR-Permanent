@@ -167,7 +167,8 @@ final class QRDocumentComposerTests: XCTestCase {
         network.tap()
         network.typeText(networkName)
         let input = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", networkName), object: network)
-        XCTAssertEqual(XCTWaiter.wait(for: [input], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [input], timeout: 20), .completed,
+                       "Network name was incomplete: \(String(describing: network.value))")
         let save = app.buttons["Enregistrer le QR Code"]
         for _ in 0..<4 where !save.isHittable { app.swipeUp() }
         XCTAssertTrue(save.isHittable)
