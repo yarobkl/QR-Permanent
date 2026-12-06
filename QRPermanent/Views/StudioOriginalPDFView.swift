@@ -123,9 +123,16 @@ struct StudioOriginalPDFView: View {
                             Text(blocks.isEmpty ? "Aucun bloc de texte éditable sur cette page." : "Touchez un bloc pour le sélectionner. Touchez-le à nouveau pour modifier son texte.")
                                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(10)
                         }
-                        if export != nil {
-                            Label("Copie créée", systemImage: "checkmark.circle")
-                                .font(.footnote).accessibilityIdentifier("original-pdf-exported")
+                        if let export {
+                            VStack(spacing: 8) {
+                                Label("PDF prêt", systemImage: "checkmark.circle")
+                                    .font(.footnote).accessibilityIdentifier("original-pdf-exported")
+                                HStack {
+                                    StudioLibrarySaveButton(urls: [export], compact: true)
+                                    Spacer()
+                                    ShareLink(item: export) { Label("Partager", systemImage: "square.and.arrow.up") }
+                                }
+                            }.padding(12)
                         }
                         HStack(spacing: 18) {
                             Button("Page précédente", systemImage: "chevron.left") { go(page - 1) }.labelStyle(.iconOnly).disabled(page == 0)
@@ -158,8 +165,8 @@ struct StudioOriginalPDFView: View {
                         Menu {
                             Button("Annuler", systemImage: "arrow.uturn.backward") { travel(back: true) }.disabled(undo.isEmpty)
                             Button("Rétablir", systemImage: "arrow.uturn.forward") { travel(back: false) }.disabled(redo.isEmpty)
-                            Button("Créer une copie", systemImage: "square.and.arrow.down") { save() }.disabled(bytes == initial)
-                            if let export { ShareLink(item: export) { Label("Partager la copie", systemImage: "square.and.arrow.up") } }
+                            Button("Enregistrer ou partager", systemImage: "square.and.arrow.up") { save() }.disabled(bytes == initial)
+                            if let export { ShareLink(item: export) { Label("Partager", systemImage: "square.and.arrow.up") } }
                         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Options de modification") }
                             .accessibilityIdentifier("original-pdf-options")
                     }

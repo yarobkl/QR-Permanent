@@ -36,7 +36,7 @@ final class YaroCameraGuidanceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Adresse postale · Page 1"].waitForExistence(timeout: 15), app.debugDescription)
         app.buttons["studio-yaro-skip"].tap()
         XCTAssertTrue(guide.waitForExistence(timeout: 10))
-        let copy = app.buttons["Créer une copie"]
+        let copy = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
@@ -60,7 +60,7 @@ final class YaroCameraGuidanceTests: XCTestCase {
         let confirm = app.buttons["studio-form-manual-confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
-        let copy = app.buttons["Créer une copie"]
+        let copy = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
@@ -296,7 +296,7 @@ final class PDFFormTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(redo.isEnabled)
         redo.tap()
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
@@ -335,7 +335,7 @@ final class PDFFormTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(redo.isEnabled)
         redo.tap()
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12),
@@ -380,10 +380,20 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         XCTAssertEqual(input.value as? String, "Business Development")
         app.navigationBars["Modifier le champ"].buttons["Annuler"].tap()
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
+        let share = app.buttons["studio-reader-share-menu"]
+        XCTAssertTrue(share.waitForExistence(timeout: 8))
+        share.tap()
+        let export = app.buttons["studio-export-images"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8))
+        export.tap()
+        let page = app.buttons["Page-1.jpg"]
+        XCTAssertTrue(page.waitForExistence(timeout: 20), app.debugDescription)
+        page.tap()
+        XCTAssertTrue(app.images["studio-exported-image-preview"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
     func testFillSignDateAndReopenPDFCopy() {
@@ -423,7 +433,7 @@ final class PDFFormTests: XCTestCase {
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.68)).tap()
         capture("13-Signature-sur-le-PDF")
 
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
         let ready = app.navigationBars["PDF modifié"].waitForExistence(timeout: 12)
@@ -471,7 +481,7 @@ final class StudioPDFMultipageTests: XCTestCase {
         XCTAssertTrue(fill.waitForExistence(timeout: 12))
         fill.tap()
 
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 12))
         XCTAssertFalse(create.isEnabled, "An untouched fixture must not be reported as a modified copy")
         let signature = app.buttons["Signature"].firstMatch
@@ -577,7 +587,7 @@ final class StudioOriginalPDFTests: XCTestCase {
         let options = app.buttons["original-pdf-options"]
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         options.tap()
-        app.buttons["Créer une copie"].tap()
+        app.buttons["Enregistrer ou partager"].tap()
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
@@ -813,7 +823,7 @@ final class YaroParcoursTests: XCTestCase {
         }
         capture("\(tag)-2-propositions")
         apply.tap()
-        let create = app.buttons["Créer une copie"]
+        let create = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(create.waitForExistence(timeout: 12))
         capture("\(tag)-3-applique")
         create.tap()

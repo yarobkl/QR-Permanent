@@ -494,7 +494,6 @@ private struct PDFStudioView: View {
         Section("Conversion et reconnaissance") {
             Button { advancedTool = .ocr } label: { tool("Extraire le texte", "OCR local", "text.viewfinder") }
             Button { advancedTool = .imagesToPDF } label: { tool("Images vers PDF", "JPG, PNG, HEIC", "photo.on.rectangle") }
-            Button { advancedTool = .pdfToImages } label: { tool("PDF vers images", "Pages en JPEG", "photo") }
         }
     }
 
@@ -761,6 +760,7 @@ private struct StudioPDFReader: View {
     @State private var fillCopy: StudioOpenedPDF?
     @State private var guidanceOffered = false
     @State private var editedCopy: StudioOpenedPDF?
+    @State private var imageExport: StudioOpenedPDF?
     let file: StudioOpenedPDF
 
     @State private var additionalCopies: [URL] = []
@@ -795,6 +795,14 @@ private struct StudioPDFReader: View {
                 }
                 if currentURL.pathExtension.lowercased() == "pdf" {
                     StudioReadOnlyPDFView(url: currentURL)
+                } else if ["jpg", "jpeg", "png"].contains(currentURL.pathExtension.lowercased()),
+                          let image = UIImage(contentsOfFile: currentURL.path) {
+                    Image(uiImage: image)
+                        .resizable().scaledToFit()
+                        .accessibilityLabel(Text(verbatim: currentURL.lastPathComponent))
+                        .accessibilityIdentifier("studio-exported-image-preview")
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     StudioQuickLookView(url: currentURL)
                 }
@@ -823,13 +831,29 @@ private struct StudioPDFReader: View {
             .sheet(item: $pageRewrite, onDismiss: switchToEditedCopy) { editing in
                 StudioPDFPageRewriteView(file: editing) { editedCopy = $0 }
             }
+            .sheet(item: $imageExport) { selected in
+                StudioConversionView(mode: .pdfToImages, initialURL: selected.url)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Fermer") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: currentURL) {
-                        Label("Partager le fichier", systemImage: "square.and.arrow.up")
+                    if currentURL.pathExtension.lowercased() == "pdf" {
+                        Menu("Partager", systemImage: "square.and.arrow.up") {
+                            ShareLink(item: currentURL) {
+                                Label("Partager le fichier", systemImage: "doc")
+                            }
+                            Button("Exporter en images", systemImage: "photo.on.rectangle") {
+                                imageExport = StudioOpenedPDF(url: currentURL, title: file.title)
+                            }
+                            .accessibilityIdentifier("studio-export-images")
+                        }
+                        .accessibilityIdentifier("studio-reader-share-menu")
+                    } else {
+                        ShareLink(item: currentURL) {
+                            Label("Partager", systemImage: "square.and.arrow.up")
+                        }
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -850,7 +874,7 @@ private struct StudioPDFReader: View {
                         }
                         Spacer()
                     }
-                    StudioLibrarySaveButton(urls: [currentURL])
+                    StudioLibrarySaveButton(urls: [currentURL], compact: true)
                     if files.count > 1 {
                         Spacer()
                         ShareLink(items: files) { Text("Tout partager") }
@@ -1290,7 +1314,7 @@ private enum StudioTool: String, Identifiable, Sendable {
         switch self {
         case .ocr: return "Extraire le texte"
         case .imagesToPDF: return "Images vers PDF"
-        case .pdfToImages: return "PDF vers images"
+        case .pdfToImages: return "Exporter en images"
         case .wordToPDF: return "Word vers PDF"
         case .pdfToWord: return "PDF vers Word"
         }
@@ -1301,6 +1325,8 @@ private struct StudioConversionView: View {
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     let mode: StudioTool
+    var initialURL: URL? = nil
+    @State private var started = false
     @State private var importing = false
     @State private var busy = false
     @State private var error: String?
@@ -1317,7 +1343,9 @@ private struct StudioConversionView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Button("Choisir les fichiers", systemImage: "folder") { importing = true }.disabled(busy)
+                if initialURL == nil {
+                    Button("Choisir les fichiers", systemImage: "folder") { importing = true }.disabled(busy)
+                }
                 if let sourceName { LabeledContent("Original", value: sourceName) }
                 if busy { ProgressView("Traitement local…") }
                 if !text.isEmpty {
@@ -1342,31 +1370,14 @@ private struct StudioConversionView: View {
             .navigationTitle(mode.title)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() }.disabled(busy) } }
             .fileImporter(isPresented: $importing, allowedContentTypes: mode == .wordToPDF ? [UTType(filenameExtension: "docx") ?? .data] : mode == .imagesToPDF ? [.image] : mode == .ocr ? [.pdf, .image] : [.pdf], allowsMultipleSelection: mode == .imagesToPDF) { response in
-                do {
-                    let urls = try response.get()
-                    guard let first = urls.first, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
-                    let inputLabel = urls.count == 1 ? first.lastPathComponent : AppLanguage.format("%lld fichiers", locale: locale, Int64(urls.count))
-                    sourceName = inputLabel
-                    let operation = mode
-                    busy = true
-                    outputs = []
-                    text = ""
-                    Task {
-                        defer { busy = false }
-                        do {
-                            let outcome = try await Task.detached(priority: .userInitiated) {
-                                try StudioConversionEngine.process(urls, mode: operation)
-                            }.value
-                            text = outcome.text
-                            outputs = outcome.urls
-                            if let firstOutput = outcome.urls.first {
-                                convertedPreview = StudioOpenedPDF(url: firstOutput, title: firstOutput.lastPathComponent,
-                                                                   detail: AppLanguage.format("Original : %@", locale: locale, inputLabel),
-                                                                   others: Array(outcome.urls.dropFirst()))
-                            }
-                        } catch { self.error = studioError(error, locale: locale) }
-                    }
-                } catch { self.error = studioError(error, locale: locale) }
+                do { try convert(response.get()) }
+                catch { self.error = studioError(error, locale: locale) }
+            }
+            .task {
+                guard let initialURL, !started else { return }
+                started = true
+                do { try convert([initialURL]) }
+                catch { self.error = studioError(error, locale: locale) }
             }
             .sheet(item: $convertedPreview) { StudioPDFReader(file: $0) }
             .alert("Traitement impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -1374,6 +1385,31 @@ private struct StudioConversionView: View {
             } message: { Text(error ?? "") }
         }
         .interactiveDismissDisabled(busy)
+    }
+
+    private func convert(_ urls: [URL]) throws {
+        guard !busy, let first = urls.first, urls.count <= 30 else { throw CocoaError(.fileReadTooLarge) }
+        let inputLabel = urls.count == 1 ? first.lastPathComponent : AppLanguage.format("%lld fichiers", locale: locale, Int64(urls.count))
+        sourceName = inputLabel
+        let operation = mode
+        busy = true
+        outputs = []
+        text = ""
+        Task {
+            defer { busy = false }
+            do {
+                let outcome = try await Task.detached(priority: .userInitiated) {
+                    try StudioConversionEngine.process(urls, mode: operation)
+                }.value
+                text = outcome.text
+                outputs = outcome.urls
+                if operation != .pdfToImages, let firstOutput = outcome.urls.first {
+                    convertedPreview = StudioOpenedPDF(url: firstOutput, title: firstOutput.lastPathComponent,
+                                                       detail: AppLanguage.format("Original : %@", locale: locale, inputLabel),
+                                                       others: Array(outcome.urls.dropFirst()))
+                }
+            } catch { self.error = studioError(error, locale: locale) }
+        }
     }
 }
 
@@ -1414,6 +1450,34 @@ private enum StudioConversionEngine {
         guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let scale = min(3, 2400 / max(bounds.width, bounds.height))
         return page.thumbnail(of: CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale)), for: .mediaBox)
+    }
+    static func pageJPEG(_ page: PDFPage) throws -> Data {
+        let bounds = page.bounds(for: .cropBox)
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let scale = min(3, 2400 / max(bounds.width, bounds.height))
+        let preview = page.thumbnail(of: CGSize(width: max(1, bounds.width * scale),
+                                                height: max(1, bounds.height * scale)), for: .cropBox)
+        guard preview.size.width.isFinite, preview.size.height.isFinite,
+              preview.size.width > 0, preview.size.height > 0 else { throw CocoaError(.fileWriteUnknown) }
+        let outputScale = min(1, 2400 / max(preview.size.width, preview.size.height))
+        let size = CGSize(width: max(1, (preview.size.width * outputScale).rounded()),
+                          height: max(1, (preview.size.height * outputScale).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.9) { context in
+            context.cgContext.setFillColor(UIColor.white.cgColor)
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+            preview.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == Int(size.width), image.height == Int(size.height) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return data
     }
     static func recognize(_ image: UIImage) throws -> String {
         guard let cg = image.cgImage else { throw CocoaError(.fileReadCorruptFile) }
@@ -1487,14 +1551,19 @@ private enum StudioConversionEngine {
         case .pdfToImages:
             let document = try pdf(first)
             var urls: [URL] = []
-            for index in 0..<document.pageCount {
-                try Task.checkCancellation()
-                try autoreleasepool {
-                    guard let page = document.page(at: index), let data = try thumbnail(page).jpegData(compressionQuality: 0.9) else { throw CocoaError(.fileWriteUnknown) }
-                    urls.append(try export(data, ext: "jpg", name: "Page-\(index + 1)"))
+            do {
+                for index in 0..<document.pageCount {
+                    try Task.checkCancellation()
+                    try autoreleasepool {
+                        guard let page = document.page(at: index) else { throw CocoaError(.fileReadCorruptFile) }
+                        urls.append(try export(try pageJPEG(page), ext: "jpg", name: "Page-\(index + 1)"))
+                    }
                 }
+                return ("", urls)
+            } catch {
+                for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                throw error
             }
-            return ("", urls)
         }
     }
 }
@@ -2148,8 +2217,7 @@ private struct StudioSignatureView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if document != nil {
-                    Button(fillMode ? LocalizedStringKey("Créer une copie") : "Créer une copie signée",
-                           systemImage: "checkmark.seal", action: exportSignedCopy)
+                    Button("Enregistrer ou partager", systemImage: "square.and.arrow.up", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
                         .disabled(!workspaceChanged || manualTextEditing)
                         .frame(maxWidth: .infinity)
@@ -4374,9 +4442,10 @@ private enum StudioLibrary {
     }
 }
 
-private struct StudioLibrarySaveButton: View {
+struct StudioLibrarySaveButton: View {
     @Environment(\.locale) private var locale
     let urls: [URL]
+    var compact = false
     @State private var busy = false
     @State private var message: String?
     var body: some View {
@@ -4397,7 +4466,7 @@ private struct StudioLibrarySaveButton: View {
                 message = AppLanguage.format("%lld document(s) enregistré(s).", locale: locale, Int64(outcome.0)) + (outcome.1 > 0 ? " " + AppLanguage.format("%lld échec(s).", locale: locale, Int64(outcome.1)) : "")
             }
         } label: {
-            Label(LocalizedStringKey(busy ? "Enregistrement…" : "Ajouter à Mes documents"), systemImage: "folder.badge.plus")
+            Label(LocalizedStringKey(busy ? "Enregistrement…" : compact ? "Enregistrer" : "Ajouter à Mes documents"), systemImage: "folder.badge.plus")
         }
         .disabled(busy)
         .alert("Bibliothèque", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
