@@ -659,6 +659,12 @@ final class StudioOriginalPDFTests: XCTestCase {
         let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: clear)
         XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 8), .completed, "Vider le champ must clear the existing word")
         input.tap()
+        let visiblyEmpty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let value = input.value as? String
+            return value == nil || value == "" || value == "Texte"
+        }, object: input)
+        XCTAssertEqual(XCTWaiter.wait(for: [visiblyEmpty], timeout: 8), .completed,
+                       "The native input must still be empty after refocus")
         let replacement = "Residant"
         input.typeText(replacement)
         // The keyboard may still be delivering events when XCUI's first

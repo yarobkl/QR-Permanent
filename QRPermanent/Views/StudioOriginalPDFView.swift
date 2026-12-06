@@ -109,7 +109,6 @@ struct StudioOriginalPDFView: View {
     @State private var editing: OriginalPDFRow?
     @State private var draft = ""
     @State private var draftEditorGeneration = UUID()
-    @FocusState private var draftEditorFocused: Bool
     @State private var draftFailure: String?
     @State private var size = 12.0
     @State private var alignment = 0
@@ -248,19 +247,14 @@ struct StudioOriginalPDFView: View {
                 NavigationStack {
                     Form {
                         Section(block.guidePrefix != nil ? String(localized: "Ligne à remplir") : String(localized: "Texte original")) {
-                            TextField("Texte", text: $draft, axis: .vertical)
-                                .lineLimit(4...9).textInputAutocapitalization(.never)
-                                .autocorrectionDisabled(true)
-                                .focused($draftEditorFocused)
-                                .id(draftEditorGeneration)
-                                .accessibilityIdentifier("original-pdf-input")
+                            StudioOriginalDraftInput(text: $draft, generation: draftEditorGeneration)
+                                .frame(minHeight: 44)
                             Button("Vider le champ") {
-                                draftEditorFocused = false
                                 draft = ""
                                 draftEditorGeneration = UUID()
                             }
-                                .disabled(draft.isEmpty)
-                                .accessibilityIdentifier("original-pdf-clear-input")
+                            .disabled(draft.isEmpty)
+                            .accessibilityIdentifier("original-pdf-clear-input")
                             if let draftFailure {
                                 Label(draftFailure, systemImage: "exclamationmark.circle")
                                     .font(.footnote).foregroundStyle(.red)
@@ -559,6 +553,59 @@ struct StudioOriginalPDFView: View {
         default: message = "Impossible de lire ce PDF dans le mode d’édition."
         }
         if inDraft { draftFailure = message } else { failure = message }
+    }
+}
+
+// The original PDF editor only accepts a single line. Keep the native
+// input synchronized even when a programmatic clear happens during editing.
+private struct StudioOriginalDraftInput: UIViewRepresentable {
+    @Binding var text: String
+    let generation: UUID
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.text = text
+        field.placeholder = String(localized: "Texte")
+        field.accessibilityLabel = field.placeholder
+        field.accessibilityIdentifier = "original-pdf-input"
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.editingChanged(_:)), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        let resetting = context.coordinator.parent.generation != generation
+        context.coordinator.parent = self
+        if resetting {
+            // End any marked/composing input before writing the new value.
+            context.coordinator.isResetting = true
+            defer { context.coordinator.isResetting = false }
+            field.unmarkText()
+            field.text = text
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        } else if field.markedTextRange == nil && field.text != text {
+            field.text = text
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: StudioOriginalDraftInput
+        var isResetting = false
+        init(_ parent: StudioOriginalDraftInput) { self.parent = parent }
+
+        @objc func editingChanged(_ field: UITextField) {
+            guard !isResetting, field.markedTextRange == nil else { return }
+            let value = field.text ?? ""
+            if parent.text != value { parent.text = value }
+        }
     }
 }
 
