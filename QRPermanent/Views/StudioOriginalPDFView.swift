@@ -8,6 +8,46 @@ private struct OriginalPDFBlock: Identifiable {
     let box: CGRect
     let size: Float
     let text: String
+
+    // Printed writing guides are not values or editable text fields.
+    var isWritingGuide: Bool {
+        !text.isEmpty && text.allSatisfy { $0.isWhitespace || ":：._…·•-–—".contains($0) }
+    }
+
+    var listText: String {
+        let cleaned = text.replacingOccurrences(
+            of: #"(?:\s*[:：])?\s*[._…·•]{3,}(?:[ \t]+[._…·•]{2,})*\s*$"#,
+            with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? text : cleaned
+    }
+}
+
+// Group fragments for display only. Preserve the actual PDF object IDs.
+private struct OriginalPDFRow: Identifiable {
+    var parts: [OriginalPDFBlock]
+    var id: Int { parts[0].id }
+    var title: String { parts.map(\.listText).joined() }
+
+    static func make(_ blocks: [OriginalPDFBlock]) -> [Self] {
+        var rows: [Self] = []
+        for block in blocks where !block.isWritingGuide {
+            if let previous = rows.last?.parts.last,
+               let a = previous.listText.last, let b = block.listText.first,
+               a.isLetter, b.isLetter,
+               previous.box.width > 0, block.box.width > 0,
+               previous.box.height > 0, block.box.height > 0,
+               abs(previous.size - block.size) <= 0.5,
+               abs(previous.box.midY - block.box.midY) <= max(1, min(previous.box.height, block.box.height) * 0.2),
+               block.box.minX >= previous.box.minX,
+               abs(block.box.minX - previous.box.maxX) <= max(0.7, CGFloat(previous.size) * 0.13) {
+                rows[rows.count - 1].parts.append(block)
+            } else {
+                rows.append(Self(parts: [block]))
+            }
+        }
+        return rows
+    }
 }
 
 private final class OriginalPDFScan {
@@ -213,13 +253,23 @@ struct StudioOriginalPDFView: View {
                 if let selection { startEditing(selection) }
             }) {
                 NavigationStack {
-                    List(blocks) { block in
-                        Button {
-                            selection = block
-                            showBlocks = false
-                        } label: {
-                            Text(block.text).lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    List {
+                        Section {
+                            ForEach(OriginalPDFRow.make(blocks)) { row in
+                                if row.parts.count == 1, let block = row.parts.first {
+                                    blockButton(block, title: row.title)
+                                } else {
+                                    DisclosureGroup {
+                                        ForEach(row.parts) { block in
+                                            blockButton(block, title: block.listText)
+                                        }
+                                    } label: {
+                                        Text(verbatim: row.title)
+                                    }
+                                }
+                            }
+                        } footer: {
+                            Text("Les pointillés ne sont pas des champs éditables. Les fragments voisins sont regroupés pour faciliter la lecture, mais restent des objets PDF distincts. Pour saisir des réponses, utilisez Remplir et signer.")
                         }
                     }
                     .navigationTitle("Blocs de texte")
@@ -255,7 +305,7 @@ struct StudioOriginalPDFView: View {
     // An editable reference PDF using a standard, non-subset font.
     // UIKit's PDF renderer can emit subset-encoded fonts with different editability.
     private static func editableTestPDF() -> Data {
-        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\n"
+        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\nBT /F1 12 Tf 72 150 Td (: ....................) Tj ET\n"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -300,10 +350,20 @@ struct StudioOriginalPDFView: View {
         scan()
     }
 
+    private func blockButton(_ block: OriginalPDFBlock, title: String) -> some View {
+        Button {
+            selection = block
+            showBlocks = false
+        } label: {
+            Text(verbatim: title).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func scan() {
         guard let bytes else { return }
         let (code, found) = OriginalPDFScan.read(bytes, page: page)
-        blocks = found
+        blocks = found.filter { !$0.isWritingGuide }
         selection = nil
         if code != 0 { showFailure(code) }
     }
