@@ -108,6 +108,8 @@ struct StudioOriginalPDFView: View {
     @State private var selection: OriginalPDFRow?
     @State private var editing: OriginalPDFRow?
     @State private var draft = ""
+    @State private var draftEditorGeneration = UUID()
+    @FocusState private var draftEditorFocused: Bool
     @State private var draftFailure: String?
     @State private var size = 12.0
     @State private var alignment = 0
@@ -249,8 +251,14 @@ struct StudioOriginalPDFView: View {
                             TextField("Texte", text: $draft, axis: .vertical)
                                 .lineLimit(4...9).textInputAutocapitalization(.never)
                                 .autocorrectionDisabled(true)
+                                .focused($draftEditorFocused)
+                                .id(draftEditorGeneration)
                                 .accessibilityIdentifier("original-pdf-input")
-                            Button("Vider le champ") { draft = "" }
+                            Button("Vider le champ") {
+                                draftEditorFocused = false
+                                draft = ""
+                                draftEditorGeneration = UUID()
+                            }
                                 .disabled(draft.isEmpty)
                                 .accessibilityIdentifier("original-pdf-clear-input")
                             if let draftFailure {

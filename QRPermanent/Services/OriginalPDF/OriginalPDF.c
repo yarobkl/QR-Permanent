@@ -81,6 +81,31 @@ static uint16_t *read_text(FPDF_PAGEOBJECT o, FPDF_TEXTPAGE t, size_t *units) {
     *units = bytes/2 - 1;
     return buf;
 }
+// The page text API can append a synthetic word separator to an object
+// when another text object follows on the same line. Verify the authored
+// characters by object identity, not by accepting arbitrary extra whitespace.
+static int matches_authored_text(FPDF_TEXTPAGE page, FPDF_PAGEOBJECT object,
+                                 const uint16_t *expected, size_t count) {
+    int total = FPDFText_CountChars(page);
+    if (total < 1 || total > 200000) return 0;
+    size_t i = 0;
+    for (int j = 0; j < total; ++j) {
+        if (FPDFText_GetTextObject(page, j) != object) continue;
+        int generated = FPDFText_IsGenerated(page, j);
+        if (generated == 1) continue;
+        if (generated != 0 || i >= count) return 0;
+        unsigned cp = FPDFText_GetUnicode(page, j);
+        if (cp <= 0xffffu) {
+            if (expected[i++] != cp) return 0;
+        } else {
+            if (cp > 0x10ffffu || i + 1 >= count) return 0;
+            cp -= 0x10000u;
+            if (expected[i++] != 0xd800u + (cp >> 10) ||
+                expected[i++] != 0xdc00u + (cp & 0x3ffu)) return 0;
+        }
+    }
+    return i == count;
+}
 static float overlap(QRPDFBounds a, QRPDFBounds b) {
     float x = fminf(a.right,b.right)-fmaxf(a.left,b.left);
     float y = fminf(a.top,b.top)-fmaxf(a.bottom,b.bottom);
@@ -271,7 +296,8 @@ QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const 
         after=read_text(actual,check_text,&actual_len);
         const uint16_t *expected=edit->replace?edit->text:before;
         size_t target_len=edit->replace?authored_len:original_len;
-        if (!after || actual_len!=target_len || memcmp(after,expected,target_len*sizeof(*after))!=0) {
+        int exact = after && actual_len == target_len && memcmp(after, expected, target_len * sizeof(*after)) == 0;
+        if (!exact && !(edit->replace_guide && matches_authored_text(check_text, actual, expected, target_len))) {
             if (edit->replace && (embedded || edit->replace_guide)) result=QRPDF_FONT_LIMIT;
             goto done;
         }

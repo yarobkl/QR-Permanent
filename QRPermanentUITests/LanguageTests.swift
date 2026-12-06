@@ -654,7 +654,10 @@ final class StudioOriginalPDFTests: XCTestCase {
         let input = app.descendants(matching: .any)["original-pdf-input"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         XCTAssertEqual(input.value as? String, "Demeurant")
-        app.buttons["original-pdf-clear-input"].tap()
+        let clear = app.buttons["original-pdf-clear-input"]
+        clear.tap()
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: clear)
+        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 8), .completed, "Vider le champ must clear the existing word")
         input.tap()
         let replacement = "Residant"
         input.typeText(replacement)
