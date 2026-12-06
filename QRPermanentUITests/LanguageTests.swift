@@ -469,9 +469,10 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(app.images["studio-exported-image-preview"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
-    func testFillSignDateAndReopenPDFCopy() {
+    func testOnlyThreeManualToolsAndReopenPDFCopy() {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
                                "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-pdf-gallery"]
         app.launch()
         let studio = app.tabBars.buttons["Studio PDF"]
@@ -479,24 +480,30 @@ final class PDFFormTests: XCTestCase {
         studio.tap()
         let fill = app.buttons["studio-fill-sign"]
         XCTAssertTrue(fill.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["studio-edit-original"].exists)
         fill.tap()
-        let fields = app.buttons["studio-form-field-menu"]
-        XCTAssertTrue(fields.waitForExistence(timeout: 10))
-        fields.tap()
-        let field = app.buttons["Nom de démonstration"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.tap()
-        let value = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
-        XCTAssertTrue(value.waitForExistence(timeout: 10))
-        value.tap()
-        value.typeText("Camille Test")
-        capture("11-Saisie-formulaire")
-        app.buttons["Appliquer"].tap()
+        let text = app.buttons["Texte"].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Signature"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Date"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Champs PDF"].exists)
+        XCTAssertFalse(app.buttons["studio-form-field-menu"].exists)
+        XCTAssertFalse(app.buttons["studio-form-edit-original"].exists)
+        XCTAssertFalse(app.buttons["studio-yaro-toggle"].exists)
+        capture("11-Trois-outils-manuels")
 
-        app.buttons["Date"].firstMatch.tap()
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.47, dy: 0.58)).tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.37)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        input.typeText("Camille Test")
+        let done = app.buttons["studio-form-manual-done"].firstMatch
+        if done.isHittable { done.tap() }
+        else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
+        XCTAssertTrue(app.buttons["Date"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["Date"].firstMatch.tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.47, dy: 0.60)).tap()
         capture("12-Date-sur-le-PDF")
 
         app.buttons["Signature"].firstMatch.tap()
@@ -511,7 +518,11 @@ final class PDFFormTests: XCTestCase {
         create.tap()
         let ready = app.navigationBars["PDF modifié"].waitForExistence(timeout: 12)
         capture(ready ? "14-Copie-PDF-verifiee" : "14-Controle-PDF")
-        XCTAssertTrue(ready, "The preview opens only after the actual PDF is reopened with the field, date and signature. UI: \(app.debugDescription)")
+        XCTAssertTrue(ready, "The preview opens only after the actual PDF is reopened with the manual text, date, and signature, while preserving the original field. UI: \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["studio-reader-fill-sign"].exists)
+        XCTAssertFalse(app.buttons["Modifier"].exists)
+        XCTAssertFalse(app.buttons["Modifier le PDF"].exists)
+        XCTAssertFalse(app.buttons["Réécrire le texte d’une page"].exists)
     }
 
     private func capture(_ name: String) {

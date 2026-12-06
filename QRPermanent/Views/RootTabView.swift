@@ -181,7 +181,9 @@ private struct PDFStudioView: View {
     @State private var advancedTool: StudioTool?
     @State private var signing = false
     @State private var fillingAndSigning = false
+#if DEBUG && targetEnvironment(simulator)
     @State private var editingOriginal = false
+#endif
     @State private var libraryOpen = false
     @State private var scanning = false
     @State private var merging = false
@@ -235,7 +237,9 @@ private struct PDFStudioView: View {
                 } message: { _ in
                     Text("Le fichier d’origine ne sera pas modifié.")
                 }
+                #if DEBUG && targetEnvironment(simulator)
                 .sheet(isPresented: $editingOriginal) { StudioOriginalPDFView() }
+                #endif
                 .sheet(item: $advancedTool) { mode in StudioConversionView(mode: mode) }
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
@@ -323,9 +327,9 @@ private struct PDFStudioView: View {
     private var pdfToolsSection: some View {
         Section("Outils PDF") {
             Button { fillingAndSigning = true } label: {
-                tool("Remplir et signer", "Modifier le texte, remplir et signer", "character.cursor.ibeam")
+                tool("Remplir et signer", "Texte, signature et date", "character.cursor.ibeam")
             }.accessibilityIdentifier("studio-fill-sign")
-            #if DEBUG
+            #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--qr-original-pdf-") }) {
                 Button { editingOriginal = true } label: {
                     tool("Modifier le PDF", "Modifier le texte original", "square.and.pencil")
@@ -909,9 +913,6 @@ private struct StudioPDFReader: View {
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var selectedIndex = 0
-    @State private var editor: StudioOpenedPDF?
-    @State private var pageRewrite: StudioOpenedPDF?
-    @State private var originalEdit: StudioOpenedPDF?
     @State private var fillCopy: StudioOpenedPDF?
     @State private var guidanceOffered = false
     @State private var editedCopy: StudioOpenedPDF?
@@ -964,9 +965,6 @@ private struct StudioPDFReader: View {
             }
             .navigationTitle(isEditedCopy ? AppLanguage.text("PDF modifié", locale: locale) : file.title)
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $editor, onDismiss: switchToEditedCopy) { editing in
-                StudioSignatureView(fillMode: true, startingPDF: editing.url, startWithText: true) { editedCopy = $0 }
-            }
             .sheet(item: $fillCopy, onDismiss: switchToEditedCopy) { editing in
                 StudioSignatureView(fillMode: true, startingPDF: editing.url) { editedCopy = $0 }
             }
@@ -974,17 +972,9 @@ private struct StudioPDFReader: View {
                 guard file.startGuidanceAfterScan, !guidanceOffered else { return }
                 do { try await Task.sleep(nanoseconds: 350_000_000) }
                 catch { return }
-                guard !Task.isCancelled, fillCopy == nil, editor == nil, originalEdit == nil else { return }
+                guard !Task.isCancelled, fillCopy == nil else { return }
                 guidanceOffered = true
                 fillCopy = file
-            }
-            .sheet(item: $originalEdit, onDismiss: switchToEditedCopy) { editing in
-                StudioOriginalPDFView(source: editing.url) { url in
-                    editedCopy = StudioOpenedPDF(url: url, title: editing.title)
-                }
-            }
-            .sheet(item: $pageRewrite, onDismiss: switchToEditedCopy) { editing in
-                StudioPDFPageRewriteView(file: editing) { editedCopy = $0 }
             }
             .sheet(item: $imageExport) { selected in
                 StudioConversionView(mode: .pdfToImages, initialURL: selected.url)
@@ -1013,20 +1003,10 @@ private struct StudioPDFReader: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if currentURL.pathExtension.lowercased() == "pdf" {
-                        Menu("Modifier", systemImage: "square.and.pencil") {
-                            Button("Remplir et signer", systemImage: "character.cursor.ibeam") {
-                                fillCopy = StudioOpenedPDF(url: currentURL, title: file.title)
-                            }
-                            Button("Modifier le PDF", systemImage: "square.and.pencil") {
-                                originalEdit = StudioOpenedPDF(url: currentURL, title: file.title)
-                            }
-                            Button("Annoter le PDF", systemImage: "text.bubble") {
-                                editor = StudioOpenedPDF(url: currentURL, title: file.title)
-                            }
-                            Button("Réécrire le texte d’une page", systemImage: "doc.text.viewfinder") {
-                                pageRewrite = StudioOpenedPDF(url: currentURL, title: file.title)
-                            }
+                        Button("Remplir et signer", systemImage: "character.cursor.ibeam") {
+                            fillCopy = StudioOpenedPDF(url: currentURL, title: file.title)
                         }
+                        .accessibilityIdentifier("studio-reader-fill-sign")
                         Spacer()
                     }
                     StudioLibrarySaveButton(urls: [currentURL], compact: true)
@@ -2620,8 +2600,6 @@ private struct StudioSignatureView: View {
 
     @State private var draft: StudioDrafts.Record?
     @State private var restoredText: StudioDraftText?
-    @State private var originalTextEdit: StudioOpenedPDF?
-    @State private var originalTextCandidate: Data?
     @State private var savedDraftText: StudioDraftText?
     @Environment(\.scenePhase) private var scenePhase
 
@@ -2659,7 +2637,11 @@ private struct StudioSignatureView: View {
         return false
         #endif
     }
-    @State private var tool: FillTool = .fields
+    // Keep the retired form tools reachable only by the explicit simulator QA fixtures.
+    private var availableFillTools: [FillTool] {
+        yaroBetaEnabled ? [.fields, .text, .signature, .date] : [.text, .signature, .date]
+    }
+    @State private var tool: FillTool = .text
     @State private var currentPage = 0
     @State private var pageJump: Int?
     @State private var showingPages = false
@@ -2865,6 +2847,7 @@ private struct StudioSignatureView: View {
             .onAppear {
                 let saved = try? StudioSignatureVault.load()
                 hasSavedSignature = saved != nil
+                if document == nil, yaroBetaEnabled && fillMode { tool = .fields }
                 #if DEBUG
                 if document == nil && fillMode && recent == nil
                     && ProcessInfo.processInfo.arguments.contains("--qr-resume-draft-fixture") {
@@ -2964,16 +2947,6 @@ private struct StudioSignatureView: View {
                         }
                     }
                 }
-            }
-            .sheet(item: $originalTextEdit, onDismiss: applyOriginalTextCandidate) { working in
-                StudioOriginalPDFView(source: working.url, onExport: { output in
-                    defer {
-                        try? FileManager.default.removeItem(at: working.url.deletingLastPathComponent())
-                        try? FileManager.default.removeItem(at: output.deletingLastPathComponent())
-                    }
-                    do { originalTextCandidate = try StudioConversionEngine.read(output, remaining: 50_000_000) }
-                    catch { self.error = studioError(error, locale: locale) }
-                }, startingPage: currentPage, returnToEditor: true)
             }
             .sheet(isPresented: $showingPages) {
                 if let document {
@@ -3167,20 +3140,16 @@ private struct StudioSignatureView: View {
                 }.buttonStyle(.borderless)
             }
             Picker("Outil", selection: $tool) {
-                ForEach(FillTool.allCases, id: \.self) { option in Text(option.title).tag(option) }
+                ForEach(availableFillTools, id: \.self) { option in Text(option.title).tag(option) }
             }.pickerStyle(.segmented)
             .onChange(of: tool) { _, selected in
                 if selected == .text || selected == .date || (selected == .signature && !drawing.strokes.isEmpty) {
                     if !yaroBetaEnabled { toolsExpanded = false }
                 }
             }
-            if fillMode {
-                Button("Modifier le texte existant", systemImage: "square.and.pencil", action: openOriginalTextEditor)
-                    .accessibilityIdentifier("studio-form-edit-original")
-            }
             switch tool {
             case .fields:
-                if let document {
+                if yaroBetaEnabled, let document {
                     let fields = fillableFields(in: document)
                     let regions = yaroFields.filter { $0.inferred }
                     if !fields.isEmpty || !regions.isEmpty {
@@ -3898,8 +3867,15 @@ private struct StudioSignatureView: View {
             currentPage = min(max(0, existing.page), imported.pageCount - 1)
             pageJump = currentPage
             workspaceChanged = existing.changed
-            savedDraftText = existing.text
-            restoredText = existing.text
+            // Preserve a legacy uncommitted widget value as a manual text draft.
+            // Any values already applied to the PDF stay untouched.
+            let priorText = existing.text.map { text in
+                guard !yaroBetaEnabled, text.isField == true else { return text }
+                return StudioDraftText(value: text.value, page: text.page, bounds: text.bounds,
+                                       annotationIndex: nil)
+            }
+            savedDraftText = priorText
+            restoredText = priorText
             recoverDraftAnnotations(existing, in: imported)
             persistDraftPosition()
         } else {
@@ -3921,15 +3897,15 @@ private struct StudioSignatureView: View {
         queuedGuide = nil
         guidedEntry = false
         skippedGuideIDs.removeAll()
-        if fillMode { scanYaro(imported, sourceData: data, keepingPanelOpen: true) }
+        if fillMode && yaroBetaEnabled { scanYaro(imported, sourceData: data, keepingPanelOpen: true) }
         drawing = PKDrawing()
         showingSignaturePad = false
-        tool = (startWithText || restoredText != nil) ? .text : (fillMode ? .fields : .signature)
+        tool = (startWithText || restoredText != nil || (fillMode && !yaroBetaEnabled)) ? .text : (fillMode ? .fields : .signature)
         date = Date()
     }
 
     private func inlineFieldAt(_ page: PDFPage, _ point: CGPoint) -> PDFAnnotation? {
-        guard fillMode, tool == .fields, let document else { return nil }
+        guard fillMode, yaroBetaEnabled, tool == .fields, let document else { return nil }
         if let widget = page.annotations.reversed().first(where: {
             $0.type == "Widget" && $0.bounds.contains(point)
         }) {
@@ -3940,59 +3916,6 @@ private struct StudioSignatureView: View {
             $0.inferred && $0.pageIndex == index && $0.annotation.bounds.contains(point)
         }
         return candidates.count == 1 ? candidates.first?.annotation : nil
-    }
-
-    private func openOriginalTextEditor() {
-        do {
-            guard let document, let bytes = document.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
-            let url = try StudioConversionEngine.export(bytes, ext: "pdf", name: "PDF-en-cours")
-            formOutputs.append(url)
-            originalTextEdit = StudioOpenedPDF(url: url, title: "Modifier le texte existant")
-        } catch { self.error = studioError(error, locale: locale) }
-    }
-
-    private func applyOriginalTextCandidate() {
-        guard let data = originalTextCandidate, let before = document else { return }
-        originalTextCandidate = nil
-        do {
-            let after = try StudioConversionEngine.pdf(data)
-            guard before.pageCount == after.pageCount else { throw CocoaError(.fileWriteUnknown) }
-            // Keep fields, links and signatures intact; don't accept a lossy rewrite.
-            for index in 0..<after.pageCount {
-                guard let a = before.page(at: index), let b = after.page(at: index) else { throw CocoaError(.fileWriteUnknown) }
-                let keys: (PDFPage) -> [String] = { page in
-                    page.annotations.map { item in
-                        [item.type ?? "", item.fieldName ?? "", item.widgetStringValue ?? "",
-                         item.contents ?? "", NSCoder.string(for: item.bounds)].joined(separator: "|")
-                    }.sorted()
-                }
-                guard keys(a) == keys(b), a.rotation == b.rotation else { throw CocoaError(.fileWriteUnknown) }
-            }
-            let beforeInk = placements, beforeText = manualAnnotations
-            func matches(_ annotations: [PDFAnnotation], in destination: PDFDocument) -> [PDFAnnotation] {
-                annotations.compactMap { original in
-                    guard let page = original.page,
-                          let destinationPage = destination.page(at: before.index(for: page)) else { return nil }
-                    return destinationPage.annotations.first {
-                        $0.type == original.type && $0.bounds == original.bounds
-                            && $0.contents == original.contents
-                    }
-                }
-            }
-            let afterInk = matches(beforeInk, in: after), afterText = matches(beforeText, in: after)
-            guard beforeInk.count == afterInk.count, beforeText.count == afterText.count else { throw CocoaError(.fileWriteUnknown) }
-            let page = currentPage
-            func switchDocument(_ pdf: PDFDocument, _ ink: [PDFAnnotation], _ text: [PDFAnnotation]) {
-                document = pdf
-                placements = ink
-                manualAnnotations = text
-                placed = nil
-                pageJump = page
-            }
-            switchDocument(after, afterInk, afterText)
-            register(undo: { switchDocument(before, beforeInk, beforeText) },
-                     redo: { switchDocument(after, afterInk, afterText) })
-        } catch { self.error = studioError(error, locale: locale) }
     }
 
     private func reopenDraft(_ id: UUID) throws {
@@ -4054,6 +3977,7 @@ private struct StudioSignatureView: View {
         let point = view.convert(tap, to: page)
         switch tool {
         case .fields:
+            guard yaroBetaEnabled else { return }
             guard let field = page.annotations.reversed().first(where: {
                 $0.type == "Widget" && $0.bounds.contains(point) && !$0.isReadOnly
             }) else {
@@ -4441,7 +4365,7 @@ private struct StudioSignatureView: View {
             pdf.page(at: 1)?.rotation = 90
         }
         document = pdf
-        if fillMode { scanYaro(pdf) }
+        if fillMode && yaroBetaEnabled { scanYaro(pdf) }
         if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
             #if targetEnvironment(simulator)
             let points = [CGPoint(x: 8, y: 29), CGPoint(x: 22, y: 6), CGPoint(x: 29, y: 32),
@@ -4653,18 +4577,22 @@ private struct StudioSignatureView: View {
                               } == true
                           }), !args.contains("--qr-pdf-fixture-rotate") || reopened.page(at: 1)?.rotation == 90
                     else { throw CocoaError(.fileWriteUnknown) }
-                } else {
-                guard let reopened = PDFDocument(data: data),
-                      reopened.page(at: 0)?.annotations.contains(where: {
-                          $0.fieldName == "Nom de démonstration" && $0.widgetStringValue == "Camille Test"
-                      }) == true else { throw CocoaError(.fileWriteUnknown) }
-                if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
-                    let annotations = reopened.page(at: 0)?.annotations ?? []
+                } else if args.contains("--qr-pdf-gallery") {
                     let expectedDate = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
-                    guard annotations.contains(where: { $0.type == "FreeText" && $0.contents == expectedDate }),
+                    guard let reopened = PDFDocument(data: data),
+                          reopened.page(at: 0)?.string?.contains("Formulaire de démonstration") == true,
+                          let annotations = reopened.page(at: 0)?.annotations,
+                          let widget = annotations.first(where: { $0.fieldName == "Nom de démonstration" }),
+                          widget.widgetStringValue?.isEmpty ?? true,
+                          annotations.contains(where: { $0.type == "FreeText" && $0.contents == "Camille Test" }),
+                          annotations.contains(where: { $0.type == "FreeText" && $0.contents == expectedDate }),
                           annotations.contains(where: { $0.type == "Ink" && $0.paths?.isEmpty == false })
                     else { throw CocoaError(.fileWriteUnknown) }
-                }
+                } else {
+                    guard let reopened = PDFDocument(data: data),
+                          reopened.page(at: 0)?.annotations.contains(where: {
+                              $0.fieldName == "Nom de démonstration" && $0.widgetStringValue == "Camille Test"
+                          }) == true else { throw CocoaError(.fileWriteUnknown) }
                 }
             }
             #endif
