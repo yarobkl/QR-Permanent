@@ -2060,7 +2060,12 @@ private struct StudioSignatureView: View {
                                                selected: placed, canPlaceSignature: tool == .signature,
                                                revision: revision, pageJump: $pageJump,
                                                manualTextCommand: manualTextCommand, guideTarget: focusedGuide,
-                                               onManualTextEditing: { manualTextEditing = $0 },
+                                               onManualTextEditing: {
+                                                   manualTextEditing = $0
+                                                   if !$0 { fieldValidation = nil }
+                                               },
+                                               inlineFieldAt: inlineFieldAt,
+                                               onFieldCommit: storeField,
                                                onPageChange: { currentPage = $0 },
                                                onPlace: { annotation, page in
                             add(annotation, to: page, signature: true)
@@ -2094,7 +2099,7 @@ private struct StudioSignatureView: View {
                         formToolbar
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(.regularMaterial)
-                        if fillMode && (tool == .fields || tool == .text) {
+                        if fillMode && !manualTextEditing && (tool == .fields || tool == .text) {
                             yaroPanel
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.regularMaterial)
@@ -2146,7 +2151,7 @@ private struct StudioSignatureView: View {
                     Button(fillMode ? LocalizedStringKey("Créer une copie") : "Créer une copie signée",
                            systemImage: "checkmark.seal", action: exportSignedCopy)
                         .buttonStyle(.borderedProminent)
-                        .disabled(!workspaceChanged)
+                        .disabled(!workspaceChanged || manualTextEditing)
                         .frame(maxWidth: .infinity)
                         .padding(12)
                         .background(.regularMaterial)
@@ -2341,6 +2346,21 @@ private struct StudioSignatureView: View {
 
     private var formToolbar: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if manualTextEditing {
+                HStack(spacing: 10) {
+                    Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
+                        .buttonStyle(.bordered)
+                    Button("Valider le texte", systemImage: "checkmark") {
+                        manualTextCommand = StudioManualTextCommand(save: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("studio-form-manual-confirm")
+                }
+                if let fieldValidation {
+                    Text(verbatim: fieldValidation).font(.caption).foregroundStyle(.red)
+                        .accessibilityIdentifier("studio-inline-validation")
+                }
+            } else {
             if fillMode && (tool == .fields || tool == .text) {
                 HStack(spacing: 16) {
                     Spacer()
@@ -2386,20 +2406,8 @@ private struct StudioSignatureView: View {
                     }
                 }
             case .text:
-                if manualTextEditing {
-                    HStack(spacing: 10) {
-                        Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
-                            .buttonStyle(.bordered)
-                        Button("Valider le texte", systemImage: "checkmark") {
-                            manualTextCommand = StudioManualTextCommand(save: true)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("studio-form-manual-confirm")
-                    }
-                } else {
-                    Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text("Touchez la page à l’endroit où vous voulez l’ajouter.")
+                    .font(.caption).foregroundStyle(.secondary)
             case .date:
                 DatePicker("Date à poser", selection: $date, displayedComponents: .date)
             case .signature:
@@ -2419,6 +2427,7 @@ private struct StudioSignatureView: View {
                     }.buttonStyle(.bordered)
                 }
                 Button("Dessiner une signature", systemImage: "pencil.tip") { showingSignaturePad = true }
+            }
             }
         }
     }
@@ -3095,6 +3104,20 @@ private struct StudioSignatureView: View {
         date = Date()
     }
 
+    private func inlineFieldAt(_ page: PDFPage, _ point: CGPoint) -> PDFAnnotation? {
+        guard fillMode, tool == .fields, let document else { return nil }
+        if let widget = page.annotations.reversed().first(where: {
+            $0.type == "Widget" && $0.bounds.contains(point)
+        }) {
+            return widget.widgetFieldType == .text && !widget.isReadOnly && !widget.isPasswordField ? widget : nil
+        }
+        let index = document.index(for: page)
+        let candidates = yaroFields.filter {
+            $0.inferred && $0.pageIndex == index && $0.annotation.bounds.contains(point)
+        }
+        return candidates.count == 1 ? candidates.first?.annotation : nil
+    }
+
     private func formTap(_ view: PDFView, _ page: PDFPage, _ tap: CGPoint) {
         let point = view.convert(tap, to: page)
         switch tool {
@@ -3123,29 +3146,46 @@ private struct StudioSignatureView: View {
         case .date:
             let value = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
             let rect = StudioSignaturePDFView.textBounds(at: tap, in: view, page: page, width: 110, height: 25)
-            commitText(value, editing: nil, page: page, bounds: rect)
+            _ = commitText(value, editing: nil, page: page, bounds: rect)
         case .text, .signature:
             break
         }
     }
 
-    private func commitText(_ value: String, editing annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect) {
-        let text = String(value.prefix(2000))
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              bounds.width > 1, bounds.height > 1 else { return }
+    private func commitText(_ value: String, editing annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect) -> Bool {
+        fieldValidation = nil
+        guard value.count <= 2000, bounds.width > 6, bounds.height > 4,
+              page.bounds(for: .cropBox).standardized.contains(bounds.standardized) else {
+            fieldValidation = "La zone est invalide ou le texte dépasse 2 000 caractères. Votre saisie est conservée."
+            return false
+        }
+        if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let annotation { remove(annotation) }
+            return true
+        }
+        let font = annotation?.font ?? UIFont.systemFont(ofSize: 13)
+        let measured = (value as NSString).boundingRect(
+            with: CGSize(width: bounds.width - 6, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font], context: nil)
+        guard measured.height <= bounds.height - 4 else {
+            fieldValidation = "Le texte dépasse la zone. Raccourcissez-le ou agrandissez le bloc. Votre saisie est conservée."
+            return false
+        }
         if let annotation {
             let previous = annotation.contents
-            guard previous != text else { return }
-            annotation.contents = text
-            register(undo: { annotation.contents = previous }, redo: { annotation.contents = text })
+            guard previous != value else { return true }
+            annotation.contents = value
+            register(undo: { annotation.contents = previous }, redo: { annotation.contents = value })
         } else {
             let note = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
-            note.contents = text
-            note.font = .systemFont(ofSize: 13)
+            note.contents = value
+            note.font = font
             note.fontColor = .black
             note.color = .clear
             add(note, to: page, signature: false)
         }
+        return true
     }
 
     private func style(_ annotation: PDFAnnotation, font: UIFont? = nil,
@@ -3324,24 +3364,29 @@ private struct StudioSignatureView: View {
     }
 
     private func applyField(_ field: PDFAnnotation, continueGuided: Bool = false) {
+        guard storeField(field, value: fieldText) else { return }
+        if continueGuided { queueNextGuidedField(after: field) }
+        editingField = nil
+    }
+
+    private func storeField(_ field: PDFAnnotation, value entered: String) -> Bool {
+        fieldValidation = nil
         if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
-            let value = fieldText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = entered.trimmingCharacters(in: .whitespacesAndNewlines)
             if yaroIsEmpty(region) {
                 if !value.isEmpty {
                     guard let change = makeYaroChange(region, value: value) else {
                         fieldValidation = "Le texte ne tient pas dans la zone à une taille lisible, ou la zone a changé. Votre saisie est conservée."
-                        return
+                        return false
                     }
                     change.redo()
                     register(undo: change.undo, redo: change.redo)
                 }
             } else {
-                // A manual correction must update the existing annotation in place.
-                // The AI path still refuses to overwrite a previously filled field.
                 guard let document, let page = document.page(at: region.pageIndex),
                       field.page === page else {
                     fieldValidation = "La zone a changé. Votre saisie est conservée."
-                    return
+                    return false
                 }
                 if value.isEmpty {
                     remove(field)
@@ -3351,7 +3396,7 @@ private struct StudioSignatureView: View {
                           !page.annotations.contains(where: { $0 !== field && $0.bounds.intersects(bounds) }),
                           let font = fittingYaroFont(value, field: region, bounds: bounds) else {
                         fieldValidation = "Le texte ne tient pas dans la zone à une taille lisible, ou la zone a changé. Votre saisie est conservée."
-                        return
+                        return false
                     }
                     let previous = field.contents
                     let previousFont = field.font
@@ -3361,28 +3406,26 @@ private struct StudioSignatureView: View {
                              redo: { field.contents = value; field.font = font })
                 }
             }
-            if continueGuided { queueNextGuidedField(after: field) }
-            editingField = nil
             yaroMessage = value.isEmpty ? "Le champ \(region.label) est vide." : "Le champ \(region.label) est renseigné. Vérifiez sa position et continuez si nécessaire."
-            return
+            return true
+        }
+        guard field.type == "Widget", field.widgetFieldType == .text,
+              !field.isReadOnly, !field.isPasswordField,
+              let page = field.page, let document, document.index(for: page) != NSNotFound else {
+            fieldValidation = "Ce champ ne peut pas être modifié. Votre saisie est conservée."
+            return false
         }
         let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
-        guard fieldText.count <= maximum else {
+        guard entered.count <= maximum else {
             fieldValidation = "Ce champ accepte \(maximum) caractères au maximum. Votre saisie est conservée."
-            return
+            return false
         }
-        let value = fieldText
-        guard field.widgetStringValue != value else {
-            if continueGuided { queueNextGuidedField(after: field) }
-            editingField = nil
-            return
-        }
+        guard field.widgetStringValue != entered else { return true }
         let previous = field.widgetStringValue
-        field.widgetStringValue = value
+        field.widgetStringValue = entered
         editedForm = true
-        register(undo: { field.widgetStringValue = previous }, redo: { field.widgetStringValue = value })
-        if continueGuided { queueNextGuidedField(after: field) }
-        editingField = nil
+        register(undo: { field.widgetStringValue = previous }, redo: { field.widgetStringValue = entered })
+        return true
     }
 
     private func select(_ annotation: PDFAnnotation) {
@@ -3832,12 +3875,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let manualTextCommand: StudioManualTextCommand?
     let guideTarget: StudioGuideTarget?
     let onManualTextEditing: (Bool) -> Void
+    let inlineFieldAt: (PDFPage, CGPoint) -> PDFAnnotation?
+    let onFieldCommit: (PDFAnnotation, String) -> Bool
     let onPageChange: (Int) -> Void
     let onPlace: (PDFAnnotation, PDFPage) -> Void
     let onSelect: (PDFAnnotation) -> Void
     let onMove: (PDFAnnotation, CGRect, CGRect) -> Void
     let onResize: (PDFAnnotation, CGFloat) -> Void
-    let onTextCommit: (String, PDFAnnotation?, PDFPage, CGRect) -> Void
+    let onTextCommit: (String, PDFAnnotation?, PDFPage, CGRect) -> Bool
     let canAddText: Bool
     let onOtherTap: (PDFView, PDFPage, CGPoint) -> Void
 
@@ -3975,6 +4020,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         private var resizeWidth: CGFloat?
         private var editor: UITextView?
         private var textTarget: (PDFAnnotation?, PDFPage, CGRect)?
+        private var inlineField = false
         private var observing: NSKeyValueObservation?
 
         init(_ parent: StudioSignaturePDFView) { self.parent = parent }
@@ -4140,6 +4186,11 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             guard let view = gesture.view as? PDFView else { return }
             let p = gesture.location(in: view)
             guard let page = view.page(for: p, nearest: false) else { return }
+            if let field = parent.inlineFieldAt(page, view.convert(p, to: page)) {
+                let value = field.type == "Widget" ? (field.widgetStringValue ?? "") : (field.page == nil ? "" : field.contents ?? "")
+                openText(value, annotation: field, page: page, bounds: field.bounds, in: view, isField: true)
+                return
+            }
             if let annotation = hit(p, in: view) {
                 parent.onSelect(annotation)
                 if parent.canAddText, annotation.type == "FreeText" {
@@ -4168,14 +4219,16 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             }
         }
 
-        private func openText(_ value: String, annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect, in view: PDFView) {
+        private func openText(_ value: String, annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect, in view: PDFView, isField: Bool = false) {
             cancelText()
+            inlineField = isField
             let textView = UITextView()
             textView.text = value
             textView.accessibilityLabel = NSLocalizedString("Texte à ajouter", comment: "")
             textView.accessibilityIdentifier = "studio-form-manual-text"
             textView.textColor = annotation?.fontColor ?? .black
-            textView.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+            textView.backgroundColor = UIColor.white
+            textView.autocorrectionType = .no
             textView.layer.borderWidth = 1
             textView.layer.borderColor = UIColor.systemBlue.cgColor
             textView.layer.cornerRadius = 3
@@ -4206,14 +4259,20 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             editor?.removeFromSuperview()
             editor = nil
             textTarget = nil
+            inlineField = false
             if wasEditing { reportManualEditing() }
             if let view { updateSelection(in: view) }
         }
 
         @objc private func commitText() {
             guard let target = textTarget, let value = editor?.text else { return }
-            cancelText()
-            parent.onTextCommit(value, target.0, target.1, target.2)
+            let accepted: Bool
+            if inlineField, let field = target.0 {
+                accepted = parent.onFieldCommit(field, value)
+            } else {
+                accepted = parent.onTextCommit(value, target.0, target.1, target.2)
+            }
+            if accepted { cancelText() }
         }
 
         private func placeSignature(at tap: CGPoint, in view: PDFView, page: PDFPage) {
