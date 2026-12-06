@@ -2549,6 +2549,7 @@ private struct StudioSignatureView: View {
     @State private var yaroFields: [YaroField] = []
     @State private var yaroPending: [YaroProposal] = []
     @State private var yaroInput = ""
+    @FocusState private var yaroInputFocused: Bool
     @State private var yaroLastInstruction = ""
     @State private var yaroMessage = "Analyse du document…"
     @State private var yaroExpanded = false
@@ -3387,6 +3388,7 @@ private struct StudioSignatureView: View {
                             TextField("Demandez à Yaro IA…", text: $yaroInput, axis: .vertical)
                                 .lineLimit(1...2)
                                 .textFieldStyle(.roundedBorder)
+                                .focused($yaroInputFocused)
                                 .accessibilityIdentifier("studio-yaro-input")
                             Button(action: submitYaroInstruction) {
                                 Image(systemName: "arrow.up.circle.fill").font(.title2)
@@ -3531,6 +3533,7 @@ private struct StudioSignatureView: View {
         yaroChatDiagnosticError = nil
         let instruction = String(yaroInput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
         guard !instruction.isEmpty, !yaroBusy, !yaroScanning else { return }
+        yaroInputFocused = false
         yaroInput = ""
         yaroLastInstruction = instruction
         yaroPending.removeAll()
@@ -3704,6 +3707,7 @@ private struct StudioSignatureView: View {
             yaroMessage = "Certaines zones ont changé, sont trop petites ou partagent un même champ. Vérifiez le document et préparez de nouvelles propositions."
             return
         }
+        yaroInputFocused = false
         let firstPage = yaroPending.first?.field.pageIndex
         #if DEBUG
         yaroQAApplied += yaroPending.map {
@@ -4998,12 +5002,14 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
         private func positionTextEditor(in view: PDFView) {
             guard let edit = textTarget, let editor else { return }
             let bounds = view.convert(edit.2, from: edit.1).standardized
-            editor.frame = bounds
+            if editor.frame != bounds { editor.frame = bounds }
+            let desiredFont: UIFont
             if let font = edit.0?.font {
-                editor.font = font.withSize(max(10, font.pointSize * view.scaleFactor))
+                desiredFont = font.withSize(max(10, font.pointSize * view.scaleFactor))
             } else {
-                editor.font = .systemFont(ofSize: max(10, 13 * view.scaleFactor))
+                desiredFont = .systemFont(ofSize: max(10, 13 * view.scaleFactor))
             }
+            if editor.font != desiredFont { editor.font = desiredFont }
         }
 
         private func openText(_ value: String, annotation: PDFAnnotation?, page: PDFPage, bounds: CGRect, in view: PDFView, isField: Bool = false) {
@@ -5042,10 +5048,16 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             textView.becomeFirstResponder()
             reportManualEditing()
             textViewDidChange(textView)
+            // The first SwiftUI layout can briefly interrupt UIKit's focus.
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, self.editor === textView,
+                      textView.window != nil, !textView.isFirstResponder else { return }
+                textView.becomeFirstResponder()
+            }
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            guard let target = textTarget else { return }
+            guard editor === textView, let target = textTarget else { return }
             let index = parent.document.index(for: target.1)
             guard (0..<parent.document.pageCount).contains(index) else { return }
             let annotationIndex = target.0.flatMap { annotation in

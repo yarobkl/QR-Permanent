@@ -154,6 +154,49 @@ final class LanguageTests: XCTestCase {
 
 
 final class QRDocumentComposerTests: XCTestCase {
+    func testSavedWiFiQRSurvivesRelaunchAndDecodesOriginalPayload() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let networkName = "QAPermanent" + String(UUID().uuidString.prefix(8))
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr"]
+        app.launch()
+        let network = app.textFields["Nom du réseau"]
+        XCTAssertTrue(network.waitForExistence(timeout: 10), app.debugDescription)
+        if !network.isHittable { app.swipeUp() }
+        network.tap()
+        network.typeText(networkName)
+        let input = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", networkName), object: network)
+        XCTAssertEqual(XCTWaiter.wait(for: [input], timeout: 10), .completed)
+        let save = app.buttons["Enregistrer le QR Code"]
+        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        let confirmation = app.alerts["QR Code enregistré"].buttons["OK"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+        confirmation.tap()
+
+        app.terminate()
+        app.launch()
+        let codes = app.tabBars.buttons["Mes Codes"]
+        XCTAssertTrue(codes.waitForExistence(timeout: 10))
+        codes.tap()
+        // The newest card may be collapsed when another card is selected.
+        let card = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", networkName + ",")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+        card.tap()
+        let detail = app.navigationBars[networkName]
+        if !detail.waitForExistence(timeout: 4) { card.tap() }
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        let verify = app.buttons["qr-review-payload"]
+        for _ in 0..<4 where !verify.isHittable { app.swipeUp() }
+        XCTAssertTrue(verify.isHittable)
+        verify.tap()
+        XCTAssertTrue(app.staticTexts["Le QR correspond au contenu enregistré."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "S:" + networkName + ";")).firstMatch.exists)
+        capture("QR-enregistre-verifie-apres-relance")
+    }
+
     func testQRScansInExportedCopyOfSecondRotatedPDFPage() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
@@ -612,8 +655,17 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "Demeurant")
         app.buttons["original-pdf-clear-input"].tap()
         input.tap()
-        input.typeText("Residant")
-        XCTAssertEqual(input.value as? String, "Residant")
+        let replacement = "Residant"
+        input.typeText(replacement)
+        // The keyboard may still be delivering events when XCUI's first
+        // accessibility snapshot arrives. Require the exact final value.
+        let entered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", replacement),
+            object: input
+        )
+        let result = XCTWaiter.wait(for: [entered], timeout: 8)
+        XCTAssertEqual(result, .completed, "Expected the full typed word, got \(String(describing: input.value))")
+        guard result == .completed else { return }
         app.buttons["Valider"].tap()
         XCTAssertTrue(blocks.waitForExistence(timeout: 8))
         blocks.tap()
@@ -902,8 +954,15 @@ final class YaroParcoursTests: XCTestCase {
         }
         capture("\(tag)-2-propositions")
         apply.tap()
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "The Yaro keyboard still covers the PDF export action.")
+        }
         let create = app.buttons["Enregistrer ou partager"]
-        XCTAssertTrue(create.waitForExistence(timeout: 12))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            create.isHittable && create.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
         capture("\(tag)-3-applique")
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 20),
@@ -943,7 +1002,13 @@ final class StudioDraftResumeTests: XCTestCase {
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45)).tap()
         let input = app.textViews["studio-form-manual-text"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.typeText("Texte avant appel")
+        input.tap()
+        let expectedText = "Texte avant appel"
+        input.typeText(expectedText)
+        let textReady = NSPredicate(format: "value == %@", expectedText)
+        let typed = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: textReady, object: input)], timeout: 10)
+        XCTAssertEqual(typed, .completed, "Text was not present before termination: \(String(describing: input.value))")
+        guard typed == .completed else { return }
         app.terminate()
         app.launch()
         app.tabBars.buttons["Studio PDF"].tap()
@@ -952,9 +1017,15 @@ final class StudioDraftResumeTests: XCTestCase {
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         recent.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertEqual(input.value as? String, "Texte avant appel")
+        XCTAssertEqual(input.value as? String, expectedText)
         XCTAssertEqual(pageIndex.value as? String, "2 / 2")
-        app.buttons["studio-form-manual-confirm"].tap()
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "Brouillon-texte-repris-page-2"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let confirm = app.buttons["studio-form-manual-done"].firstMatch
+        if confirm.isHittable { confirm.tap() }
+        else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
         let copy = app.buttons["Enregistrer ou partager"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
@@ -995,7 +1066,7 @@ extension PDFFormTests {
         XCTAssertEqual(proof[7], "1", "PDF page geometry changed")
         XCTAssertEqual(proof[8], "1", "PDF output lost the readable scan legend")
         let detail = app.staticTexts["studio-qa-compression-detail"]
-        XCTAssertFalse(detail.label.contains("non atteinte"), detail.label)
+        XCTAssertFalse(detail.label.contains("n’a pas été atteinte"), detail.label)
         outputSnapshot("compression-scan-reouvert")
     }
 
@@ -1017,7 +1088,7 @@ extension PDFFormTests {
         XCTAssertEqual(proof[10], "1", "The reopened PDF lost its note annotation")
         let detail = app.staticTexts["studio-qa-compression-detail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 8))
-        XCTAssertTrue(detail.label.contains("non atteinte"), detail.label)
+        XCTAssertTrue(detail.label.contains("n’a pas été atteinte"), detail.label)
         outputSnapshot("compression-formulaire-protege")
     }
 
