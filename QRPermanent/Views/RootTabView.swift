@@ -2625,6 +2625,7 @@ private struct StudioSignatureView: View {
         #if DEBUG && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         return !args.contains("--qr-resume-draft-fixture")
+            && !args.contains("--qr-pdf-fixture-verify-manual-tools")
             && (args.contains("--qr-pdf-form-fixture") || args.contains("--qr-external-pdf-fixture"))
         #else
         return false
@@ -3081,6 +3082,12 @@ private struct StudioSignatureView: View {
             let ink = document.page(at: currentPage)?.annotations.filter { $0.type == "Ink" && $0.paths?.isEmpty == false }.count ?? 0
             return "\(value) · ink=\(ink)"
         }
+        if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-verify-manual-tools") {
+            let marks = document.page(at: currentPage)?.annotations ?? []
+            let textCount = marks.filter { $0.type == "FreeText" }.count
+            let inkCount = marks.filter { $0.type == "Ink" && $0.paths?.isEmpty == false }.count
+            return "\(value) · text=\(textCount) · ink=\(inkCount)"
+        }
         #endif
         return value
     }
@@ -3143,7 +3150,7 @@ private struct StudioSignatureView: View {
                 ForEach(availableFillTools, id: \.self) { option in Text(option.title).tag(option) }
             }.pickerStyle(.segmented)
             .onChange(of: tool) { _, selected in
-                if selected == .text || selected == .date || (selected == .signature && !drawing.strokes.isEmpty) {
+                if selected == .text || (selected == .signature && !drawing.strokes.isEmpty) {
                     if !yaroBetaEnabled { toolsExpanded = false }
                 }
             }
@@ -3176,6 +3183,7 @@ private struct StudioSignatureView: View {
                     .font(.caption).foregroundStyle(.secondary)
             case .date:
                 DatePicker("Date à poser", selection: $date, displayedComponents: .date)
+                    .accessibilityIdentifier("studio-form-date-picker")
             case .signature:
                 if hasSavedSignature {
                     Button("Utiliser ma signature", systemImage: "signature") {
@@ -3184,6 +3192,7 @@ private struct StudioSignatureView: View {
                             if let demoSignature {
                                 drawing = demoSignature
                                 showingSignaturePad = false
+                                toolsExpanded = false
                                 return
                             }
                             #endif
@@ -4002,7 +4011,7 @@ private struct StudioSignatureView: View {
         case .date:
             let value = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
             let rect = StudioSignaturePDFView.textBounds(at: tap, in: view, page: page, width: 110, height: 25)
-            _ = commitText(value, editing: nil, page: page, bounds: rect)
+            if commitText(value, editing: nil, page: page, bounds: rect) { toolsExpanded = false }
         case .text, .signature:
             break
         }
@@ -4577,17 +4586,23 @@ private struct StudioSignatureView: View {
                               } == true
                           }), !args.contains("--qr-pdf-fixture-rotate") || reopened.page(at: 1)?.rotation == 90
                     else { throw CocoaError(.fileWriteUnknown) }
-                } else if args.contains("--qr-pdf-gallery") {
+                } else if args.contains("--qr-pdf-fixture-verify-manual-tools") {
                     let expectedDate = date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
-                    guard let reopened = PDFDocument(data: data),
-                          reopened.page(at: 0)?.string?.contains("Formulaire de démonstration") == true,
-                          let annotations = reopened.page(at: 0)?.annotations,
-                          let widget = annotations.first(where: { $0.fieldName == "Nom de démonstration" }),
-                          widget.widgetStringValue?.isEmpty ?? true,
-                          annotations.contains(where: { $0.type == "FreeText" && $0.contents == "Camille Test" }),
-                          annotations.contains(where: { $0.type == "FreeText" && $0.contents == expectedDate }),
-                          annotations.contains(where: { $0.type == "Ink" && $0.paths?.isEmpty == false })
-                    else { throw CocoaError(.fileWriteUnknown) }
+                    let reopened = PDFDocument(data: data)
+                    let page = reopened?.page(at: 0)
+                    let annotations = page?.annotations ?? []
+                    let widget = annotations.first { $0.fieldName == "Nom de démonstration" }
+                    let checks: [(String, Bool)] = [
+                        ("page count", reopened?.pageCount == document.pageCount),
+                        ("source text", page?.string?.contains("Formulaire de démonstration") == true),
+                        ("original blank field", widget != nil && (widget?.widgetStringValue?.isEmpty ?? true)),
+                        ("manual text", annotations.contains { $0.type == "FreeText" && $0.contents == "Camille Test" }),
+                        ("manual date", annotations.contains { $0.type == "FreeText" && $0.contents == expectedDate }),
+                        ("handwritten signature", annotations.contains { $0.type == "Ink" && $0.paths?.isEmpty == false })
+                    ]
+                    let failures = checks.filter { !$0.1 }.map { $0.0 }
+                    print("[PDF-MANUAL-QA] \(failures.isEmpty ? "all six output checks passed" : "missing: " + failures.joined(separator: ", "))")
+                    guard failures.isEmpty else { throw CocoaError(.fileWriteUnknown) }
                 } else {
                     guard let reopened = PDFDocument(data: data),
                           reopened.page(at: 0)?.annotations.contains(where: {

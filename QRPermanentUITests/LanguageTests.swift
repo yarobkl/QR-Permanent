@@ -473,7 +473,7 @@ final class PDFFormTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
-                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-pdf-gallery"]
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-pdf-gallery", "--qr-pdf-fixture-verify-manual-tools"]
         app.launch()
         let studio = app.tabBars.buttons["Studio PDF"]
         XCTAssertTrue(studio.waitForExistence(timeout: 10))
@@ -482,6 +482,11 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(fill.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["studio-edit-original"].exists)
         fill.tap()
+        let toggle = app.buttons["studio-form-tools-toggle"]
+        let hint = app.staticTexts["studio-placement-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(hint.label.contains("ajouter du texte"))
+        toggle.tap()
         let text = app.buttons["Texte"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["Signature"].firstMatch.exists)
@@ -491,26 +496,43 @@ final class PDFFormTests: XCTestCase {
         XCTAssertFalse(app.buttons["studio-form-edit-original"].exists)
         XCTAssertFalse(app.buttons["studio-yaro-toggle"].exists)
         capture("11-Trois-outils-manuels")
+        toggle.tap()
+
+        let counter = app.buttons["studio-page-index"]
+        func checkCount(_ expected: String, _ detail: String) {
+            let predicate = NSPredicate { _, _ in (counter.value as? String ?? "").contains(expected) }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: counter)], timeout: 10),
+                           .completed, "\(detail), compteur : \(String(describing: counter.value))")
+        }
 
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.37)).tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.24)).tap()
         let input = app.textViews["studio-form-manual-text"]
         XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
         input.typeText("Camille Test")
         let done = app.buttons["studio-form-manual-done"].firstMatch
         if done.isHittable { done.tap() }
         else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
+        checkCount("text=1 · ink=0", "Le texte doit être placé seul")
+        toggle.tap()
         XCTAssertTrue(app.buttons["Date"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["Date"].firstMatch.tap()
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.47, dy: 0.60)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["studio-form-date-picker"].firstMatch.waitForExistence(timeout: 8),
+                      "Le sélecteur doit rester accessible en mode Date")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.53)).tap()
+        checkCount("text=2 · ink=0", "La date doit être placée séparément")
         capture("12-Date-sur-le-PDF")
 
+        toggle.tap()
         app.buttons["Signature"].firstMatch.tap()
         let useSignature = app.buttons["Utiliser ma signature"]
         XCTAssertTrue(useSignature.waitForExistence(timeout: 10))
         useSignature.tap()
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.68)).tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 8))
+        XCTAssertTrue(hint.label.contains("poser votre signature"))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.66)).tap()
+        checkCount("text=2 · ink=1", "La signature doit être placée sans sélectionner une annotation existante")
         capture("13-Signature-sur-le-PDF")
 
         let create = app.buttons["Enregistrer ou partager"]
@@ -1047,9 +1069,9 @@ final class StudioDraftResumeTests: XCTestCase {
         second.tap()
         let pageTwo = NSPredicate(format: "value == %@", "2 / 2")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pageTwo, object: pageIndex)], timeout: 10), .completed)
-        app.buttons["studio-form-tools-toggle"].tap()
-        app.buttons["Texte"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["studio-placement-hint"].waitForExistence(timeout: 8))
+        let hint = app.staticTexts["studio-placement-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 8))
+        XCTAssertTrue(hint.label.contains("ajouter du texte"), "Texte est l’outil par défaut")
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45)).tap()
         let input = app.textViews["studio-form-manual-text"]
