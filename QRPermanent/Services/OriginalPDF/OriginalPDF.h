@@ -23,6 +23,7 @@ typedef struct {
 } QRPDFEdit;
 QRPDFStatus qrpdf_inspect(const void *, size_t, int, QRPDFVisit, void *);
 QRPDFStatus qrpdf_edit(const void *, size_t, int, const QRPDFEdit *, unsigned char **, size_t *);
+QRPDFStatus qrpdf_edit_group(const void *, size_t, int, const QRPDFEdit *, int, unsigned char **, size_t *);
 void qrpdf_free(void *);
 #ifdef __cplusplus
 }

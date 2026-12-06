@@ -82,14 +82,14 @@ static float overlap(QRPDFBounds a, QRPDFBounds b) {
     float y = fminf(a.top,b.top)-fmaxf(a.bottom,b.bottom);
     return x > .5f && y > .5f ? x*y : 0;
 }
-static int clashes(FPDF_PAGE p, FPDF_PAGEOBJECT target, QRPDFBounds old, QRPDFBounds changed) {
+static int clashes(FPDF_PAGE p, FPDF_PAGEOBJECT target, int start, int span, QRPDFBounds old, QRPDFBounds changed) {
     float l,b,r,t;
     if (!FPDFPage_GetCropBox(p,&l,&b,&r,&t) && !FPDFPage_GetMediaBox(p,&l,&b,&r,&t)) return 1;
     if (changed.left < l-.5f || changed.right > r+.5f || changed.bottom < b-.5f || changed.top > t+.5f) return 1;
     int n = FPDFPage_CountObjects(p);
     for (int i=0;i<n;i++) {
         FPDF_PAGEOBJECT o=FPDFPage_GetObject(p,i); QRPDFBounds next;
-        if (!o || o==target) continue;
+        if (!o || o==target || (i>=start && i-start<span)) continue;
         int type=FPDFPageObj_GetType(o);
         if ((type==FPDF_PAGEOBJ_TEXT || type==FPDF_PAGEOBJ_FORM) && bounds(o,&next)
             && overlap(changed,next)>overlap(old,next)+1.f) return 1;
@@ -118,10 +118,12 @@ QRPDFStatus qrpdf_inspect(const void *buf, size_t size, int i, QRPDFVisit visit,
     if (d) FPDF_CloseDocument(d);
     pthread_mutex_unlock(&lock); return status;
 }
-QRPDFStatus qrpdf_edit(const void *bytes, size_t length, int index, const QRPDFEdit *edit, unsigned char **output, size_t *out_length) {
+QRPDFStatus qrpdf_edit_group(const void *bytes, size_t length, int index, const QRPDFEdit *edit, int span, unsigned char **output, size_t *out_length) {
     if (!output || !out_length) return QRPDF_INVALID;
     *output=NULL; *out_length=0;
-    if (!edit || edit->index < 0 || !isfinite(edit->dx) || !isfinite(edit->dy) ||
+    if (!edit || edit->index < 0 || span < 1 || span > 32 ||
+        (span > 1 && !edit->remove && !edit->replace) ||
+        !isfinite(edit->dx) || !isfinite(edit->dy) ||
         !isfinite(edit->point_size) || edit->point_size < 0 || edit->point_size > 144 ||
         edit->alignment<0 || edit->alignment>2 ||
         edit->red>255 || edit->green>255 || edit->blue>255) return QRPDF_INVALID;
@@ -143,18 +145,44 @@ QRPDFStatus qrpdf_edit(const void *bytes, size_t length, int index, const QRPDFE
     if (result!=QRPDF_OK) goto done;
     result=QRPDF_UNSUPPORTED;
     int count=FPDFPage_CountObjects(p), expected_pages=FPDF_GetPageCount(d);
-    if (edit->index>=count) goto done;
+    if (edit->index>=count || span>count-edit->index) goto done;
     FPDF_PAGEOBJECT o=FPDFPage_GetObject(p,edit->index);
     QRPDFBounds old={0},changed={0}; FS_MATRIX m={0};
     if (!o || !text_matrix(o,&m) || !bounds(o,&old)) goto done;
     t=FPDFText_LoadPage(p);
     if (!t || !(before=read_text(o,t,&original_len))) goto done;
-    FPDFText_ClosePage(t); t=NULL;
     FPDF_FONT font = FPDFTextObj_GetFont(o);
     int embedded = font && FPDFFont_GetIsEmbedded(font) == 1;
+    FPDF_PAGEOBJECT fragments[32] = { o };
+    if (span > 1) {
+        QRPDFBounds prev = old;
+        float size1;
+        unsigned r1,g1,b1,a1;
+        if (!font || !FPDFTextObj_GetFontSize(o,&size1) ||
+            !FPDFPageObj_GetFillColor(o,&r1,&g1,&b1,&a1)) goto done;
+        for (int j=1; j<span; ++j) {
+            FPDF_PAGEOBJECT part=FPDFPage_GetObject(p,edit->index+j);
+            FS_MATRIX k; QRPDFBounds next; float size2;
+            unsigned r2,g2,b2,a2;
+            if (!part || !text_matrix(part,&k) || !bounds(part,&next) ||
+                FPDFTextObj_GetFont(part)!=font || !FPDFTextObj_GetFontSize(part,&size2) ||
+                !FPDFPageObj_GetFillColor(part,&r2,&g2,&b2,&a2) ||
+                fabsf(size1-size2)>.01f ||
+                fabsf(m.a-k.a)>.001f || fabsf(m.d-k.d)>.001f || fabsf(m.f-k.f)>.35f ||
+                r1!=r2 || g1!=g2 || b1!=b2 || a1!=a2 ||
+                next.left<prev.left || fabsf(next.left-prev.right)>fmaxf(.7f,size1*.13f)) goto done;
+            fragments[j]=part;
+            old.left=fminf(old.left,next.left); old.bottom=fminf(old.bottom,next.bottom);
+            old.right=fmaxf(old.right,next.right); old.top=fmaxf(old.top,next.top);
+            prev=next;
+        }
+    }
+    FPDFText_ClosePage(t); t=NULL;
     if (edit->remove) {
-        if (!FPDFPage_RemoveObject(p,o)) goto done;
-        FPDFPageObj_Destroy(o);
+        for (int j=span-1; j>=0; --j) {
+            if (!FPDFPage_RemoveObject(p,fragments[j])) goto done;
+            FPDFPageObj_Destroy(fragments[j]);
+        }
     } else {
         if (edit->replace && !FPDFText_SetText(o,edit->text)) {
             if (embedded) result=QRPDF_FONT_LIMIT;
@@ -171,13 +199,17 @@ QRPDFStatus qrpdf_edit(const void *bytes, size_t length, int index, const QRPDFE
         if (edit->alignment==2) m.e += old.right-changed.right;
         m.e += edit->dx; m.f += edit->dy;
         if (!FPDFPageObj_SetMatrix(o,&m) || !bounds(o,&changed)) goto done;
-        if (clashes(p,o,old,changed)) { result=QRPDF_COLLISION; goto done; }
+        if (clashes(p,o,edit->index,span,old,changed)) { result=QRPDF_COLLISION; goto done; }
+        for (int j=span-1; j>0; --j) {
+            if (!FPDFPage_RemoveObject(p,fragments[j])) goto done;
+            FPDFPageObj_Destroy(fragments[j]);
+        }
     }
     result=QRPDF_SAVE_FAILED;
     if (!FPDFPage_GenerateContent(p) || !FPDF_SaveAsCopy(d,&w.api,FPDF_NO_INCREMENTAL) || !w.count) goto done;
     if (open_page(w.data,w.count,index,&check,&check_page)!=QRPDF_OK ||
         FPDF_GetPageCount(check)!=expected_pages ||
-        FPDFPage_CountObjects(check_page)!=count-(edit->remove?1:0)) goto done;
+        FPDFPage_CountObjects(check_page)!=count-span+(edit->remove?0:1)) goto done;
     if (!edit->remove) {
         FPDF_PAGEOBJECT actual=FPDFPage_GetObject(check_page,edit->index);
         check_text=FPDFText_LoadPage(check_page);
@@ -204,5 +236,8 @@ done:
     if (p) FPDF_ClosePage(p);
     if (d) FPDF_CloseDocument(d);
     pthread_mutex_unlock(&lock); return result;
+}
+QRPDFStatus qrpdf_edit(const void *b, size_t n, int page, const QRPDFEdit *edit, unsigned char **out, size_t *len) {
+    return qrpdf_edit_group(b,n,page,edit,1,out,len);
 }
 void qrpdf_free(void *p) { free(p); }

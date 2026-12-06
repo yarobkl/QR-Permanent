@@ -23,17 +23,24 @@ private struct OriginalPDFBlock: Identifiable {
     }
 }
 
-// Group fragments for display only. Preserve the actual PDF object IDs.
+// Adjacent runs can be edited as one candidate; the engine checks the exact
+// object span and common style before writing any replacement.
 private struct OriginalPDFRow: Identifiable {
     var parts: [OriginalPDFBlock]
     var id: Int { parts[0].id }
     var title: String { parts.map(\.listText).joined() }
+    var text: String { parts.map(\.text).joined() }
+    var size: Float { parts[0].size }
+    var box: CGRect { parts.dropFirst().reduce(parts[0].box) { $0.union($1.box) } }
 
     static func make(_ blocks: [OriginalPDFBlock]) -> [Self] {
         var rows: [Self] = []
         for block in blocks where !block.isWritingGuide {
             if let previous = rows.last?.parts.last,
-               let a = previous.listText.last, let b = block.listText.first,
+               rows[rows.count - 1].parts.count < 32,
+               block.id == previous.id + 1,
+               previous.listText == previous.text, block.listText == block.text,
+               let a = previous.text.last, let b = block.text.first,
                a.isLetter, b.isLetter,
                previous.box.width > 0, block.box.width > 0,
                previous.box.height > 0, block.box.height > 0,
@@ -75,13 +82,15 @@ struct StudioOriginalPDFView: View {
     @Environment(\.dismiss) private var dismiss
     var source: URL? = nil
     var onExport: ((URL) -> Void)? = nil
+    var startingPage: Int = 0
+    var returnToEditor = false
 
     @State private var bytes: Data?
     @State private var pdf: PDFDocument?
     @State private var page = 0
     @State private var blocks: [OriginalPDFBlock] = []
-    @State private var selection: OriginalPDFBlock?
-    @State private var editing: OriginalPDFBlock?
+    @State private var selection: OriginalPDFRow?
+    @State private var editing: OriginalPDFRow?
     @State private var draft = ""
     @State private var draftFailure: String?
     @State private var size = 12.0
@@ -100,12 +109,14 @@ struct StudioOriginalPDFView: View {
     @State private var export: URL?
     @State private var initial: Data?
 
+    private var rows: [OriginalPDFRow] { OriginalPDFRow.make(blocks) }
+
     var body: some View {
         NavigationStack {
             Group {
                 if let pdf {
                     VStack(spacing: 0) {
-                        StudioOriginalCanvas(document: pdf, index: page, blocks: blocks, selected: selection,
+                        StudioOriginalCanvas(document: pdf, index: page, blocks: rows, selected: selection,
                             onSelect: { candidate in
                                 if selection?.id == candidate?.id, let candidate { startEditing(candidate) }
                                 else { selection = candidate; if candidate != nil { UISelectionFeedbackGenerator().selectionChanged() } }
@@ -165,7 +176,7 @@ struct StudioOriginalPDFView: View {
                         Menu {
                             Button("Annuler", systemImage: "arrow.uturn.backward") { travel(back: true) }.disabled(undo.isEmpty)
                             Button("Rétablir", systemImage: "arrow.uturn.forward") { travel(back: false) }.disabled(redo.isEmpty)
-                            Button("Enregistrer ou partager", systemImage: "square.and.arrow.up") { save() }.disabled(bytes == initial)
+                            Button(returnToEditor ? "Appliquer au brouillon" : "Enregistrer ou partager", systemImage: "square.and.arrow.up") { save() }.disabled(bytes == initial)
                             if let export { ShareLink(item: export) { Label("Partager", systemImage: "square.and.arrow.up") } }
                         } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Options de modification") }
                             .accessibilityIdentifier("original-pdf-options")
@@ -205,7 +216,10 @@ struct StudioOriginalPDFView: View {
                 }
                 #endif
                 if let source, bytes == nil {
-                    do { try load(source) } catch { failure = error.localizedDescription }
+                    do {
+                        try load(source)
+                        if let pdf { go(min(max(0, startingPage), pdf.pageCount - 1)) }
+                    } catch { failure = error.localizedDescription }
                 }
             }
             .sheet(item: $editing) { block in
@@ -262,21 +276,18 @@ struct StudioOriginalPDFView: View {
                 NavigationStack {
                     List {
                         Section {
-                            ForEach(OriginalPDFRow.make(blocks)) { row in
-                                if row.parts.count == 1, let block = row.parts.first {
-                                    blockButton(block, title: row.title)
-                                } else {
-                                    DisclosureGroup {
+                            ForEach(rows) { row in
+                                blockButton(row, title: row.title)
+                                if row.parts.count > 1 {
+                                    DisclosureGroup("Modifier un fragment") {
                                         ForEach(row.parts) { block in
-                                            blockButton(block, title: block.listText)
+                                            blockButton(OriginalPDFRow(parts: [block]), title: block.listText)
                                         }
-                                    } label: {
-                                        Text(verbatim: row.title)
                                     }
                                 }
                             }
                         } footer: {
-                            Text("Les pointillés ne sont pas des champs éditables. Les fragments voisins sont regroupés pour faciliter la lecture, mais restent des objets PDF distincts. Pour saisir des réponses, utilisez Remplir et signer.")
+                            Text("Les pointillés ne sont pas éditables. Les fragments compatibles se modifient ensemble. Pour saisir des réponses, utilisez Remplir et signer.")
                         }
                     }
                     .navigationTitle("Blocs de texte")
@@ -312,7 +323,7 @@ struct StudioOriginalPDFView: View {
     // An editable reference PDF using a standard, non-subset font.
     // UIKit's PDF renderer can emit subset-encoded fonts with different editability.
     private static func editableTestPDF() -> Data {
-        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\nBT /F1 12 Tf 72 150 Td (: ....................) Tj ET\n"
+        let stream = "BT /F1 20 Tf 72 430 Td (DATE 2026) Tj ET\nBT /F1 20 Tf 72 375 Td (D) Tj ET\nBT /F1 20 Tf 86.44 375 Td (emeurant) Tj ET\nBT /F1 20 Tf 72 220 Td (UNTOUCHED 0123456789) Tj ET\nBT /F1 12 Tf 72 150 Td (: ....................) Tj ET\n"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -357,7 +368,7 @@ struct StudioOriginalPDFView: View {
         scan()
     }
 
-    private func blockButton(_ block: OriginalPDFBlock, title: String) -> some View {
+    private func blockButton(_ block: OriginalPDFRow, title: String) -> some View {
         Button {
             selection = block
             showBlocks = false
@@ -375,7 +386,7 @@ struct StudioOriginalPDFView: View {
         if code != 0 { showFailure(code) }
     }
 
-    private func startEditing(_ block: OriginalPDFBlock) {
+    private func startEditing(_ block: OriginalPDFRow) {
         draftFailure = nil
         draft = block.text
         size = min(144, max(5, Double(block.size)))
@@ -387,7 +398,7 @@ struct StudioOriginalPDFView: View {
         page = index; scan()
     }
 
-    private func apply(_ block: OriginalPDFBlock, text: String? = nil, remove: Bool = false,
+    private func apply(_ block: OriginalPDFRow, text: String? = nil, remove: Bool = false,
                        dx: Float = 0, dy: Float = 0, points: Float = 0, align: Int = 0, color: UIColor? = nil, fromDraft: Bool = false) {
         guard let old = bytes else { return }
         var cmd = QRPDFEdit()
@@ -401,26 +412,50 @@ struct StudioOriginalPDFView: View {
                 cmd.green = UInt32(min(255, max(0, g*255)).rounded()); cmd.blue = UInt32(min(255, max(0, b*255)).rounded())
             }
         }
-        guard remove || cmd.replace != 0 || points > 0 || cmd.set_color != 0 || dx != 0 || dy != 0 else {
+        guard remove || cmd.replace != 0 || points > 0 || cmd.set_color != 0 || dx != 0 || dy != 0 || align != 0 else {
             if fromDraft { editing = nil }
             return
         }
-        let units = Array((text ?? "").utf16) + [0]
+        if block.parts.count > 1 && !remove {
+            // Moving or formatting a compatible group keeps its full text.
+            cmd.replace = 1
+        }
+        let units = Array((text ?? block.text).utf16) + [0]
         var rawOutput: UnsafeMutablePointer<UInt8>?
         var count = 0
         let status = units.withUnsafeBufferPointer { t in
             cmd.text = t.baseAddress
-            return old.withUnsafeBytes { raw in qrpdf_edit(raw.baseAddress, raw.count, Int32(page), &cmd, &rawOutput, &count) }
+            return old.withUnsafeBytes { raw in
+                qrpdf_edit_group(raw.baseAddress, raw.count, Int32(page), &cmd, Int32(block.parts.count), &rawOutput, &count)
+            }
         }
         guard status.rawValue == 0, let rawOutput else { showFailure(UInt32(status.rawValue), inDraft: fromDraft); return }
         defer { qrpdf_free(rawOutput) }
         let updated = Data(bytes: rawOutput, count: count)
-        guard let doc = PDFDocument(data: updated), doc.pageCount == pdf?.pageCount else { showFailure(5, inDraft: fromDraft); return }
+        guard let doc = PDFDocument(data: updated), let pdf, doc.pageCount == pdf.pageCount,
+              let sourcePage = pdf.page(at: page), let outputPage = doc.page(at: page),
+              Self.preservesPageStructure(sourcePage, outputPage) else {
+            showFailure(5, inDraft: fromDraft)
+            return
+        }
         undo.append(old); if undo.count > 3 { undo.removeFirst() }; redo.removeAll()
         if fromDraft { editing = nil }
         loadSnapshot(updated, document: doc)
-        selection = remove ? nil : blocks.first { $0.id == block.id }
+        selection = remove ? nil : rows.first { $0.id == block.id }
         UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    private static func preservesPageStructure(_ source: PDFPage, _ output: PDFPage) -> Bool {
+        guard source.rotation == output.rotation,
+              source.bounds(for: .mediaBox) == output.bounds(for: .mediaBox),
+              source.bounds(for: .cropBox) == output.bounds(for: .cropBox),
+              source.annotations.count == output.annotations.count else { return false }
+        return zip(source.annotations, output.annotations).allSatisfy { pair in
+            let (before, after) = pair
+            return before.type == after.type && before.bounds == after.bounds &&
+                before.contents == after.contents && before.fieldName == after.fieldName &&
+                before.widgetStringValue == after.widgetStringValue
+        }
     }
 
     private func travel(back: Bool) {
@@ -483,10 +518,10 @@ struct StudioOriginalPDFView: View {
 private struct StudioOriginalCanvas: UIViewRepresentable {
     let document: PDFDocument
     let index: Int
-    let blocks: [OriginalPDFBlock]
-    let selected: OriginalPDFBlock?
-    let onSelect: (OriginalPDFBlock?) -> Void
-    let onGesture: (OriginalPDFBlock, CGSize, Bool) -> Void
+    let blocks: [OriginalPDFRow]
+    let selected: OriginalPDFRow?
+    let onSelect: (OriginalPDFRow?) -> Void
+    let onGesture: (OriginalPDFRow, CGSize, Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 

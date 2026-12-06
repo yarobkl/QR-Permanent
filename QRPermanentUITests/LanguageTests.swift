@@ -297,7 +297,7 @@ final class PDFFormTests: XCTestCase {
     func testYaroScansBeforeGuidedFillAndSupportsUndoRedo() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
-                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture"]
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-yaro-regression"]
         app.launch()
         let studio = app.tabBars.buttons["Studio PDF"]
         XCTAssertTrue(studio.waitForExistence(timeout: 12))
@@ -519,6 +519,15 @@ final class StudioPDFMultipageTests: XCTestCase {
         let useSignature = app.buttons["Utiliser ma signature"]
         XCTAssertTrue(useSignature.waitForExistence(timeout: 8))
         useSignature.tap()
+        let hint = app.staticTexts["studio-placement-hint"]
+        let armed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            hint.exists && hint.label.contains("poser votre signature")
+        }, object: nil)
+        guard XCTWaiter.wait(for: [armed], timeout: 10) == .completed else {
+            capture("Studio-\(count)-signature-non-active")
+            XCTFail("The saved signature must be selected before tapping the PDF")
+            return
+        }
 
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
@@ -528,16 +537,20 @@ final class StudioPDFMultipageTests: XCTestCase {
             if page != 1 { goToPage(page, in: app) }
             assertPageCounter(page, total: count, in: app)
             // Portrait placement follows the proven one-page path; rotated pages are shorter.
-            let offsets: [Double] = rotatesSecondPage && page == 2 ? [0.30, 0.23, 0.40, 0.54] : [0.68, 0.58, 0.42, 0.28]
+            let offsets: [Double] = rotatesSecondPage && page == 2 ? [0.30, 0.23, 0.40, 0.54] : [0.50, 0.42, 0.58, 0.28, 0.68]
             let counter = app.buttons["studio-page-index"]
             for y in offsets {
                 canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: y)).tap()
                 let ink = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     (counter.value as? String ?? "").contains("ink=1")
                 }, object: nil)
-                if XCTWaiter.wait(for: [ink], timeout: 2) == .completed { break }
+                if XCTWaiter.wait(for: [ink], timeout: 5) == .completed { break }
             }
-            XCTAssertTrue((counter.value as? String ?? "").contains("ink=1"), "A signature must land on page \(page)")
+            guard (counter.value as? String ?? "").contains("ink=1") else {
+                capture("Studio-\(count)-page-\(page)-signature-non-posee")
+                XCTFail("A signature must land on page \(page); cursor: \(counter.value as? String ?? "indisponible")")
+                return
+            }
             XCTAssertTrue(create.isEnabled, "A signature must make the edited copy available")
             capture("Studio-\(count)-page-\(page)-signature")
         }
@@ -580,6 +593,43 @@ final class StudioPDFMultipageTests: XCTestCase {
 }
 
 final class StudioOriginalPDFTests: XCTestCase {
+    func testGroupedOriginalWordReplacesBothPDFObjects() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let editor = app.buttons["studio-edit-original"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let blocks = app.buttons["original-pdf-blocks"]
+        XCTAssertTrue(blocks.waitForExistence(timeout: 10))
+        blocks.tap()
+        let oldWord = app.buttons["Demeurant"]
+        XCTAssertTrue(oldWord.waitForExistence(timeout: 5))
+        oldWord.tap()
+        let input = app.descendants(matching: .any)["original-pdf-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, "Demeurant")
+        app.buttons["original-pdf-clear-input"].tap()
+        input.tap()
+        input.typeText("Residant")
+        XCTAssertEqual(input.value as? String, "Residant")
+        app.buttons["Valider"].tap()
+        XCTAssertTrue(blocks.waitForExistence(timeout: 8))
+        blocks.tap()
+        XCTAssertTrue(app.buttons["Residant"].waitForExistence(timeout: 8))
+        XCTAssertFalse(oldWord.exists)
+        XCTAssertFalse(app.buttons["Modifier un fragment"].exists,
+                       "The replacement must be one real PDF text object")
+        XCTAssertTrue(app.buttons["UNTOUCHED 0123456789"].exists)
+        XCTAssertFalse(app.buttons[": ...................."].exists)
+        app.navigationBars["Blocs de texte"].buttons["Fermer"].tap()
+        app.buttons["original-pdf-options"].tap()
+        app.buttons["Enregistrer ou partager"].tap()
+        XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
+    }
+
+
     func testReplaceOriginalTextAndCreateVerifiedPDFCopy() {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-original-pdf-fixture"]
@@ -867,5 +917,190 @@ final class YaroParcoursTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+final class StudioDraftResumeTests: XCTestCase {
+    func testResumesUncommittedTextOnSecondPageAfterTermination() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-resume-draft-fixture"]
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        app.buttons["studio-fill-sign"].tap()
+        let pageIndex = app.buttons["studio-page-index"]
+        XCTAssertTrue(pageIndex.waitForExistence(timeout: 12))
+        pageIndex.tap()
+        let second = app.buttons["studio-page-2"]
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+        let pageTwo = NSPredicate(format: "value == %@", "2 / 2")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pageTwo, object: pageIndex)], timeout: 10), .completed)
+        app.buttons["studio-form-tools-toggle"].tap()
+        app.buttons["Texte"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["studio-placement-hint"].waitForExistence(timeout: 8))
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.typeText("Texte avant appel")
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Studio PDF"].tap()
+        let recent = app.buttons.matching(identifier: "studio-resume-draft").firstMatch
+        for _ in 0..<4 where !recent.isHittable { app.swipeUp() }
+        XCTAssertTrue(recent.waitForExistence(timeout: 10))
+        recent.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(input.value as? String, "Texte avant appel")
+        XCTAssertEqual(pageIndex.value as? String, "2 / 2")
+        app.buttons["studio-form-manual-confirm"].tap()
+        let copy = app.buttons["Enregistrer ou partager"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 10))
+    }
+
+    func testSharedPDFOffersTheTwoActionsAndKeepsBothPages() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-external-pdf-fixture", "--qr-external-actions"]
+        app.launch()
+        let router = app.navigationBars["PDF partagé"]
+        XCTAssertTrue(router.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Réduire le poids"].exists)
+        app.buttons["Remplir et signer"].tap()
+        let pages = app.buttons["studio-page-index"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 8))
+        XCTAssertEqual(pages.value as? String, "1 / 2")
+    }
+}
+
+
+
+extension PDFFormTests {
+    @objc func testCompressionWritesReadableScanAtEightyPercentAndPreservesOriginal() throws {
+        let app = launchOutputQA("scan")
+        try runOutputCompression(app)
+        let proof = try outputProof(app, id: "studio-qa-compression", fields: 11)
+        let original = try XCTUnwrap(Int(proof[0]))
+        let exported = try XCTUnwrap(Int(proof[1]))
+        XCTAssertGreaterThan(original, 1_000_000, "The input must actually be an uncompressed scan")
+        XCTAssertGreaterThan(exported, 0)
+        XCTAssertLessThanOrEqual(exported, original / 5, "Actual saved bytes must meet the 80% target")
+        XCTAssertEqual(proof[2], proof[3], "Source PDF changed on disk")
+        XCTAssertEqual(proof[2], proof[4], "The before preview is not the original PDF")
+        XCTAssertNotEqual(proof[2], proof[5], "The compression output has the original digest")
+        XCTAssertEqual(proof[6], "1", "Export could not be reopened as a one-page PDF")
+        XCTAssertEqual(proof[7], "1", "PDF page geometry changed")
+        XCTAssertEqual(proof[8], "1", "PDF output lost the readable scan legend")
+        let detail = app.staticTexts["studio-qa-compression-detail"]
+        XCTAssertFalse(detail.label.contains("non atteinte"), detail.label)
+        outputSnapshot("compression-scan-reouvert")
+    }
+
+    @objc func testProtectedFormShowsMissedTargetAndRetainsTextWidgetAndAnnotation() throws {
+        let app = launchOutputQA("protected")
+        try runOutputCompression(app)
+        let proof = try outputProof(app, id: "studio-qa-compression", fields: 11)
+        let original = try XCTUnwrap(Int(proof[0]))
+        let exported = try XCTUnwrap(Int(proof[1]))
+        XCTAssertGreaterThan(original, 0)
+        XCTAssertEqual(exported, original, "Without flattening, a protected PDF must not be rewritten")
+        XCTAssertEqual(proof[2], proof[3], "The imported file changed")
+        XCTAssertEqual(proof[2], proof[4], "The before preview does not match the import")
+        XCTAssertEqual(proof[2], proof[5], "The protected output differs from the original bytes")
+        XCTAssertEqual(proof[6], "1")
+        XCTAssertEqual(proof[7], "1")
+        XCTAssertEqual(proof[8], "1", "The reopened PDF lost selectable text")
+        XCTAssertEqual(proof[9], "Camille QA", "The reopened text widget lost its value")
+        XCTAssertEqual(proof[10], "1", "The reopened PDF lost its note annotation")
+        let detail = app.staticTexts["studio-qa-compression-detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        XCTAssertTrue(detail.label.contains("non atteinte"), detail.label)
+        outputSnapshot("compression-formulaire-protege")
+    }
+
+    @objc func testReaderExportsTwoJPEGsIncludingCorrectRotatedCropWithoutChangingSource() throws {
+        let app = launchOutputQA("images")
+        let share = app.buttons["studio-reader-share-menu"]
+        XCTAssertTrue(share.waitForExistence(timeout: 15), app.debugDescription)
+        share.tap()
+        let export = app.buttons["studio-export-images"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10), app.debugDescription)
+        export.tap()
+
+        let result = try outputProof(app, id: "studio-qa-images", fields: 15)
+        XCTAssertEqual(result[0], result[1], "Exporting images changed the source PDF")
+        XCTAssertEqual(result[2], "2")
+        XCTAssertEqual(result[3], "Page-1.jpg")
+        XCTAssertEqual(result[9], "Page-2.jpg")
+        for (start, widthHeightRatio, colors) in [(3, 420.0 / 600.0, "R"), (9, 420.0 / 220.0, "BG")] {
+            XCTAssertEqual(result[start + 1], "public.jpeg")
+            XCTAssertGreaterThan(try XCTUnwrap(Int(result[start + 2])), 0)
+            let width = try XCTUnwrap(Double(result[start + 3]))
+            let height = try XCTUnwrap(Double(result[start + 4]))
+            XCTAssertGreaterThan(height, 0)
+            XCTAssertLessThanOrEqual(max(width, height), 2400)
+            XCTAssertEqual(width / height, widthHeightRatio, accuracy: 0.045)
+            XCTAssertEqual(result[start + 5], colors,
+                           "A missing interior swatch or a red out-of-crop swatch means export lost the crop")
+        }
+
+        outputSnapshot("jpeg-deux-fichiers")
+        for file in ["Page-1.jpg", "Page-2.jpg"] {
+            let item = app.buttons[file]
+            XCTAssertTrue(item.waitForExistence(timeout: 10), app.debugDescription)
+            item.tap()
+            let preview = app.images["studio-exported-image-preview"]
+            XCTAssertTrue(preview.waitForExistence(timeout: 10), "\(file) cannot reopen. \(app.debugDescription)")
+            XCTAssertEqual(preview.label, file)
+            outputSnapshot(file)
+            let close = app.navigationBars[file].buttons["Fermer"]
+            XCTAssertTrue(close.waitForExistence(timeout: 8), app.debugDescription)
+            close.tap()
+        }
+    }
+
+    private func launchOutputQA(_ kind: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-output-qa=\(kind)"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 15), app.debugDescription)
+        studio.tap()
+        return app
+    }
+
+    private func runOutputCompression(_ app: XCUIApplication) throws {
+        let original = app.descendants(matching: .any)["studio-compression-original"].firstMatch
+        for _ in 0..<6 where !original.isHittable { app.swipeUp() }
+        XCTAssertTrue(original.waitForExistence(timeout: 15), app.debugDescription)
+        let originalBytes = try XCTUnwrap(Int((original.value as? String) ?? ""))
+        let target = app.descendants(matching: .any)["studio-compression-target"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 10))
+        XCTAssertEqual(Int((target.value as? String) ?? ""), originalBytes / 5)
+        let compress = app.buttons["Compresser maintenant"]
+        for _ in 0..<4 where !compress.isHittable { app.swipeUp() }
+        XCTAssertTrue(compress.waitForExistence(timeout: 10), app.debugDescription)
+        compress.tap()
+        XCTAssertTrue(app.segmentedControls["qr-compression-compare"].waitForExistence(timeout: 60), app.debugDescription)
+    }
+
+    private func outputProof(_ app: XCUIApplication, id: String, fields: Int) throws -> [String] {
+        let item = app.staticTexts[id]
+        XCTAssertTrue(item.waitForExistence(timeout: 45), app.debugDescription)
+        let evidence = item.label.components(separatedBy: "|")
+        print("[STUDIO-OUTPUT-QA \(id)] \(item.label)")
+        return try XCTUnwrap(evidence.count == fields ? evidence : nil, item.label)
+    }
+
+    private func outputSnapshot(_ name: String) {
+        let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        capture.name = name
+        capture.lifetime = .keepAlways
+        add(capture)
     }
 }
