@@ -1690,7 +1690,9 @@ private struct YaroRegionScan: Sendable {
 private enum YaroRegionDetector {
     private static let labels: Set<String> = [
         "nom", "prenom", "nom et prenom", "prenom et nom", "nom complet",
-        "nom de famille", "specialisation", "formation", "filiere", "promotion",
+        "nom de famille", "ne(e) le", "ne le", "nee le", "demeurant", "d emeurant",
+        "domicilie(e) a", "domicilie a", "domiciliee a",
+        "specialisation", "formation", "filiere", "promotion",
         "annee", "annee scolaire", "annee d'etudes", "date", "date de naissance",
         "lieu de naissance", "adresse", "adresse postale", "adresse de domicile", "ville", "code postal", "telephone",
         "numero de telephone", "email", "e-mail", "courriel",
@@ -1714,7 +1716,7 @@ private enum YaroRegionDetector {
     private static func matches(_ text: String) -> [(String, NSRange, NSRange)] {
         let ns = text as NSString
         guard let regex = try? NSRegularExpression(
-            pattern: #"(?m)([^\r\n:_.…]{1,60}):[ \t]*([_.…]{3,}(?:[ \t]+[_.…]{2,})*)"#) else { return [] }
+            pattern: #"(?m)([^\r\n:_.…·]{1,60}?)[ \t]*:?[ \t]*([_.…·]{3,}(?:[ \t]+[_.…·]{2,})*)"#) else { return [] }
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
             let labelRange = match.range(at: 1)
             let blankRange = match.range(at: 2)
@@ -1981,6 +1983,7 @@ private struct StudioSignatureView: View {
         let annotation: PDFAnnotation
         var detectedBounds: CGRect? = nil
         var fromOCR = false
+        var preferredFont: UIFont? = nil
         var inferred: Bool { detectedBounds != nil }
     }
 
@@ -2287,6 +2290,9 @@ private struct StudioSignatureView: View {
                         TextField("Valeur du champ", text: $fieldText, axis: .vertical)
                             .textContentType(nil).autocorrectionDisabled().lineLimit(1...4)
                             .accessibilityIdentifier("studio-native-field-value")
+                        Button("Vider le champ") { fieldText = "" }
+                            .disabled(fieldText.isEmpty)
+                            .accessibilityIdentifier("studio-form-clear-field")
                         if let fieldValidation {
                             Text(verbatim: fieldValidation).font(.caption).foregroundStyle(.red)
                         }
@@ -2313,6 +2319,8 @@ private struct StudioSignatureView: View {
                     }
                 }
                 .presentationDetents([.medium, .large])
+                .interactiveDismissDisabled()
+                .onChange(of: fieldText) { _, _ in fieldValidation = nil }
             }
             .alert(fillMode ? LocalizedStringKey("Modification impossible") : "Signature impossible", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK") { error = nil }
@@ -2357,7 +2365,8 @@ private struct StudioSignatureView: View {
             case .fields:
                 if let document {
                     let fields = fillableFields(in: document)
-                    if !fields.isEmpty {
+                    let regions = yaroFields.filter { $0.inferred }
+                    if !fields.isEmpty || !regions.isEmpty {
                         Menu("Choisir un champ", systemImage: "list.bullet") {
                             ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
                                 Button {
@@ -2365,6 +2374,12 @@ private struct StudioSignatureView: View {
                                 } label: {
                                     Text(verbatim: fieldMenuTitle(field, index: index, fields: fields, document: document))
                                 }
+                            }
+                            ForEach(regions) { region in
+                                Button { openField(region.annotation) } label: {
+                                    Text(verbatim: "\(region.label) · Page \(region.pageIndex + 1)")
+                                }
+                                .accessibilityIdentifier("studio-form-region-\(region.id)")
                             }
                         }.buttonStyle(.bordered)
                         .accessibilityIdentifier("studio-form-field-menu")
@@ -2826,7 +2841,8 @@ private struct StudioSignatureView: View {
                 note.border = border
                 fields.append(YaroField(id: "p\(region.pageIndex + 1)r\(index + 1)", label: region.label,
                                         pageIndex: region.pageIndex, annotation: note,
-                                        detectedBounds: region.bounds, fromOCR: region.fromOCR))
+                                        detectedBounds: region.bounds, fromOCR: region.fromOCR,
+                                        preferredFont: note.font))
             }
             yaroFields = fields.sorted {
                 if $0.pageIndex != $1.pageIndex { return $0.pageIndex < $1.pageIndex }
@@ -2971,11 +2987,28 @@ private struct StudioSignatureView: View {
     }
     #endif
 
+    private func fittingYaroFont(_ value: String, field: YaroField, bounds: CGRect) -> UIFont? {
+        guard !value.contains(where: { $0.isNewline }), value.count <= 2000,
+              let original = field.preferredFont ?? field.annotation.font,
+              bounds.width > 6, bounds.height > 2 else { return nil }
+        // Keep the source font and size where possible; reduce only to a readable floor.
+        let minimum = min(original.pointSize, 9)
+        var points = original.pointSize
+        while points >= minimum {
+            let font = original.withSize(points)
+            let measured = (value as NSString).size(withAttributes: [.font: font])
+            if measured.width <= bounds.width - 6 && font.lineHeight <= bounds.height {
+                return font
+            }
+            if points == minimum { break }
+            points = max(minimum, points - 0.5)
+        }
+        return nil
+    }
+
     private func yaroValueFits(_ value: String, field: YaroField) -> Bool {
         guard let rect = field.detectedBounds else { return true }
-        guard !value.contains(where: { $0.isNewline }), let font = field.annotation.font else { return false }
-        let size = (value as NSString).size(withAttributes: [.font: font])
-        return size.width <= rect.width - 6 && font.lineHeight <= rect.height
+        return fittingYaroFont(value, field: field, bounds: rect) != nil
     }
 
     private func makeYaroChange(_ field: YaroField, value: String) -> StudioEditAction? {
@@ -2985,9 +3018,11 @@ private struct StudioSignatureView: View {
         let annotation = field.annotation
         if let rect = field.detectedBounds {
             guard page.bounds(for: .cropBox).standardized.contains(rect),
-                  !page.annotations.contains(where: { $0.bounds.intersects(rect) }) else { return nil }
+                  !page.annotations.contains(where: { $0.bounds.intersects(rect) }),
+                  let font = fittingYaroFont(value, field: field, bounds: rect) else { return nil }
             let insert = {
                 annotation.bounds = rect
+                annotation.font = font
                 annotation.contents = value
                 track(annotation, on: page, signature: false)
             }
@@ -3066,7 +3101,17 @@ private struct StudioSignatureView: View {
         case .fields:
             guard let field = page.annotations.reversed().first(where: {
                 $0.type == "Widget" && $0.bounds.contains(point) && !$0.isReadOnly
-            }) else { return }
+            }) else {
+                guard let document else { return }
+                let index = document.index(for: page)
+                let candidates = yaroFields.filter {
+                    $0.inferred && $0.pageIndex == index && $0.annotation.bounds.contains(point)
+                }
+                if candidates.count == 1, let candidate = candidates.first {
+                    openField(candidate.annotation)
+                }
+                return
+            }
             if field.widgetFieldType == .text && !field.isPasswordField {
                 openField(field)
             } else if field.widgetFieldType == .button && field.widgetControlType == .checkBoxControl {
@@ -3261,6 +3306,7 @@ private struct StudioSignatureView: View {
         fieldValidation = nil
         if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
             pageJump = region.pageIndex
+            focusedGuide = StudioGuideTarget(page: region.pageIndex, bounds: field.bounds)
             fieldText = yaroIsEmpty(region) ? "" : (field.contents ?? "")
         } else {
             if let page = field.page, let document { pageJump = document.index(for: page) }
@@ -3280,19 +3326,52 @@ private struct StudioSignatureView: View {
     private func applyField(_ field: PDFAnnotation, continueGuided: Bool = false) {
         if let region = yaroFields.first(where: { $0.annotation === field && $0.inferred }) {
             let value = fieldText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let change = makeYaroChange(region, value: value) else {
-                fieldValidation = "Le texte ne tient pas dans la zone, ou la zone a changé. Ajustez la saisie ou utilisez l’outil Texte."
-                return
+            if yaroIsEmpty(region) {
+                if !value.isEmpty {
+                    guard let change = makeYaroChange(region, value: value) else {
+                        fieldValidation = "Le texte ne tient pas dans la zone à une taille lisible, ou la zone a changé. Votre saisie est conservée."
+                        return
+                    }
+                    change.redo()
+                    register(undo: change.undo, redo: change.redo)
+                }
+            } else {
+                // A manual correction must update the existing annotation in place.
+                // The AI path still refuses to overwrite a previously filled field.
+                guard let document, let page = document.page(at: region.pageIndex),
+                      field.page === page else {
+                    fieldValidation = "La zone a changé. Votre saisie est conservée."
+                    return
+                }
+                if value.isEmpty {
+                    remove(field)
+                } else if field.contents != value {
+                    let bounds = field.bounds.standardized
+                    guard page.bounds(for: .cropBox).standardized.contains(bounds),
+                          !page.annotations.contains(where: { $0 !== field && $0.bounds.intersects(bounds) }),
+                          let font = fittingYaroFont(value, field: region, bounds: bounds) else {
+                        fieldValidation = "Le texte ne tient pas dans la zone à une taille lisible, ou la zone a changé. Votre saisie est conservée."
+                        return
+                    }
+                    let previous = field.contents
+                    let previousFont = field.font
+                    field.contents = value
+                    field.font = font
+                    register(undo: { field.contents = previous; field.font = previousFont },
+                             redo: { field.contents = value; field.font = font })
+                }
             }
-            change.redo()
-            register(undo: change.undo, redo: change.redo)
             if continueGuided { queueNextGuidedField(after: field) }
             editingField = nil
-            yaroMessage = "Le champ \(region.label) est renseigné. Vérifiez sa position et continuez si nécessaire."
+            yaroMessage = value.isEmpty ? "Le champ \(region.label) est vide." : "Le champ \(region.label) est renseigné. Vérifiez sa position et continuez si nécessaire."
             return
         }
         let maximum = field.maximumLength > 0 ? min(field.maximumLength, 2000) : 2000
-        let value = String(fieldText.prefix(maximum))
+        guard fieldText.count <= maximum else {
+            fieldValidation = "Ce champ accepte \(maximum) caractères au maximum. Votre saisie est conservée."
+            return
+        }
+        let value = fieldText
         guard field.widgetStringValue != value else {
             if continueGuided { queueNextGuidedField(after: field) }
             editingField = nil
