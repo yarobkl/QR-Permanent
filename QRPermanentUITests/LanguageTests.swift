@@ -343,6 +343,49 @@ final class PDFFormTests: XCTestCase {
         capture("Yaro-static-field-roundtrip")
     }
 
+    func testYaroDetectedFieldCanBeCorrected() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-yaro-static-fixture"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let menu = app.buttons["studio-form-field-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+        menu.tap()
+        let region = app.buttons["studio-form-region-p1r1"]
+        XCTAssertTrue(region.waitForExistence(timeout: 8))
+        region.tap()
+        let input = app.descendants(matching: .any)["studio-native-field-value"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        input.typeText("Commerce")
+        app.buttons["Appliquer"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        menu.tap()
+        region.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, "Commerce")
+        app.buttons["studio-form-clear-field"].tap()
+        input.tap()
+        input.typeText("Management")
+        app.buttons["Appliquer"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        menu.tap()
+        region.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, "Management")
+        app.buttons["Annuler"].tap()
+        let create = app.buttons["Créer une copie"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
+    }
+
     func testFillSignDateAndReopenPDFCopy() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
@@ -511,6 +554,7 @@ final class StudioOriginalPDFTests: XCTestCase {
         blocks.tap()
         let oldBlock = app.buttons["DATE 2026"]
         XCTAssertTrue(oldBlock.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons[": ...................."].exists, "Printed writing guides must not be editable text rows")
         oldBlock.tap()
         let clear = app.buttons["original-pdf-clear-input"]
         XCTAssertTrue(clear.waitForExistence(timeout: 10))
