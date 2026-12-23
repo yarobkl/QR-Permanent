@@ -48,6 +48,7 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var entries: [CleanerEntry] = []
     @Published var access: CleanerAccess = .notRequested
     @Published var scanning = false
+    @Published var awaitingPermission = false
     @Published var checked = 0
     @Published var total = 0
     @Published var skipped = 0
@@ -68,7 +69,7 @@ private final class PhotoCleanerModel: ObservableObject {
         scanning = true; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.scanning = false; self.task = nil }
+            defer { self.scanning = false; self.awaitingPermission = false; self.task = nil }
             #if DEBUG && targetEnvironment(simulator)
             if self.demo {
                 self.runFixture()
@@ -76,7 +77,11 @@ private final class PhotoCleanerModel: ObservableObject {
             }
             #endif
             var permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            if permission == .notDetermined { permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+            if permission == .notDetermined {
+                self.awaitingPermission = true
+                permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                self.awaitingPermission = false
+            }
             guard !Task.isCancelled else { return }
             guard permission == .authorized || permission == .limited else { self.access = .denied; return }
             self.access = permission == .limited ? .limited : .granted
@@ -217,7 +222,7 @@ struct PhotoCleanerView: View {
                 if model.scanning {
                     Section {
                         ProgressView(value: Double(model.checked), total: Double(max(1, model.total)))
-                        Text(tr("Analyse en cours…")).font(.headline)
+                        Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" : "Analyse en cours…")).font(.headline)
                         Text("\(model.checked) / \(model.total)").monospacedDigit()
                         Button(tr("Annuler l’analyse"), role: .cancel) { model.stop() }
                             .accessibilityIdentifier("cleaner-stop")
@@ -419,11 +424,19 @@ private struct CleanerReviewView: View {
                     .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
                     .offset(x: drag.width, y: drag.height / 5)
                     .rotationEffect(.degrees(Double(drag.width / 28)))
-                    .gesture(DragGesture().onChanged { drag = $0.translation }.onEnded { value in
-                        if value.translation.width < -75 && ready { choose(.mark) }
-                        else if value.translation.width > 75 { choose(.keep) }
+                    // Recognize a horizontal drag anywhere on the entire preview,
+                    // including its empty margins, not only on the rendered image.
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { value in
+                        if abs(value.translation.width) > abs(value.translation.height) { drag = value.translation }
+                    }.onEnded { value in
+                        let horizontal = abs(value.translation.width) > abs(value.translation.height)
+                        if horizontal && value.translation.width < -70 && ready { choose(.mark) }
+                        else if horizontal && value.translation.width > 70 { choose(.keep) }
                         else { resetDrag() }
                     })
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(tr("Aperçu"))
                     .accessibilityIdentifier("cleaner-card")
                     HStack {
                         if let date = item.created { Text(date, style: .date) }

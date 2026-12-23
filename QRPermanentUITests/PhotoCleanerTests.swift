@@ -40,14 +40,23 @@ final class PhotoCleanerTests: XCTestCase {
     func testSwipeUndoReviewRemoveAndCancelNoDeletion() {
         let app = app("--cleaner-fixture")
         open(app); deck(app)
-        app.descendants(matching: .any)["cleaner-card"].firstMatch.swipeLeft()
+        let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThan(card.frame.width, 200, "The whole card must be a swipe target")
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.50)))
         let selected = app.staticTexts["cleaner-selected-count"]
         XCTAssertTrue(selected.waitForExistence(timeout: 8))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label ENDSWITH %@", "1"), object: selected)], timeout: 8), .completed)
         app.buttons["cleaner-undo"].tap()
         XCTAssertTrue(selected.label.hasSuffix("0"))
-        let keep = app.buttons["cleaner-keep"]
-        keep.tap()
+        // Exercise the right swipe as well as button-based deletion below.
+        let restored = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: restored.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.50)))
+        let progress = app.staticTexts["cleaner-progress"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "2"), object:progress)], timeout: 10), .completed, app.debugDescription)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 10), .completed)
         app.buttons["cleaner-mark"].tap()
         app.buttons["cleaner-review"].tap()
@@ -101,8 +110,26 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
     }
     func testRealPhotoKitScanUsesAuthorizedSimulatorLibrary() {
+        // Xcode may reinstall the target despite simctl privacy grant. Accept
+        // only the native full-access prompt for our isolated synthetic library.
+        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
+        let monitor = addUIInterruptionMonitor(withDescription: "Synthetic Photos library permission") { alert in
+            guard alert.label.contains("Photo") || alert.label.contains("photo") else { return false }
+            let button = alert.buttons.matching(allowed).firstMatch
+            guard button.exists else { return false }
+            button.tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
         let app = app("--cleaner-real-simulator")
         open(app)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = springboard.alerts.firstMatch
+        if alert.waitForExistence(timeout: 8) {
+            let full = alert.buttons.matching(allowed).firstMatch
+            XCTAssertTrue(full.exists, "Unexpected Photos prompt: \(alert.debugDescription)")
+            full.tap()
+        }
         let duplicate = app.buttons["cleaner-category-duplicates"]
         XCTAssertTrue(duplicate.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertTrue(app.buttons["cleaner-category-screenshots"].exists)
