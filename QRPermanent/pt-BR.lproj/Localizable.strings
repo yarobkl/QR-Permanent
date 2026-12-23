@@ -349,3 +349,62 @@
 
 "Poids cible" = "Tamanho desejado";
 "Texte, signature et date" = "Texto, assinatura e data";
+
+/* Nettoyage local de Photos */
+"Nettoyer" = "Limpar";
+"Captures d’écran" = "Capturas de tela";
+"Doublons exacts" = "Duplicatas exatas";
+"Vidéos lourdes" = "Vídeos grandes";
+"Analyse en cours…" = "Analisando…";
+"Annuler l’analyse" = "Cancelar análise";
+"Accès Photos nécessaire" = "Acesso às Fotos necessário";
+"Vous pouvez autoriser seulement certaines photos." = "Você pode permitir acesso apenas às fotos escolhidas.";
+"Ouvrir les réglages" = "Abrir Ajustes";
+"Réessayer" = "Tentar novamente";
+"Espace récupérable estimé" = "Espaço recuperável estimado";
+"Les tailles connues ne garantissent pas la place libérée immédiatement." = "Os tamanhos conhecidos não garantem espaço liberado imediatamente.";
+"Accès limité aux photos autorisées" = "Acesso limitado às fotos autorizadas";
+"Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Os favoritos são mantidos. Uma cópia de cada duplicata exata é protegida.";
+"Aucun élément à trier" = "Nada para organizar";
+"Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "Alguns arquivos do iCloud, editados ou indisponíveis não puderam ser comparados.";
+"Analyser à nouveau" = "Analisar novamente";
+"Faites de la place" = "Libere espaço";
+"Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Encontre capturas, duplicatas exatas e vídeos grandes.";
+"Analyser mes photos" = "Analisar minhas fotos";
+"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Análise no seu iPhone. Nada é apagado sem sua confirmação.";
+"Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Seleção apagada. Fotos pode mantê-la em Apagados recentemente.";
+"Photo de test" = "Foto de teste";
+"Aperçu indisponible" = "Prévia indisponível";
+"Vérifier la sélection" = "Revisar seleção";
+"Retour" = "Voltar";
+"Abandonner la sélection ?" = "Descartar seleção?";
+"Abandonner" = "Descartar";
+"Suppression non effectuée" = "Exclusão não realizada";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "A seleção foi mantida. Verifique o acesso às Fotos ou analise novamente se a fototeca mudou.";
+"À supprimer : %lld" = "Para apagar: %lld";
+"Taille inconnue" = "Tamanho desconhecido";
+"Une copie identique sera conservée" = "Uma cópia idêntica será mantida";
+"À supprimer" = "Para apagar";
+"Garder" = "Manter";
+"Glissez à gauche ou à droite" = "Deslize à esquerda ou direita";
+"Tri terminé" = "Triagem concluída";
+"Vérifiez les éléments sélectionnés avant de supprimer." = "Revise os itens selecionados antes de apagar.";
+"Annuler le dernier geste" = "Desfazer último gesto";
+"%lld élément(s) sélectionné(s)" = "%lld item(ns) selecionado(s)";
+"Taille estimée des fichiers sélectionnés." = "Tamanho estimado dos arquivos selecionados.";
+"Retirer de la sélection" = "Retirar da seleção";
+"Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "Com Fotos do iCloud ativado, a exclusão também pode afetar outros dispositivos.";
+"Les éléments restent généralement 30 jours dans Supprimées récemment." = "Os itens geralmente permanecem 30 dias em Apagados recentemente.";
+"Confirmer dans Photos" = "Confirmar no Fotos";
+
+/* Existing Studio PDF English parity */
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "Abra as ferramentas para escolher ou desenhar sua assinatura.";
+"Touchez la page pour poser votre signature." = "Toque na página para colocar sua assinatura.";
+"Touchez la page pour poser la date." = "Toque na página para colocar a data.";
+"Réduire le poids" = "Reduzir o tamanho";
+"Touchez la page pour ajouter du texte." = "Toque na página para adicionar texto.";
+"Outils du PDF" = "Ferramentas PDF";
+"Choisir un fichier PDF" = "Escolher um arquivo PDF";
+"Options de compression" = "Opções de compressão";
+"Replier les outils" = "Recolher ferramentas";
+"%lld élément(s) analysé(s)" = "%lld item(ns) analisado(s)";

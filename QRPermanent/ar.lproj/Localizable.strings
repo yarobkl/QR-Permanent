@@ -349,3 +349,62 @@
 
 "Poids cible" = "الحجم المستهدف";
 "Texte, signature et date" = "نص وتوقيع وتاريخ";
+
+/* Nettoyage local de Photos */
+"Nettoyer" = "تنظيف";
+"Captures d’écran" = "لقطات الشاشة";
+"Doublons exacts" = "نسخ مكررة مطابقة";
+"Vidéos lourdes" = "مقاطع فيديو كبيرة";
+"Analyse en cours…" = "جارٍ التحليل…";
+"Annuler l’analyse" = "إلغاء التحليل";
+"Accès Photos nécessaire" = "يلزم الوصول إلى الصور";
+"Vous pouvez autoriser seulement certaines photos." = "يمكنك السماح بالوصول إلى صور محددة فقط.";
+"Ouvrir les réglages" = "فتح الإعدادات";
+"Réessayer" = "إعادة المحاولة";
+"Espace récupérable estimé" = "المساحة المقدرة القابلة للاسترداد";
+"Les tailles connues ne garantissent pas la place libérée immédiatement." = "أحجام الملفات المعروفة لا تضمن تحرير المساحة فورًا.";
+"Accès limité aux photos autorisées" = "الوصول محدود إلى الصور المسموح بها";
+"Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "يتم الاحتفاظ بالمفضلة وحماية نسخة من كل تكرار مطابق.";
+"Aucun élément à trier" = "لا عناصر للفرز";
+"Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "تعذرت مقارنة بعض ملفات iCloud أو الملفات المعدلة أو غير المتاحة.";
+"Analyser à nouveau" = "إعادة التحليل";
+"Faites de la place" = "حرّر مساحة";
+"Retrouvez vos captures, doublons exacts et vidéos lourdes." = "اعثر على لقطات الشاشة والنسخ المطابقة والفيديوهات الكبيرة.";
+"Analyser mes photos" = "تحليل صوري";
+"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "التحليل على iPhone. لا حذف دون تأكيدك.";
+"Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "تم حذف التحديد. قد تحتفظ الصور به في المحذوفة مؤخرًا.";
+"Photo de test" = "صورة اختبار";
+"Aperçu indisponible" = "المعاينة غير متاحة";
+"Vérifier la sélection" = "مراجعة التحديد";
+"Retour" = "رجوع";
+"Abandonner la sélection ?" = "هل تريد تجاهل التحديد؟";
+"Abandonner" = "تجاهل";
+"Suppression non effectuée" = "لم يكتمل الحذف";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "تم الاحتفاظ بتحديدك. تحقق من الوصول إلى الصور أو أعد التحليل إذا تغيرت المكتبة.";
+"À supprimer : %lld" = "للحذف: %lld";
+"Taille inconnue" = "حجم غير معروف";
+"Une copie identique sera conservée" = "سيتم الاحتفاظ بنسخة مطابقة";
+"À supprimer" = "للحذف";
+"Garder" = "احتفاظ";
+"Glissez à gauche ou à droite" = "اسحب لليسار أو لليمين";
+"Tri terminé" = "اكتمل الفرز";
+"Vérifiez les éléments sélectionnés avant de supprimer." = "راجع العناصر المحددة قبل الحذف.";
+"Annuler le dernier geste" = "تراجع عن آخر إيماءة";
+"%lld élément(s) sélectionné(s)" = "%lld عنصر محدد";
+"Taille estimée des fichiers sélectionnés." = "الحجم المقدر للملفات المحددة.";
+"Retirer de la sélection" = "إزالة من التحديد";
+"Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "إذا كانت صور iCloud مفعلة، قد يؤثر الحذف أيضًا على أجهزتك الأخرى.";
+"Les éléments restent généralement 30 jours dans Supprimées récemment." = "تبقى العناصر عادةً 30 يومًا في المحذوفة مؤخرًا.";
+"Confirmer dans Photos" = "التأكيد في الصور";
+
+/* Existing Studio PDF English parity */
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "افتح الأدوات لاختيار توقيعك أو رسمه.";
+"Touchez la page pour poser votre signature." = "المس الصفحة لوضع توقيعك.";
+"Touchez la page pour poser la date." = "المس الصفحة لوضع التاريخ.";
+"Réduire le poids" = "تقليل حجم الملف";
+"Touchez la page pour ajouter du texte." = "المس الصفحة لإضافة النص.";
+"Outils du PDF" = "أدوات PDF";
+"Choisir un fichier PDF" = "اختيار ملف PDF";
+"Options de compression" = "خيارات الضغط";
+"Replier les outils" = "طي الأدوات";
+"%lld élément(s) analysé(s)" = "تم تحليل %lld عنصر";

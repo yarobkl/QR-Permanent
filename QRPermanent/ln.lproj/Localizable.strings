@@ -349,3 +349,62 @@
 
 "Poids cible" = "Kilo oyo tozali koluka";
 "Texte, signature et date" = "Makomi, sinyatire mpe dati";
+
+/* Nettoyage local de Photos */
+"Nettoyer" = "Kopɛtola";
+"Captures d’écran" = "Bilili ya écran";
+"Doublons exacts" = "Bilili ya ndenge moko mpenza";
+"Vidéos lourdes" = "Bavideo ya kilo";
+"Analyse en cours…" = "Kotalela ezali kosalema…";
+"Annuler l’analyse" = "Kolongola botali";
+"Accès Photos nécessaire" = "Ndinga ya kokɔta na Bilili esengeli";
+"Vous pouvez autoriser seulement certaines photos." = "Okoki kondima kaka bilili oponi.";
+"Ouvrir les réglages" = "Fungola bobongisi";
+"Réessayer" = "Meka lisusu";
+"Espace récupérable estimé" = "Esika oyo ekoki kozonga";
+"Les tailles connues ne garantissent pas la place libérée immédiatement." = "Kilo ya bafichiers elakisi te esika ekozonga mbala moko.";
+"Accès limité aux photos autorisées" = "Kaka bilili oyo ondimi";
+"Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Bilili ya motema ebatelami. Kopi moko ya bilili ndenge moko ekobatelama.";
+"Aucun élément à trier" = "Eloko ya kopona ezali te";
+"Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "Bafichiers mosusu ya iCloud, ebongwani to ezangi, ekokaki kokokanisama te.";
+"Analyser à nouveau" = "Talela lisusu";
+"Faites de la place" = "Pesa esika";
+"Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Luka bilili ya écran, bilili ndenge moko mpe bavideo ya kilo.";
+"Analyser mes photos" = "Talela bilili na ngai";
+"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Botali na iPhone na yo. Eloko elongwami te soki ondimi te.";
+"Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Biloko oponi elongolami. Photos ekoki kobatela yango na biloko elongolami kala mingi te.";
+"Photo de test" = "Elili ya komeka";
+"Aperçu indisponible" = "Elili ya kotala ezali te";
+"Vérifier la sélection" = "Talela oyo oponi";
+"Retour" = "Zonga";
+"Abandonner la sélection ?" = "Kotika oyo oponi?";
+"Abandonner" = "Tika";
+"Suppression non effectuée" = "Kolongola esalemi te";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "Oyo oponi ebatelami. Tala ndinga ya Bilili to talela lisusu soki bilili ebongwani.";
+"À supprimer : %lld" = "Ya kolongola: %lld";
+"Taille inconnue" = "Kilo eyebani te";
+"Une copie identique sera conservée" = "Kopi moko ndenge moko ekobatelama";
+"À supprimer" = "Ya kolongola";
+"Garder" = "Batela";
+"Glissez à gauche ou à droite" = "Benda na lobɔkɔ ya mwasi to ya mobali";
+"Tri terminé" = "Kopona esili";
+"Vérifiez les éléments sélectionnés avant de supprimer." = "Talá biloko oponi liboso ya kolongola.";
+"Annuler le dernier geste" = "Zongisa likambo ya nsuka";
+"%lld élément(s) sélectionné(s)" = "Biloko %lld oponi";
+"Taille estimée des fichiers sélectionnés." = "Kilo ya kokanisa ya bafichiers oponi.";
+"Retirer de la sélection" = "Longola na oyo oponi";
+"Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "Soki Photos iCloud ezali kosala, kolongola ekoki kosimba ba appareils na yo mosusu.";
+"Les éléments restent généralement 30 jours dans Supprimées récemment." = "Biloko etikalaka mbala mingi mikolo 30 na oyo elongolami kala mingi te.";
+"Confirmer dans Photos" = "Ndima na Photos";
+
+/* Existing Studio PDF English parity */
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "Fungola bisaleli mpo na kopona to kosala signature na yo.";
+"Touchez la page pour poser votre signature." = "Simba lokasa mpo na kotia signature na yo.";
+"Touchez la page pour poser la date." = "Simba lokasa mpo na kotia mokolo.";
+"Réduire le poids" = "Kokitisá kilo";
+"Touchez la page pour ajouter du texte." = "Simba lokasa mpo na kobakisa makomi.";
+"Outils du PDF" = "Bisaleli ya PDF";
+"Choisir un fichier PDF" = "Pona fichier PDF";
+"Options de compression" = "Boponi ya kokitisa kilo";
+"Replier les outils" = "Kobomba bisaleli";
+"%lld élément(s) analysé(s)" = "Biloko %lld etalelami";

@@ -1,1 +1,2 @@
 "NSCameraUsageDescription" = "QR Permanent uses the camera to scan documents in PDF Studio.";
+"NSPhotoLibraryUsageDescription" = "QR Permanent analyzes authorized photos to find screenshots, exact duplicates and large videos. You confirm every deletion.";

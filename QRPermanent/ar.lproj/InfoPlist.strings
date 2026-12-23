@@ -1,1 +1,2 @@
 "NSCameraUsageDescription" = "يستخدم QR Permanent الكاميرا لمسح المستندات ضوئيًا في استوديو PDF.";
+"NSPhotoLibraryUsageDescription" = "يحلل QR Permanent الصور المصرح بها للعثور على لقطات الشاشة والنسخ المطابقة والفيديوهات الكبيرة. تؤكد كل عملية حذف.";

@@ -29,6 +29,9 @@
 		A10000000000000000000011 /* LanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000040; };
 		A10000000000000000000012 /* WalletPassRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* WalletPassRequest.swift */; };
 		A10000000000000000000014 /* QRDocumentComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000014 /* QRDocumentComposer.swift */; };
+		A10000000000000000000019 = {isa = PBXBuildFile; fileRef = B10000000000000000000019; };
+		A1000000000000000000001A = {isa = PBXBuildFile; fileRef = B1000000000000000000001A; };
+		A1000000000000000000001B = {isa = PBXBuildFile; fileRef = B1000000000000000000001B; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -67,6 +70,9 @@
 		B10000000000000000000041 /* QRPermanentUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QRPermanentUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000000000000000000013 /* WalletPassRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletPassRequest.swift; sourceTree = "<group>"; };
 		B10000000000000000000014 /* QRDocumentComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRDocumentComposer.swift; sourceTree = "<group>"; };
+		B10000000000000000000019 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCleanerLogic.swift; sourceTree = "<group>"; };
+		B1000000000000000000001A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCleanerView.swift; sourceTree = "<group>"; };
+		B1000000000000000000001B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCleanerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,12 +83,12 @@
 /* Begin PBXGroup section */
 		D10000000000000000000001 = {isa = PBXGroup; children = (D10000000000000000000002 /* QRPermanent */, D10000000000000000000007 /* Products */, D10000000000000000000008); sourceTree = "<group>"; };
 		D10000000000000000000002 /* QRPermanent */ = {isa = PBXGroup; children = (B10000000000000000000001 /* QRPermanentApp.swift */, D10000000000000000000003 /* Models */, D10000000000000000000004 /* Services */, D10000000000000000000005 /* Utilities */, D10000000000000000000006 /* Views */, B1000000000000000000000C /* Assets.xcassets */, B1000000000000000000000D /* Info.plist */, B10000000000000000000011, B10000000000000000000012, B10000000000000000000018); path = QRPermanent; sourceTree = "<group>"; };
-		D10000000000000000000003 /* Models */ = {isa = PBXGroup; children = (B10000000000000000000002 /* QRCodeItem.swift */); path = Models; sourceTree = "<group>"; };
+		D10000000000000000000003 /* Models */ = {isa = PBXGroup; children = (B10000000000000000000002 /* QRCodeItem.swift */, B10000000000000000000019); path = Models; sourceTree = "<group>"; };
 		D10000000000000000000004 /* Services */ = {isa = PBXGroup; children = (B10000000000000000000003 /* QRCodeGenerator.swift */, B10000000000000000000004 /* QRCodePayloadBuilder.swift */, B1000000000000000000000F /* QRCodeExport.swift */, B10000000000000000000013 /* WalletPassRequest.swift */, B10000000000000000000015); path = Services; sourceTree = "<group>"; };
 		D10000000000000000000005 /* Utilities */ = {isa = PBXGroup; children = (B10000000000000000000005 /* Color+Hex.swift */, B10000000000000000000010); path = Utilities; sourceTree = "<group>"; };
-		D10000000000000000000006 /* Views */ = {isa = PBXGroup; children = (B10000000000000000000006 /* RootTabView.swift */, B10000000000000000000007 /* CreateView.swift */, B10000000000000000000008 /* CodesView.swift */, B10000000000000000000009 /* QRCodeDetailView.swift */, B1000000000000000000000A /* WalletView.swift */, B1000000000000000000000B /* AboutView.swift */, B10000000000000000000014 /* QRDocumentComposer.swift */, B10000000000000000000016); path = Views; sourceTree = "<group>"; };
+		D10000000000000000000006 /* Views */ = {isa = PBXGroup; children = (B10000000000000000000006 /* RootTabView.swift */, B10000000000000000000007 /* CreateView.swift */, B10000000000000000000008 /* CodesView.swift */, B10000000000000000000009 /* QRCodeDetailView.swift */, B1000000000000000000000A /* WalletView.swift */, B1000000000000000000000B /* AboutView.swift */, B10000000000000000000014 /* QRDocumentComposer.swift */, B10000000000000000000016, B1000000000000000000001A); path = Views; sourceTree = "<group>"; };
 		D10000000000000000000007 /* Products */ = {isa = PBXGroup; children = (B1000000000000000000000E /* QR Permanent.app */, B10000000000000000000041); name = Products; sourceTree = "<group>"; };
-		D10000000000000000000008 /* QRPermanentUITests */ = {isa = PBXGroup; children = (B10000000000000000000040); path = QRPermanentUITests; sourceTree = "<group>"; };
+		D10000000000000000000008 /* QRPermanentUITests */ = {isa = PBXGroup; children = (B10000000000000000000040, B1000000000000000000001B); path = QRPermanentUITests; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXVariantGroup section */
@@ -120,8 +126,8 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		C10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A1000000000000000000000E, A10000000000000000000012, A10000000000000000000014, A10000000000000000000015, A10000000000000000000016); runOnlyForDeploymentPostprocessing = 0; };
-		C10000000000000000000005 /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000011); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A1000000000000000000000E, A10000000000000000000012, A10000000000000000000014, A10000000000000000000015, A10000000000000000000016, A10000000000000000000019, A1000000000000000000001A); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000005 /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000011, A1000000000000000000001B); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */

@@ -43,6 +43,9 @@ struct RootTabView: View {
             PDFStudioView()
                 .tabItem { Label(AppLanguage.text("Studio PDF", locale: locale), systemImage: "doc.text") }
 
+            PhotoCleanerView()
+                .tabItem { Label(AppLanguage.text("Nettoyer", locale: locale), systemImage: "photo.on.rectangle.angled").accessibilityIdentifier("tab.cleaner") }
+
             AboutView()
                 .tabItem { Label(AppLanguage.text("Réglages", locale: locale), systemImage: "gearshape.fill").accessibilityIdentifier("tab.settings") }
         }

@@ -349,3 +349,62 @@
 
 "Poids cible" = "Poids cible";
 "Texte, signature et date" = "Texte, signature et date";
+
+/* Nettoyage local de Photos */
+"Nettoyer" = "Nettoyer";
+"Captures d’écran" = "Captures d’écran";
+"Doublons exacts" = "Doublons exacts";
+"Vidéos lourdes" = "Vidéos lourdes";
+"Analyse en cours…" = "Analyse en cours…";
+"Annuler l’analyse" = "Annuler l’analyse";
+"Accès Photos nécessaire" = "Accès Photos nécessaire";
+"Vous pouvez autoriser seulement certaines photos." = "Vous pouvez autoriser seulement certaines photos.";
+"Ouvrir les réglages" = "Ouvrir les réglages";
+"Réessayer" = "Réessayer";
+"Espace récupérable estimé" = "Espace récupérable estimé";
+"Les tailles connues ne garantissent pas la place libérée immédiatement." = "Les tailles connues ne garantissent pas la place libérée immédiatement.";
+"Accès limité aux photos autorisées" = "Accès limité aux photos autorisées";
+"Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Les favoris sont conservés. Une copie de chaque doublon exact est protégée.";
+"Aucun élément à trier" = "Aucun élément à trier";
+"Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés.";
+"Analyser à nouveau" = "Analyser à nouveau";
+"Faites de la place" = "Faites de la place";
+"Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Retrouvez vos captures, doublons exacts et vidéos lourdes.";
+"Analyser mes photos" = "Analyser mes photos";
+"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Analyse sur votre iPhone. Aucune suppression sans votre confirmation.";
+"Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Sélection supprimée. Photos peut la conserver dans Supprimées récemment.";
+"Photo de test" = "Photo de test";
+"Aperçu indisponible" = "Aperçu indisponible";
+"Vérifier la sélection" = "Vérifier la sélection";
+"Retour" = "Retour";
+"Abandonner la sélection ?" = "Abandonner la sélection ?";
+"Abandonner" = "Abandonner";
+"Suppression non effectuée" = "Suppression non effectuée";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé.";
+"À supprimer : %lld" = "À supprimer : %lld";
+"Taille inconnue" = "Taille inconnue";
+"Une copie identique sera conservée" = "Une copie identique sera conservée";
+"À supprimer" = "À supprimer";
+"Garder" = "Garder";
+"Glissez à gauche ou à droite" = "Glissez à gauche ou à droite";
+"Tri terminé" = "Tri terminé";
+"Vérifiez les éléments sélectionnés avant de supprimer." = "Vérifiez les éléments sélectionnés avant de supprimer.";
+"Annuler le dernier geste" = "Annuler le dernier geste";
+"%lld élément(s) sélectionné(s)" = "%lld élément(s) sélectionné(s)";
+"Taille estimée des fichiers sélectionnés." = "Taille estimée des fichiers sélectionnés.";
+"Retirer de la sélection" = "Retirer de la sélection";
+"Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils.";
+"Les éléments restent généralement 30 jours dans Supprimées récemment." = "Les éléments restent généralement 30 jours dans Supprimées récemment.";
+"Confirmer dans Photos" = "Confirmer dans Photos";
+
+/* Existing Studio PDF English parity */
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "Ouvrez les outils pour choisir ou dessiner votre signature.";
+"Touchez la page pour poser votre signature." = "Touchez la page pour poser votre signature.";
+"Touchez la page pour poser la date." = "Touchez la page pour poser la date.";
+"Réduire le poids" = "Réduire le poids";
+"Touchez la page pour ajouter du texte." = "Touchez la page pour ajouter du texte.";
+"Outils du PDF" = "Outils du PDF";
+"Choisir un fichier PDF" = "Choisir un fichier PDF";
+"Options de compression" = "Options de compression";
+"Replier les outils" = "Replier les outils";
+"%lld élément(s) analysé(s)" = "%lld élément(s) analysé(s)";

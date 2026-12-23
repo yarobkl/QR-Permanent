@@ -1,1 +1,2 @@
 "NSCameraUsageDescription" = "QR Permanent utilise l’appareil photo pour numériser vos documents dans le Studio PDF.";
+"NSPhotoLibraryUsageDescription" = "QR Permanent analyse les photos autorisées pour identifier les captures, doublons exacts et vidéos lourdes. Vous confirmez chaque suppression.";

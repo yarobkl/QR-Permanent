@@ -349,3 +349,62 @@
 
 "Poids cible" = "Tamaño objetivo";
 "Texte, signature et date" = "Texto, firma y fecha";
+
+/* Nettoyage local de Photos */
+"Nettoyer" = "Limpiar";
+"Captures d’écran" = "Capturas de pantalla";
+"Doublons exacts" = "Duplicados exactos";
+"Vidéos lourdes" = "Vídeos grandes";
+"Analyse en cours…" = "Analizando…";
+"Annuler l’analyse" = "Cancelar análisis";
+"Accès Photos nécessaire" = "Se requiere acceso a Fotos";
+"Vous pouvez autoriser seulement certaines photos." = "Puedes permitir el acceso solo a algunas fotos.";
+"Ouvrir les réglages" = "Abrir ajustes";
+"Réessayer" = "Reintentar";
+"Espace récupérable estimé" = "Espacio recuperable estimado";
+"Les tailles connues ne garantissent pas la place libérée immédiatement." = "Los tamaños conocidos no garantizan espacio liberado inmediatamente.";
+"Accès limité aux photos autorisées" = "Acceso limitado a fotos autorizadas";
+"Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Se conservan los favoritos. Se protege una copia de cada duplicado exacto.";
+"Aucun élément à trier" = "Nada que clasificar";
+"Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "No se pudieron comparar algunos archivos de iCloud, editados o no disponibles.";
+"Analyser à nouveau" = "Analizar de nuevo";
+"Faites de la place" = "Haz espacio";
+"Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Encuentra capturas, duplicados exactos y vídeos grandes.";
+"Analyser mes photos" = "Analizar mis fotos";
+"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Análisis en tu iPhone. Nada se elimina sin tu confirmación.";
+"Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Selección eliminada. Fotos puede conservarla en Eliminados recientemente.";
+"Photo de test" = "Foto de prueba";
+"Aperçu indisponible" = "Vista previa no disponible";
+"Vérifier la sélection" = "Revisar selección";
+"Retour" = "Volver";
+"Abandonner la sélection ?" = "¿Descartar selección?";
+"Abandonner" = "Descartar";
+"Suppression non effectuée" = "Eliminación no realizada";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "Se conserva tu selección. Comprueba el acceso a Fotos o analiza de nuevo si cambió la fototeca.";
+"À supprimer : %lld" = "Por eliminar: %lld";
+"Taille inconnue" = "Tamaño desconocido";
+"Une copie identique sera conservée" = "Se conservará una copia idéntica";
+"À supprimer" = "Por eliminar";
+"Garder" = "Conservar";
+"Glissez à gauche ou à droite" = "Desliza a izquierda o derecha";
+"Tri terminé" = "Clasificación terminada";
+"Vérifiez les éléments sélectionnés avant de supprimer." = "Revisa los elementos seleccionados antes de eliminar.";
+"Annuler le dernier geste" = "Deshacer último gesto";
+"%lld élément(s) sélectionné(s)" = "%lld elemento(s) seleccionado(s)";
+"Taille estimée des fichiers sélectionnés." = "Tamaño estimado de los archivos seleccionados.";
+"Retirer de la sélection" = "Quitar de la selección";
+"Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "Si Fotos en iCloud está activado, la eliminación también puede afectar a otros dispositivos.";
+"Les éléments restent généralement 30 jours dans Supprimées récemment." = "Los elementos suelen permanecer 30 días en Eliminados recientemente.";
+"Confirmer dans Photos" = "Confirmar en Fotos";
+
+/* Existing Studio PDF English parity */
+"Ouvrez les outils pour choisir ou dessiner votre signature." = "Abre las herramientas para elegir o dibujar tu firma.";
+"Touchez la page pour poser votre signature." = "Toca la página para colocar tu firma.";
+"Touchez la page pour poser la date." = "Toca la página para colocar la fecha.";
+"Réduire le poids" = "Reducir tamaño";
+"Touchez la page pour ajouter du texte." = "Toca la página para añadir texto.";
+"Outils du PDF" = "Herramientas PDF";
+"Choisir un fichier PDF" = "Elegir un archivo PDF";
+"Options de compression" = "Opciones de compresión";
+"Replier les outils" = "Ocultar herramientas";
+"%lld élément(s) analysé(s)" = "%lld elemento(s) analizado(s)";
