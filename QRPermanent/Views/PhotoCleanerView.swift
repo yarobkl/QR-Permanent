@@ -48,6 +48,8 @@ private final class CleanerImageResult: @unchecked Sendable {
 @MainActor
 private final class PhotoCleanerModel: ObservableObject {
     @Published var entries: [CleanerEntry] = []
+    @Published var gallery: [CleanerEntry] = []
+    @Published var protectedIDs = Set<String>()
     @Published var access: CleanerAccess = .notRequested
     @Published var scanning = false
     @Published var awaitingPermission = false
@@ -75,7 +77,7 @@ private final class PhotoCleanerModel: ObservableObject {
 
     func start() {
         guard !scanning else { return }
-        scanning = true; permissionDelayed = false; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; comparing = false; visualLimited = false; visualSkipped = 0
+        scanning = true; permissionDelayed = false; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; gallery = []; protectedIDs = []; comparing = false; visualLimited = false; visualSkipped = 0
         task = Task { [weak self] in
             guard let self else { return }
             defer { self.scanning = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
@@ -111,10 +113,16 @@ private final class PhotoCleanerModel: ObservableObject {
             let result = PHAsset.fetchAssets(with: nil)
             self.total = result.count
             var found: [CleanerEntry] = [], fingerprints: [CleanerFingerprint] = []
+            var gallery: [CleanerEntry] = [], protectedIDs = Set<String>()
             for index in 0..<result.count {
                 guard !Task.isCancelled else { return }
                 let asset = result.object(at: index)
                 if !asset.isHidden {
+                    if asset.mediaType == .image {
+                        // Gallery includes all visible authorized images, even non-candidates.
+                        gallery.append(Self.entry(asset, .gallery, bytes: nil))
+                        if asset.isFavorite { protectedIDs.insert(asset.localIdentifier) }
+                    }
                     if asset.mediaType == .image && asset.mediaSubtypes.contains(.photoScreenshot) {
                         if !asset.isFavorite {
                             let resource = PHAssetResource.assetResources(for: asset).first { $0.type == .photo }
@@ -149,6 +157,12 @@ private final class PhotoCleanerModel: ObservableObject {
             let similar = await self.visualSuggestions(fingerprints, exact: exact)
             guard !Task.isCancelled else { return }
             self.entries = found + exact + similar
+            let bytes = Dictionary(fingerprints.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
+            self.gallery = gallery.map { item in
+                CleanerEntry(id: item.id, category: .gallery, bytes: bytes[item.id], created: item.created,
+                    modified: item.modified, keeper: nil)
+            }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
+            self.protectedIDs = protectedIDs.union(self.entries.compactMap { $0.keeper?.id })
             self.hasResult = true
         }
     }
@@ -280,12 +294,13 @@ private final class PhotoCleanerModel: ObservableObject {
     }
 
     func remove(_ items: [CleanerEntry]) async throws {
-        guard !items.isEmpty else { throw CleanerError.changed }
+        guard !items.isEmpty, items.allSatisfy({ !protectedIDs.contains($0.id) }) else { throw CleanerError.changed }
         #if DEBUG && targetEnvironment(simulator)
         if demo {
             if ProcessInfo.processInfo.arguments.contains("--cleaner-fixture-deny-delete") { throw CleanerError.simulated }
             let removed = Set(items.map(\.id))
             entries.removeAll { removed.contains($0.id) || $0.keeper.map { removed.contains($0.id) } == true }
+            gallery.removeAll { removed.contains($0.id) }
             return
         }
         #endif
@@ -309,6 +324,7 @@ private final class PhotoCleanerModel: ObservableObject {
             PHAssetChangeRequest.deleteAssets(toRemoveFinal as NSArray)
         }
         entries.removeAll { requested.contains($0.id) || $0.keeper.map { requested.contains($0.id) } == true }
+        gallery.removeAll { requested.contains($0.id) }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -329,6 +345,12 @@ private final class PhotoCleanerModel: ObservableObject {
             CleanerEntry(id: "qa-similar", category: .similar, bytes: 800_000, created: date, modified: date,
                          keeper: CleanerReference(id: "qa-similar-keeper", modified: date))
         ]
+        gallery = entries.filter { $0.category != .videos } + [
+            CleanerEntry(id: "qa-keeper", category: .gallery, bytes: 3_000_000, created: date, modified: date, keeper: nil),
+            CleanerEntry(id: "qa-similar-keeper", category: .gallery, bytes: 800_000, created: date, modified: date, keeper: nil),
+            CleanerEntry(id: "qa-ordinary", category: .gallery, bytes: nil, created: date, modified: date, keeper: nil)
+        ]
+        protectedIDs = Set(entries.compactMap { $0.keeper?.id })
     }
     #endif
 }
@@ -387,10 +409,10 @@ struct PhotoCleanerView: View {
                     }
                     Section {
                         ForEach(CleanerCategory.allCases) { group in
-                            let count = model.entries.filter { $0.category == group }.count
+                            let count = group == .gallery ? model.gallery.count : model.entries.filter { $0.category == group }.count
                             Button { category = group } label: {
                                 HStack {
-                                    Label(tr(group.title), systemImage: group.symbol)
+                                    Label(tr(group == .gallery && model.access == .limited ? "Photos autorisées" : group.title), systemImage: group.symbol)
                                     Spacer()
                                     Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
                                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -402,7 +424,7 @@ struct PhotoCleanerView: View {
                     } footer: {
                         Text(tr("Les favoris sont conservés. Une copie de chaque doublon exact est protégée."))
                     }
-                    if model.entries.isEmpty { Text(tr("Aucun élément à trier")).foregroundStyle(.secondary) }
+                    if model.entries.isEmpty && model.gallery.isEmpty { Text(tr("Aucun élément à trier")).foregroundStyle(.secondary) }
                     if model.skipped > 0 {
                         Section { Text(tr("Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés.")).foregroundStyle(.secondary) }
                     }
@@ -431,11 +453,9 @@ struct PhotoCleanerView: View {
             .listStyle(.insetGrouped)
             .navigationTitle(Text(verbatim: tr("Nettoyer")))
             .sheet(item: $category) { selected in
-                CleanerReviewView(category: selected, initial: model.entries.filter { $0.category == selected },
-                    demo: model.demo, delete: { try await model.remove($0) }, finished: {
-                        category = nil
-                        message = tr("Sélection supprimée. Photos peut la conserver dans Supprimées récemment.")
-                    })
+                CleanerReviewView(category: selected, candidates: model.entries, gallery: model.gallery,
+                    protectedIDs: model.protectedIDs, limited: model.access == .limited,
+                    demo: model.demo, delete: { try await model.remove($0) }, finished: { category = nil })
             }
             .alert(tr("Nettoyer"), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button(tr("OK")) { message = nil }
@@ -449,6 +469,7 @@ private struct CleanerPreview: View {
     let demo: Bool
     var small = false
     var loaded: ((Bool) -> Void)? = nil
+    var slate = false
     @State private var image: UIImage?
     @State private var failed = false
     @Environment(\.locale) private var locale
@@ -459,7 +480,7 @@ private struct CleanerPreview: View {
                 VStack(spacing: 8) {
                     Image(systemName: item.category.symbol).font(.system(size: small ? 20 : 54))
                     if !small { Text(AppLanguage.text("Photo de test", locale: locale)).font(.subheadline) }
-                }.foregroundStyle(.blue).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.foregroundStyle(slate ? Color.white : Color.blue).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit()
             } else if failed {
@@ -468,7 +489,7 @@ private struct CleanerPreview: View {
             } else { ProgressView() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .background(slate ? Color(red: 0.09, green: 0.16, blue: 0.25) : Color(uiColor: .secondarySystemGroupedBackground))
         .task(id: item.id) {
             image = nil; failed = false; loaded?(false)
             if demo { loaded?(true); return }
@@ -492,15 +513,18 @@ private struct CleanerPreview: View {
 }
 
 private struct CleanerReviewView: View {
-    let category: CleanerCategory
     let demo: Bool
+    let limited: Bool
     let delete: ([CleanerEntry]) async throws -> Void
     let finished: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var deck: CleanerDeck
+    @State private var deck: CleanerSession
+    @State private var completed: [CleanerEntry]? = nil
+    @State private var showSuccess = false
+    @State private var binProgress = false
     @State private var review = false
     @State private var drag = CGSize.zero
     @State private var dragAxis: DragAxis?
@@ -514,39 +538,42 @@ private struct CleanerReviewView: View {
     @State private var discard = false
     @State private var enlargedReference: CleanerEntry?
 
-    init(category: CleanerCategory, initial: [CleanerEntry], demo: Bool,
+    init(category: CleanerCategory, candidates: [CleanerEntry], gallery: [CleanerEntry],
+         protectedIDs: Set<String>, limited: Bool, demo: Bool,
          delete: @escaping ([CleanerEntry]) async throws -> Void, finished: @escaping () -> Void) {
-        self.category = category; self.demo = demo; self.delete = delete; self.finished = finished
-        _deck = State(initialValue: CleanerDeck(items: initial))
+        self.demo = demo; self.limited = limited; self.delete = delete; self.finished = finished
+        _deck = State(initialValue: CleanerSession(candidates: candidates, gallery: gallery, protectedIDs: protectedIDs, scope: category))
     }
 
     private func tr(_ key: String) -> String { AppLanguage.text(key, locale: locale) }
     private var ready: Bool {
-        guard let item = deck.current, item.id == readyID else { return false }
+        guard deck.canMarkCurrent, let item = deck.current, item.id == readyID else { return false }
         return item.category != .similar || (item.keeper != nil && readyKeeperID == item.keeper?.id)
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if review { reviewList }
+                if let completed { successPage(completed) }
+                else if review { reviewList }
                 else { deckPage }
             }
-            .navigationTitle(Text(verbatim: tr(review ? "Vérifier la sélection" : category.title)))
+            .navigationTitle(Text(verbatim: tr(completed != nil ? "Nettoyage terminé" : (review ? "Vérifier la sélection" : "Trier les photos"))))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(tr(review ? "Retour" : "Fermer")) {
-                        if review { review = false }
+                    Button(tr(completed != nil ? "Terminé" : (review ? "Retour" : "Fermer"))) {
+                        if completed != nil { finished() }
+                        else if review { review = false }
                         else if deck.selected.isEmpty { dismiss() }
                         else { discard = true }
                     }.disabled(busy || transitioning)
                 }
-                if !review {
+                if !review && completed == nil {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             guard !transitioning, deck.undo() else { return }
-                            readyID = nil
+                            readyID = nil; readyKeeperID = nil
                             resetDrag()
                         } label: {
                             Image(systemName: "arrow.uturn.backward")
@@ -586,9 +613,10 @@ private struct CleanerReviewView: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 12) {
+                    scopePicker
+                    deckHeader
                     ProgressView(value: Double(deck.index), total: Double(max(1, deck.items.count)))
                         .tint(.blue)
-                    deckHeader
                     if let item = deck.current {
                         if item.category == .similar, let keeper = item.keeper {
                             comparisonHeader(keeper)
@@ -611,12 +639,13 @@ private struct CleanerReviewView: View {
                                 .font(.system(size: 60, weight: .light)).foregroundStyle(.blue)
                                 .accessibilityHidden(true)
                             Text(tr("Tri terminé")).font(.title2.bold())
-                            Text(AppLanguage.format("Conservés : %lld", locale: locale, Int64(deck.items.count - deck.selected.count)))
+                            Text(AppLanguage.format("Conservés : %lld", locale: locale, Int64(deck.keptCount)))
                                 .font(.headline).accessibilityIdentifier("cleaner-kept-count")
                             Text(tr("Vérifiez les éléments sélectionnés avant de supprimer."))
                                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
-                        .frame(maxWidth: .infinity).padding(.vertical, 36)
+                         .frame(maxWidth: .infinity).padding(.vertical, 36).padding(.horizontal, 12)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
                     }
                 }
                 .frame(maxWidth: 620)
@@ -626,6 +655,43 @@ private struct CleanerReviewView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { deckFooter(width: min(620, geometry.size.width) - 32) }
         }
         .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var scopePicker: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 3) {
+                scopeButton(.screenshots, "Captures")
+                scopeButton(.duplicates, "Doublons")
+                scopeButton(.gallery, limited ? "Photos autorisées" : "Toute la galerie")
+            }
+            .padding(3)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 18) {
+                scopeButton(.similar, CleanerCategory.similar.title)
+                scopeButton(.videos, CleanerCategory.videos.title)
+            }
+        }
+        .disabled(transitioning)
+    }
+
+    private func scopeButton(_ scope: CleanerCategory, _ title: String) -> some View {
+        Button {
+            guard !transitioning else { return }
+            let prior = deck.current?.id
+            deck.switchScope(scope)
+            if deck.current?.id != prior { readyID = nil; readyKeeperID = nil }
+            resetDrag()
+        } label: {
+            Text(tr(title)).font(.caption.weight(deck.scope == scope ? .semibold : .regular))
+                .lineLimit(2).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .foregroundStyle(deck.scope == scope ? Color.primary : Color.secondary)
+                .background(deck.scope == scope ? Color(uiColor: .secondarySystemGroupedBackground) : .clear,
+                            in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(deck.scope == scope ? .isSelected : [])
+        .accessibilityIdentifier("cleaner-scope-\(scope.rawValue)")
     }
 
     private var deckHeader: some View {
@@ -644,15 +710,15 @@ private struct CleanerReviewView: View {
                     .font(.title2.bold()).monospacedDigit()
                     .accessibilityIdentifier("cleaner-selected-bytes")
                 Spacer(minLength: 8)
-                Text(tr("Espace récupérable estimé")).font(.caption)
+                Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption)
                     .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
             }
             if deck.selected.contains(where: { $0.bytes == nil }) {
                 Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+         .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func comparisonHeader(_ keeper: CleanerReference) -> some View {
@@ -686,12 +752,18 @@ private struct CleanerReviewView: View {
 
     private func swipeCard(_ item: CleanerEntry, height: CGFloat, width: CGFloat) -> some View {
         let amount = min(1, abs(drag.width) / max(90, width * 0.55))
-        let next = deck.items.indices.contains(deck.index + 1) ? deck.items[deck.index + 1] : nil
+        let next = deck.next
         return ZStack {
             // The following card is already loading underneath, but cannot be
             // selected or marked until it becomes the current visible item.
             if let next, !reduceMotion {
-                CleanerPreview(item: next, demo: demo)
+                RoundedRectangle(cornerRadius: 22).fill(Color.blue.opacity(0.20))
+                    .padding(.horizontal, 12).offset(y: -14)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                RoundedRectangle(cornerRadius: 22).fill(Color.blue.opacity(0.30))
+                    .padding(.horizontal, 6).offset(y: -7)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                CleanerPreview(item: next, demo: demo, slate: true)
                     .id(next.id)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                     .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
@@ -699,21 +771,24 @@ private struct CleanerReviewView: View {
                     .offset(y: 8 * (1 - amount))
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
-            CleanerPreview(item: item, demo: demo, loaded: { value in
-                if deck.current?.id == item.id { readyID = value ? item.id : nil }
-            })
-            .id(item.id)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+            ZStack {
+                RoundedRectangle(cornerRadius: 24).fill(Color(red: 0.09, green: 0.16, blue: 0.25))
+                CleanerPreview(item: item, demo: demo, loaded: { value in
+                    if deck.current?.id == item.id { readyID = value ? item.id : nil }
+                }, slate: true)
+                    .id(item.id).padding(10)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 24))
             .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
             .shadow(color: .black.opacity(reduceMotion ? 0 : 0.10), radius: 8, y: 3)
             .overlay(alignment: drag.width > 0 ? .topLeading : .topTrailing) {
                 if abs(drag.width) > 12, drag.width < 0 || ready {
                     Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
-                          systemImage: drag.width > 0 ? "trash" : "checkmark")
+                          systemImage: drag.width > 0 ? "xmark" : "checkmark")
                         .font(.headline.weight(.bold)).padding(10)
-                        .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
+                        .foregroundStyle(drag.width > 0 ? Color.red : Color.green)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(drag.width > 0 ? Color.red : Color.blue, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(drag.width > 0 ? Color.red : Color.green, lineWidth: 1.5))
                         .opacity(min(1, abs(drag.width) / 55))
                         .padding(14).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -760,6 +835,9 @@ private struct CleanerReviewView: View {
                     HStack(spacing: 26) { actionButton(.keep, width: width); actionButton(.mark, width: width) }
                         .frame(maxWidth: .infinity)
                 }
+                if !deck.canMarkCurrent {
+                    Text(tr("Photo protégée")).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(tr("À gauche : garder · À droite : supprimer"))
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
@@ -781,13 +859,12 @@ private struct CleanerReviewView: View {
         let mark = choice == .mark
         return Button { choose(choice, width: width) } label: {
             VStack(spacing: 4) {
-                Image(systemName: mark ? "trash" : "checkmark")
+                Image(systemName: mark ? "xmark" : "checkmark")
                     .font(.system(size: 23, weight: .semibold))
-                    .foregroundStyle(mark ? Color.red : Color.primary)
-                    .frame(width: 56, height: 56)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
-                    .overlay(Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.06), radius: 3, y: 2)
+                    .foregroundStyle(.white)
+                    .frame(width: 62, height: 62)
+                    .background(mark ? Color(red: 0.81, green: 0.14, blue: 0.20) : Color(red: 0.07, green: 0.49, blue: 0.25), in: Circle())
+                    .shadow(color: .black.opacity(0.15), radius: 4, y: 3)
                 Text(tr(mark ? "À supprimer" : "Garder"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -804,11 +881,17 @@ private struct CleanerReviewView: View {
     private var reviewList: some View {
         List {
             Section {
-                Text(AppLanguage.format("%lld élément(s) sélectionné(s)", locale: locale, Int64(deck.selected.count)))
-                    .font(.headline).accessibilityIdentifier("cleaner-review-count")
-                Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
-                    .font(.title2.bold())
-                Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(AppLanguage.format("%lld élément(s) sélectionné(s)", locale: locale, Int64(deck.selected.count)))
+                        .font(.headline).accessibilityIdentifier("cleaner-review-count")
+                    Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
+                        .font(.largeTitle.bold()).monospacedDigit()
+                    Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.white.opacity(0.88))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color(red: 0.03, green: 0.36, blue: 0.88), in: RoundedRectangle(cornerRadius: 18))
                 if deck.selected.contains(where: { $0.bytes == nil }) {
                     Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
                 }
@@ -832,19 +915,89 @@ private struct CleanerReviewView: View {
             Section {
                 Text(tr("Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils."))
                 Text(tr("Les éléments restent généralement 30 jours dans Supprimées récemment."))
-                Button(tr("Confirmer dans Photos"), role: .destructive) {
+            }
+        }.disabled(busy).listStyle(.insetGrouped)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack {
+                if busy { ProgressView() }
+                Button(role: .destructive) {
                     let selected = deck.selected
-                    guard !selected.isEmpty else { return }
+                    guard !busy, !selected.isEmpty else { return }
                     busy = true
                     Task {
                         defer { busy = false }
-                        do { try await delete(selected); finished() }
+                        do { try await delete(selected); completed = selected; showSuccess = reduceMotion; binProgress = false }
                         catch { issue = true }
                     }
-                }.disabled(busy || deck.selected.isEmpty).accessibilityIdentifier("cleaner-confirm")
-                if busy { ProgressView() }
-            }
-        }.disabled(busy).listStyle(.insetGrouped)
+                } label: {
+                    Text(tr("Confirmer dans Photos")).font(.headline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
+                .disabled(busy || deck.selected.isEmpty).accessibilityIdentifier("cleaner-confirm")
+            }.padding(16).background(.regularMaterial)
+        }
+    }
+
+    private func successPage(_ items: [CleanerEntry]) -> some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 18) {
+                    if showSuccess {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 76, weight: .regular))
+                            .foregroundStyle(Color.green)
+                            .padding(20)
+                            .background(Color.green.opacity(0.09), in: Circle())
+                            .accessibilityHidden(true)
+                        Text(tr("Nettoyage terminé")).font(.title2.bold())
+                        Text(AppLanguage.format("%lld élément(s) supprimé(s)", locale: locale, Int64(items.count))).font(.headline).accessibilityIdentifier("cleaner-success-count")
+                        Text(tr("Sélection supprimée. Photos peut la conserver dans Supprimées récemment."))
+                            .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Divider()
+                        Text(CleanerLogic.estimatedBytes(items), format: .byteCount(style: .file))
+                            .font(.largeTitle.bold()).foregroundStyle(.blue).monospacedDigit()
+                        Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
+                        if items.contains(where: { $0.bytes == nil }) { Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary) }
+                    } else {
+                        ZStack {
+                            Circle().fill(Color.blue.opacity(0.09)).frame(width: 180, height: 180)
+                            ForEach(0..<min(3, items.count), id: \.self) { i in
+                                Image(systemName: "photo.fill").font(.system(size: 34))
+                                    .foregroundStyle(.blue)
+                                    .rotationEffect(.degrees(Double(i - 1) * 13))
+                                    .offset(x: binProgress ? 0 : CGFloat(i - 1) * 43, y: binProgress ? 36 : -57)
+                                    .scaleEffect(binProgress ? 0.32 : 1)
+                                    .opacity(binProgress ? 0 : 1)
+                                    .animation(.easeInOut(duration: 0.48).delay(Double(i) * 0.13), value: binProgress)
+                            }
+                            Image(systemName: "trash.fill").font(.system(size: 76, weight: .medium))
+                                .foregroundStyle(.blue).offset(y: 32)
+                        }.accessibilityHidden(true)
+                        Text(tr("Nettoyage terminé")).font(.headline)
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(24)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 28))
+                Text(tr("Les tailles connues ne garantissent pas la place libérée immédiatement."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    .background(Color.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+            }.padding(16)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .safeAreaInset(edge: .bottom) {
+            Button(tr("Terminé")) { finished() }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .frame(maxWidth: .infinity).padding()
+                .accessibilityIdentifier("cleaner-success-done")
+        }
+        .task {
+            if reduceMotion { showSuccess = true; return }
+            binProgress = true
+            try? await Task.sleep(for: .milliseconds(1100))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.28)) { showSuccess = true }
+        }
     }
 
     private func choose(_ choice: CleanerDeck.Decision, width: CGFloat) {
