@@ -538,6 +538,16 @@ private struct CleanerReviewView: View {
                     .id(item.id)
                     .frame(height: item.category == .similar ? 190 : 300).clipShape(RoundedRectangle(cornerRadius: 22))
                     .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
+                    .overlay(alignment: .top) {
+                        if abs(drag.width) > 25 {
+                            Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
+                                  systemImage: drag.width > 0 ? "trash" : "checkmark")
+                                .font(.headline).padding(10)
+                                .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
+                                .background(.regularMaterial, in: Capsule())
+                                .padding(12).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .offset(x: drag.width, y: drag.height / 5)
                     .rotationEffect(.degrees(Double(drag.width / 28)))
                     // Recognize a horizontal drag anywhere on the entire preview,
@@ -547,8 +557,8 @@ private struct CleanerReviewView: View {
                         if abs(value.translation.width) > abs(value.translation.height) { drag = value.translation }
                     }.onEnded { value in
                         let horizontal = abs(value.translation.width) > abs(value.translation.height)
-                        if horizontal && value.translation.width < -70 && ready { choose(.mark) }
-                        else if horizontal && value.translation.width > 70 { choose(.keep) }
+                        if horizontal && value.translation.width > 70 && ready { choose(.mark) }
+                        else if horizontal && value.translation.width < -70 { choose(.keep) }
                         else { resetDrag() }
                     })
                     .accessibilityElement(children: .ignore)
@@ -563,13 +573,6 @@ private struct CleanerReviewView: View {
                         Label(tr("Une copie identique sera conservée"), systemImage: "checkmark.shield").font(.footnote)
                     }
                     HStack(spacing: 44) {
-                        Button { choose(.mark) } label: {
-                            VStack {
-                                Image(systemName: "trash").font(.title2).frame(width: 60, height: 60)
-                                    .background(Color.red.opacity(0.12), in: Circle())
-                                Text(tr("À supprimer")).font(.subheadline.weight(.semibold))
-                            }.foregroundStyle(.red)
-                        }.disabled(!ready).accessibilityIdentifier("cleaner-mark")
                         Button { choose(.keep) } label: {
                             VStack {
                                 Image(systemName: "checkmark").font(.title2.weight(.semibold)).frame(width: 60, height: 60)
@@ -577,8 +580,15 @@ private struct CleanerReviewView: View {
                                 Text(tr("Garder")).font(.subheadline.weight(.semibold))
                             }.foregroundStyle(.blue)
                         }.accessibilityIdentifier("cleaner-keep")
+                        Button { choose(.mark) } label: {
+                            VStack {
+                                Image(systemName: "trash").font(.title2).frame(width: 60, height: 60)
+                                    .background(Color.red.opacity(0.12), in: Circle())
+                                Text(tr("À supprimer")).font(.subheadline.weight(.semibold))
+                            }.foregroundStyle(.red)
+                        }.disabled(!ready).accessibilityIdentifier("cleaner-mark")
                     }.buttonStyle(.plain)
-                    Text(tr("Glissez à gauche ou à droite")).font(.caption).foregroundStyle(.secondary)
+                    Text(tr("À gauche : garder · À droite : supprimer")).font(.caption).foregroundStyle(.secondary)
                 } else {
                     ContentUnavailableView(tr("Tri terminé"), systemImage: "checkmark.circle",
                         description: Text(tr("Vérifiez les éléments sélectionnés avant de supprimer.")))

@@ -44,18 +44,18 @@ final class PhotoCleanerTests: XCTestCase {
         let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertGreaterThan(card.frame.width, 200, "The whole card must be a swipe target")
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50))
-            .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.50)))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50)))
         let selected = app.staticTexts["cleaner-selected-count"]
         XCTAssertTrue(selected.waitForExistence(timeout: 8))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label ENDSWITH %@", "1"), object: selected)], timeout: 8), .completed)
         app.buttons["cleaner-undo"].tap()
         XCTAssertTrue(selected.label.hasSuffix("0"))
-        // Exercise the right swipe as well as button-based deletion below.
+        // Exercise the left swipe (keep) as well as right swipe (mark) above.
         let restored = app.descendants(matching: .any)["cleaner-card"].firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
-        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.50))
-            .press(forDuration: 0.05, thenDragTo: restored.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.50)))
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: restored.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.50)))
         let progress = app.staticTexts["cleaner-progress"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "2"), object:progress)], timeout: 10), .completed, app.debugDescription)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 10), .completed)
@@ -114,13 +114,24 @@ final class PhotoCleanerTests: XCTestCase {
         let app = app("--cleaner-fixture")
         open(app); deck(app)
         let mark = app.buttons["cleaner-mark"]
-        mark.tap()
+        func swipeRight() {
+            let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.50))
+                .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50)))
+        }
+        swipeRight()
         let selected = app.staticTexts["cleaner-selected-count"], storage = app.staticTexts["cleaner-selected-bytes"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label ENDSWITH %@", "1"), object:selected)], timeout: 10), .completed)
         XCTAssertTrue(storage.exists); XCTAssertTrue(storage.label.contains("1,8") || storage.label.contains("1.8"), storage.label)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:mark)], timeout: 10), .completed)
-        mark.tap()
-        app.buttons["cleaner-keep"].tap()
+        swipeRight()
+        let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let progress = app.staticTexts["cleaner-progress"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "3"), object:progress)], timeout: 10), .completed)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.50)))
         let kept = app.staticTexts["cleaner-kept-count"]
         XCTAssertTrue(kept.waitForExistence(timeout: 10))
         XCTAssertTrue(kept.label.hasSuffix("1"))

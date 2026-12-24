@@ -420,3 +420,4 @@
 "Photo à vérifier" = "Photo to review";
 "Certaines tailles sont inconnues." = "Some sizes are unknown.";
 "Conservés : %lld" = "Kept: %lld";
+"À gauche : garder · À droite : supprimer" = "Left: keep · Right: delete";
