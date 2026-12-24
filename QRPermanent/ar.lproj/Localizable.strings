@@ -434,3 +434,14 @@
 "Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "يحمي القفل الوصول إلى مستنداتي داخل هذا التطبيق، ولا يحمي النسخ المصدّرة.";
 "Confirmez votre identité pour accéder à Mes documents." = "أكّد هويتك للوصول إلى مستنداتي.";
 "Authentification non effectuée. Réessayez si nécessaire." = "لم تكتمل المصادقة. حاول مجددًا عند الحاجة.";
+
+// Photo cleaner: cross-scope review and completion
+"Captures" = "لقطات الشاشة";
+"Doublons" = "الصور المكررة";
+"Toute la galerie" = "المكتبة بالكامل";
+"Photos autorisées" = "الصور المسموح بها";
+"Trier les photos" = "فرز الصور";
+"Nettoyage terminé" = "اكتمل التنظيف";
+"Photo protégée" = "صورة محمية";
+"Terminé" = "تم";
+"%lld élément(s) supprimé(s)" = "تم حذف %lld عنصر";
