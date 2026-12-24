@@ -51,12 +51,33 @@ struct CleanerVisualCandidate {
     let pixels: Int64
     let aspect: Double
     let hash: UInt64
+    let colorGrid: [UInt8]
 }
 
 extension CleanerLogic {
     static let visualLimit = 1_000
     static let visualDistanceLimit: Float = 0.18
     static let visualMaxComparisons = 24
+
+    // Feature prints and grayscale hashes can confuse flat colors and repeated
+    // textures. Require close local RGB content before considering the ML score.
+    static let visualGridSide = 32
+    static func visualColorCompatible(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        let count = visualGridSide * visualGridSide
+        guard a.count == count * 3, b.count == count * 3 else { return false }
+        let maxTotal = Int(Double(count * 3 * 255) * 0.08)
+        let maxChanged = Int(Double(count) * 0.18)
+        var total = 0, changed = 0
+        for i in stride(from: 0, to: a.count, by: 3) {
+            let r = abs(Int(a[i]) - Int(b[i]))
+            let g = abs(Int(a[i + 1]) - Int(b[i + 1]))
+            let blue = abs(Int(a[i + 2]) - Int(b[i + 2]))
+            total += r + g + blue
+            if max(r, max(g, blue)) > 64 { changed += 1 }
+            if total > maxTotal || changed > maxChanged { return false }
+        }
+        return true
+    }
 
     static func similar(_ candidates: [CleanerVisualCandidate], exact: [CleanerEntry],
                         distance: (String, String) -> Float?) -> [CleanerEntry] {
@@ -88,7 +109,8 @@ extension CleanerLogic {
             }
             var best: (CleanerVisualCandidate, Float)?
             for (anchor, _) in possible.prefix(visualMaxComparisons) {
-                guard let score = distance(photo.id, anchor.photo.id), score.isFinite, score >= 0,
+                guard visualColorCompatible(candidate.colorGrid, anchor.colorGrid),
+                      let score = distance(photo.id, anchor.photo.id), score.isFinite, score >= 0,
                       score <= visualDistanceLimit else { continue }
                 if best == nil || score < best!.1 { best = (anchor, score) }
             }
@@ -121,6 +143,28 @@ enum CleanerVisualMatcher {
             try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
             return request.results?.first
         } catch { return nil }
+    }
+
+    static func colorGrid(_ image: CGImage) -> [UInt8]? {
+        let side = CleanerLogic.visualGridSide
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        let rendered = rgba.withUnsafeMutableBytes { raw -> Bool in
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: raw.baseAddress, width: side, height: side,
+                    bitsPerComponent: 8, bytesPerRow: side * 4, space: colorSpace,
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(side), height: CGFloat(side)))
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(side), height: CGFloat(side)))
+            return true
+        }
+        guard rendered else { return nil }
+        var rgb = [UInt8](); rgb.reserveCapacity(side * side * 3)
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            rgb.append(rgba[i]); rgb.append(rgba[i + 1]); rgb.append(rgba[i + 2])
+        }
+        return rgb
     }
 
     static func hash(_ image: CGImage) -> UInt64? {

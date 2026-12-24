@@ -62,8 +62,10 @@ struct PhotoCleanerLogicTests {
         let keeperSelected = CleanerEntry(id: "b", category: .screenshots, bytes: 42, created: newer, modified: newer, keeper: nil)
         check(!CleanerLogic.deletionPreflight(duplicate + [keeperSelected],available:permitted,favorites:[]), "selecting keeper blocked")
         check(CleanerLogic.deletionPreflight([s],available:permitted,favorites:[]), "single screenshot valid only with confirmation")
-        func visual(_ photo: CleanerFingerprint, _ pixels: Int64 = 100, _ hash: UInt64 = 42, aspect: Double = 1) -> CleanerVisualCandidate {
-            CleanerVisualCandidate(photo: photo, pixels: pixels, aspect: aspect, hash: hash)
+        let gridCount = CleanerLogic.visualGridSide * CleanerLogic.visualGridSide * 3
+        func visual(_ photo: CleanerFingerprint, _ pixels: Int64 = 100, _ hash: UInt64 = 42, aspect: Double = 1, colors: [UInt8]? = nil) -> CleanerVisualCandidate {
+            CleanerVisualCandidate(photo: photo, pixels: pixels, aspect: aspect, hash: hash,
+                                   colorGrid: colors ?? [UInt8](repeating: 100, count: gridCount))
         }
         let other = CleanerFingerprint(id: "other", digest: "different2", bytes: 42, created: newer, modified: newer, favorite: false)
         let candidate = visual(unique, 100)
@@ -72,6 +74,11 @@ struct PhotoCleanerLogicTests {
         check(similar.count == 1 && similar.first?.id == "unique" && similar.first?.keeper?.id == "other", "similar keeper uses resolution")
         check(similar.first?.category == .similar, "similar not exact")
         check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in 0.50 }.isEmpty, "visual false positive rejected")
+        check(CleanerLogic.similar([candidate,visual(other,200,42,colors: [UInt8](repeating: 220, count: gridCount))], exact: []) { _,_ in 0 }.isEmpty, "different colors rejected even with perfect Vision score")
+        var nearColors = [UInt8](repeating: 100, count: gridCount)
+        nearColors[0] = 220
+        check(CleanerLogic.similar([candidate,visual(other,200,42,colors: nearColors)], exact: []) { _,_ in 0.05 }.count == 1, "minor local color change retained")
+        check(!CleanerLogic.visualColorCompatible([], []), "missing color signatures fail closed")
         check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in nil }.isEmpty, "unavailable ML comparison rejected")
         check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in .nan }.isEmpty, "nonfinite distance rejected")
         check(CleanerLogic.similar([candidate,visual(other,200,UInt64.max)], exact: []) { _,_ in 0 }.isEmpty, "unrelated visual hashes excluded")
@@ -89,6 +96,11 @@ struct PhotoCleanerLogicTests {
         check(!CleanerLogic.deletionPreflight(similar, available:["unique":references["unique"]!, "other":CleanerReference(id:"other",modified:d)], favorites:[]), "modified visual keeper blocks")
         #if canImport(Vision)
         if let folder = CommandLine.arguments.dropFirst().first {
+            func image(_ file: String) -> CGImage {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent(file) as CFURL
+                guard let source = CGImageSourceCreateWithURL(url, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { fatalError("Cannot decode \(file)") }
+                return image
+            }
             func observation(_ file: String) -> VNFeaturePrintObservation {
                 let url = URL(fileURLWithPath: folder).appendingPathComponent(file) as CFURL
                 guard let source = CGImageSourceCreateWithURL(url, nil),
@@ -106,6 +118,12 @@ struct PhotoCleanerLogicTests {
             print("VISION_DISTANCES near=\(nearDistance) unrelated=\(unrelatedDistance)")
             check(nearDistance <= CleanerLogic.visualDistanceLimit, "native Vision identifies small pixel changes")
             check(unrelatedDistance.isFinite && unrelatedDistance > CleanerLogic.visualDistanceLimit, "native Vision rejects unrelated scene")
+            let nearColorsA = CleanerVisualMatcher.colorGrid(image("visual-a.png")) ?? []
+            let nearColorsB = CleanerVisualMatcher.colorGrid(image("visual-b.png")) ?? []
+            let checker = CleanerVisualMatcher.colorGrid(image("unrelated.png")) ?? []
+            let purple = CleanerVisualMatcher.colorGrid(image("third.png")) ?? []
+            check(CleanerLogic.visualColorCompatible(nearColorsA, nearColorsB), "native RGB gate keeps the near pair")
+            check(!CleanerLogic.visualColorCompatible(checker, purple), "native RGB gate rejects checkerboard versus solid purple")
         }
         #endif
         print("CLEANER_LOGIC_OK \(count) checks")

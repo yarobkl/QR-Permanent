@@ -238,6 +238,9 @@ final class PhotoCleanerTests: XCTestCase {
         let similar = app.buttons["cleaner-category-similar"]
         XCTAssertTrue(similar.exists)
         XCTAssertGreaterThanOrEqual(Int(similar.value as? String ?? "0") ?? 0, 1, "Distinct files sharing the same visual scene must be found using Vision")
+        let evidence = app.staticTexts["cleaner-real-pair-evidence"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(evidence.label, "near-fixture:yes|all-color-gates:yes", "The specific injected visual scene must match, without unrelated color/texture pairs")
         // The isolated CI simulator has dummy media; no deletion request is made.
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Actual PhotoKit scan"; screenshot.lifetime = .keepAlways; add(screenshot)

@@ -59,6 +59,9 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var comparing = false
     @Published var visualLimited = false
     @Published var visualSkipped = 0
+    #if DEBUG && targetEnvironment(simulator)
+    @Published var realPhotoQAEvidence: String?
+    #endif
     private var task: Task<Void, Never>?
 
     // Fixture is available only in the debug simulator. It never uses PhotoKit.
@@ -184,24 +187,51 @@ private final class PhotoCleanerModel: ObservableObject {
             }
             let match = await Task.detached(priority: .utility) {
                 guard let hash = CleanerVisualMatcher.hash(cg),
-                      let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as (UInt64, VNFeaturePrintObservation)? }
-                return (hash, feature)
+                      let colors = CleanerVisualMatcher.colorGrid(cg),
+                      let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as (UInt64, [UInt8], VNFeaturePrintObservation)? }
+                return (hash, colors, feature)
             }.value
-            guard let (hash, feature) = match else { visualSkipped += 1; continue }
+            guard let (hash, colors, feature) = match else { visualSkipped += 1; continue }
             let width = max(1, asset.pixelWidth), height = max(1, asset.pixelHeight)
             candidates.append(CleanerVisualCandidate(photo: photo, pixels: Int64(width) * Int64(height),
-                aspect: Double(width) / Double(height), hash: hash))
+                aspect: Double(width) / Double(height), hash: hash, colorGrid: colors))
             observations[photo.id] = feature
         }
         visualSkipped += max(0, bounded.count - assets.count)
         guard !Task.isCancelled else { return [] }
         let finalCandidates = candidates, finalObservations = observations
-        return await Task.detached(priority: .utility) {
+        let suggestions = await Task.detached(priority: .utility) {
             CleanerLogic.similar(finalCandidates, exact: exact) { a, b in
                 guard let first = finalObservations[a], let second = finalObservations[b] else { return nil }
                 return CleanerVisualMatcher.distance(first, second)
             }
         }.value
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-real-simulator") {
+            // Identify the synthetic yellow-circle/blue-corner scene from its
+            // actual PhotoKit thumbnails, not merely a nonzero similar count.
+            let grids = Dictionary(uniqueKeysWithValues: finalCandidates.map { ($0.photo.id, $0.colorGrid) })
+            func matchesFixture(_ colors: [UInt8]) -> Bool {
+                var yellow = 0, blue = 0
+                for i in stride(from: 0, to: colors.count, by: 3) {
+                    let r = colors[i], g = colors[i + 1], b = colors[i + 2]
+                    if r > 180 && g > 130 && b < 100 { yellow += 1 }
+                    if r < 60 && g < 100 && b > 120 { blue += 1 }
+                }
+                return yellow > 90 && blue > 90
+            }
+            let valid = suggestions.allSatisfy { item in
+                guard let first = grids[item.id], let keeper = item.keeper, let second = grids[keeper.id] else { return false }
+                return CleanerLogic.visualColorCompatible(first, second)
+            }
+            let foundFixture = suggestions.contains { item in
+                guard let first = grids[item.id], let keeper = item.keeper, let second = grids[keeper.id] else { return false }
+                return matchesFixture(first) && matchesFixture(second)
+            }
+            realPhotoQAEvidence = "near-fixture:\(foundFixture ? "yes" : "no")|all-color-gates:\(valid ? "yes" : "no")"
+        }
+        #endif
+        return suggestions
     }
 
     private static func localThumbnail(_ asset: PHAsset) async -> UIImage? {
@@ -341,6 +371,13 @@ struct PhotoCleanerView: View {
                                 .accessibilityIdentifier("cleaner-total")
                             Text(AppLanguage.format("%lld élément(s) analysé(s)", locale: locale, Int64(model.checked)))
                                 .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("cleaner-checked")
+                            #if DEBUG && targetEnvironment(simulator)
+                            if let evidence = model.realPhotoQAEvidence {
+                                Text(verbatim: evidence).font(.system(size: 1)).lineLimit(1)
+                                    .accessibilityLabel(Text(verbatim: evidence))
+                                    .accessibilityIdentifier("cleaner-real-pair-evidence")
+                            }
+                            #endif
                             Text(tr("Les tailles connues ne garantissent pas la place libérée immédiatement."))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }.padding(.vertical, 7)
