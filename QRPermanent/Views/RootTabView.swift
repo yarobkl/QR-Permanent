@@ -216,6 +216,8 @@ private struct PDFStudioView: View {
         return size * 1000
     }
     @State private var processing = false
+    @State private var compressionWorker: Task<Data, Error>?
+    @State private var compressionToken: UUID?
     @State private var result: URL?
     @State private var error: String?
     @State private var compressionFailed = false
@@ -295,6 +297,16 @@ private struct PDFStudioView: View {
             librarySection
         }
         .disabled(processing)
+        .safeAreaInset(edge: .bottom) {
+            if processing {
+                Button("Annuler", action: cancelCompression)
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(.regularMaterial)
+                    .accessibilityIdentifier("studio-compression-cancel")
+            }
+        }
         .listStyle(.insetGrouped)
         .navigationTitle(Text(verbatim: AppLanguage.text("Studio PDF", locale: locale)))
     }
@@ -594,14 +606,27 @@ private struct PDFStudioView: View {
         let target = compressionTarget(for: pendingPDF.bytes)
         guard mode != 2 || target != nil else { return }
         processing = true
+        let token = UUID()
+        compressionToken = token
+        let worker = Task.detached(priority: .userInitiated) {
+            let original = try Data(contentsOf: input)
+            let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0, allowFlattening: allowFlattening)
+            try Task.checkCancellation()
+            return optimized.count < original.count ? optimized : original
+        }
+        compressionWorker = worker
         Task { @MainActor in
-            defer { processing = false }
+            defer {
+                if compressionToken == token {
+                    processing = false
+                    compressionWorker = nil
+                    compressionToken = nil
+                }
+            }
             do {
-                let output = try await Task.detached(priority: .userInitiated) {
-                    let original = try Data(contentsOf: input)
-                    let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0, allowFlattening: allowFlattening)
-                    return optimized.count < original.count ? optimized : original
-                }.value
+                let output = try await worker.value
+                // A cancelled or superseded worker can never save a late result.
+                guard compressionToken == token else { return }
                 try saveData(output, name: "PDF-compresse")
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
                                                 targetBytes: target)
@@ -621,12 +646,9 @@ private struct PDFStudioView: View {
                         detail: sizes + "\n" + details)
                     #if DEBUG && targetEnvironment(simulator)
                     if let kind = StudioOutputQA.kind, let source = outputQASource, let baseline = outputQABaseline {
-                        // QA OCR, hashing and PDF decoding can be expensive in the Intel
-                        // simulator: never block the UI/accessibility thread with evidence generation.
-                        comparison.outputQA = await Task.detached(priority: .utility) {
-                            StudioOutputQA.compression(source: source, original: input,
-                                                       output: result, baseline: baseline, kind: kind)
-                        }.value
+                        // Present the native comparison immediately. The simulator-only
+                        // proof is generated separately by the comparison view.
+                        comparison.outputQAInputs = StudioCompressionQAInputs(source: source, baseline: baseline, kind: kind)
                     }
                     #endif
                     compressionComparison = comparison
@@ -634,10 +656,18 @@ private struct PDFStudioView: View {
             } catch is CancellationError {
                 return
             } catch {
+                guard compressionToken == token else { return }
                 compressionFailed = true
                 self.error = AppLanguage.text("La compression a échoué. Votre PDF d’origine n’a pas été modifié. Vérifiez le fichier et réessayez.", locale: locale)
             }
         }
+    }
+
+    private func cancelCompression() {
+        compressionToken = nil
+        compressionWorker?.cancel()
+        compressionWorker = nil
+        processing = false
     }
 
     @ViewBuilder
@@ -811,13 +841,21 @@ private struct PDFStudioView: View {
     }
 }
 
+#if DEBUG && targetEnvironment(simulator)
+private struct StudioCompressionQAInputs {
+    let source: URL
+    let baseline: String
+    let kind: String
+}
+#endif
+
 private struct StudioCompressionComparison: Identifiable {
     let original: URL
     let output: URL
     let title: String
     let detail: String
     #if DEBUG && targetEnvironment(simulator)
-    var outputQA: String?
+    var outputQAInputs: StudioCompressionQAInputs?
     #endif
     var id: URL { output }
 }
@@ -826,6 +864,9 @@ private struct StudioCompressionCompareView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var after = true
     @State private var page = 0
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var outputQA: String?
+    #endif
     private let original: PDFDocument?
     private let output: PDFDocument?
     let comparison: StudioCompressionComparison
@@ -848,7 +889,7 @@ private struct StudioCompressionCompareView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                     .accessibilityIdentifier("studio-qa-compression-detail")
                 #if DEBUG && targetEnvironment(simulator)
-                if let evidence = comparison.outputQA {
+                if let evidence = outputQA {
                     Text(verbatim: evidence).font(.system(size: 1)).lineLimit(1)
                         .accessibilityLabel(Text(verbatim: evidence))
                         .accessibilityIdentifier("studio-qa-compression")
@@ -877,6 +918,16 @@ private struct StudioCompressionCompareView: View {
                     .frame(maxWidth: .infinity)
                     .background(.regularMaterial)
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .task {
+                guard let inputs = comparison.outputQAInputs else { return }
+                let originalURL = comparison.original, outputURL = comparison.output
+                outputQA = await Task.detached(priority: .utility) {
+                    StudioOutputQA.compression(source: inputs.source, original: originalURL,
+                                               output: outputURL, baseline: inputs.baseline, kind: inputs.kind)
+                }.value
+            }
+            #endif
             .navigationTitle(comparison.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
@@ -2921,7 +2972,7 @@ private struct StudioSignatureView: View {
                             exportSignedCopy()
                         }
                     } label: {
-                        Label("Enregistrer", systemImage: "folder.badge.plus")
+                        Label("Enregistrer le fichier", systemImage: "folder.badge.plus")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -5432,7 +5483,7 @@ struct StudioLibrarySaveButton: View {
                 message = AppLanguage.format("%lld document(s) enregistré(s).", locale: locale, Int64(outcome.0.count)) + (outcome.1 > 0 ? " " + AppLanguage.format("%lld échec(s).", locale: locale, Int64(outcome.1)) : "")
             }
         } label: {
-            Label(LocalizedStringKey(busy ? "Enregistrement…" : alreadySaved ? "Enregistré" : compact ? "Enregistrer" : "Ajouter à Mes documents"),
+            Label(LocalizedStringKey(busy ? "Enregistrement…" : alreadySaved ? "Enregistré" : compact ? "Enregistrer le fichier" : "Ajouter à Mes documents"),
                   systemImage: alreadySaved ? "checkmark.circle" : "folder.badge.plus")
                 .frame(maxWidth: prominent ? .infinity : nil, minHeight: prominent ? 44 : nil)
         }

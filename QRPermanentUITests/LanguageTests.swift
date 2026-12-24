@@ -1276,13 +1276,13 @@ extension PDFFormTests {
 
 // Real UI paths: no date, no signature, persistent local PDF output.
 final class StudioDirectSaveTests: XCTestCase {
-    private func openFixture(_ flag: String) -> XCUIApplication {
+    private func openFixture(_ flag: String, language: String = "fr") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
-                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", flag]
+                               "-qrPermanent.uiLanguage", language, "--qr-pdf-form-fixture", flag]
         app.launch()
-        let studio = app.tabBars.buttons["Studio PDF"]
+        let studio = app.tabBars.buttons[language == "ln" ? "Esika ya mosala ya PDF" : "Studio PDF"]
         XCTAssertTrue(studio.waitForExistence(timeout: 15))
         studio.tap()
         let fill = app.buttons["studio-fill-sign"]
@@ -1297,6 +1297,18 @@ final class StudioDirectSaveTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testLingalaDocumentSavingUsesPreferredVocabulary() {
+        let app = openFixture("--qr-pdf-fixture-verify-no-edits", language: "ln")
+        let save = app.buttons["studio-pdf-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(save.label, "Batela fisyé")
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        capture("PDF-lingala-batela-fisye")
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF ebongolami"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["studio-saved-document"].firstMatch.exists)
     }
 
     func testSaveOriginalWithoutDateOrAnyAnnotation() {

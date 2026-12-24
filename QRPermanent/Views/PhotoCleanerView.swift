@@ -51,6 +51,7 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var access: CleanerAccess = .notRequested
     @Published var scanning = false
     @Published var awaitingPermission = false
+    @Published var permissionDelayed = false
     @Published var checked = 0
     @Published var total = 0
     @Published var skipped = 0
@@ -71,7 +72,7 @@ private final class PhotoCleanerModel: ObservableObject {
 
     func start() {
         guard !scanning else { return }
-        scanning = true; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; comparing = false; visualLimited = false; visualSkipped = 0
+        scanning = true; permissionDelayed = false; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; comparing = false; visualLimited = false; visualSkipped = 0
         task = Task { [weak self] in
             guard let self else { return }
             defer { self.scanning = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
@@ -84,8 +85,22 @@ private final class PhotoCleanerModel: ObservableObject {
             var permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if permission == .notDetermined {
                 self.awaitingPermission = true
-                permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                // Ask iOS once, then observe its actual authorization state. A
+                // missing framework callback must not trap the UI in an eternal scan.
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in }
+                for _ in 0..<180 {
+                    guard !Task.isCancelled else { return }
+                    permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+                    if permission != .notDetermined { break }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                guard !Task.isCancelled else { return }
                 self.awaitingPermission = false
+                if permission == .notDetermined {
+                    self.access = .notRequested
+                    self.permissionDelayed = true
+                    return
+                }
             }
             guard !Task.isCancelled else { return }
             guard permission == .authorized || permission == .limited else { self.access = .denied; return }
@@ -308,7 +323,7 @@ struct PhotoCleanerView: View {
                         Button(tr("Annuler l’analyse"), role: .cancel) { model.stop() }
                             .accessibilityIdentifier("cleaner-stop")
                     }
-                } else if model.access == .denied {
+                } else if model.access == .denied || model.permissionDelayed {
                     Section {
                         Label(tr("Accès Photos nécessaire"), systemImage: "lock")
                         Text(tr("Vous pouvez autoriser seulement certaines photos.")).foregroundStyle(.secondary)

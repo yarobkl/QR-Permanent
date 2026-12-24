@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [motion, compression, editor, protection]
+        suite: [motion, real-photos, compression, editor, protection]
     steps:
       - uses: actions/checkout@v5
       - name: Pin and validate catalogs
@@ -48,15 +48,17 @@ jobs:
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           echo "CLEANER_DEVICE=$device" >> "$GITHUB_ENV"
-      - name: Compile full app and test target
+      - name: Compile full app and test target with real Release optimization
         run: |
           set -euo pipefail
           xcodebuild build-for-testing -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$CLEANER_DEVICE" \
-            -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O \
             2>&1 | tee "$RUNNER_TEMP/cleaner-build.log"
       - name: Add synthetic media and grant Photos permission only in the isolated simulator
-        if: matrix.suite == 'motion'
+        if: matrix.suite == 'motion' || matrix.suite == 'real-photos'
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -euo pipefail
           app="$(find "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
@@ -90,7 +92,9 @@ jobs:
           (p/"visual-b.png").write_bytes(scene(1))
           (p/"unrelated.png").write_bytes(scene(2))
           PY
-          "$RUNNER_TEMP/cleaner-logic" "$RUNNER_TEMP/cleaner-media" | tee "$RUNNER_TEMP/cleaner-vision.log"
+          if [[ "$SUITE" == motion ]]; then
+            "$RUNNER_TEMP/cleaner-logic" "$RUNNER_TEMP/cleaner-media" | tee "$RUNNER_TEMP/cleaner-vision.log"
+          fi
           xcrun simctl addmedia "$CLEANER_DEVICE" "$RUNNER_TEMP/cleaner-media/one.png" "$RUNNER_TEMP/cleaner-media/two.png" "$RUNNER_TEMP/cleaner-media/third.png" "$RUNNER_TEMP/cleaner-media/visual-a.png" "$RUNNER_TEMP/cleaner-media/visual-b.png" "$RUNNER_TEMP/cleaner-media/unrelated.png"
           xcrun simctl privacy "$CLEANER_DEVICE" grant photos com.yaroconsulting.qrpermanent
       - name: Record actual native swipe motion
@@ -113,6 +117,7 @@ jobs:
           set -euo pipefail
           case "$SUITE" in
             motion) only=(PhotoCleanerTests LanguageTests ExternalPDFSignatureTests) ;;
+            real-photos) only=(PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary) ;;
             compression) only=(PDFFormTests/testCompressionWritesReadableScanAtEightyPercentAndPreservesOriginal
                                PDFFormTests/testProtectedFormShowsMissedTargetAndRetainsTextWidgetAndAnnotation
                                PDFFormTests/testSelectiveCompressionKeepsLinkAndFilledField) ;;
@@ -121,7 +126,7 @@ jobs:
             *) exit 2 ;;
           esac
           args=(); for t in "${only[@]}"; do args+=("-only-testing:QRPermanentUITests/$t"); done
-          if [[ "$SUITE" == motion ]]; then args+=("-skip-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo"); fi
+          if [[ "$SUITE" == motion ]]; then args+=("-skip-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo" "-skip-testing:QRPermanentUITests/PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary"); fi
           xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$CLEANER_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO \
