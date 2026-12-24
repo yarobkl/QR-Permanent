@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(Vision)
+import Vision
+import ImageIO
+#endif
 
 @main
 struct PhotoCleanerLogicTests {
@@ -49,6 +53,52 @@ struct PhotoCleanerLogicTests {
         let keeperSelected = CleanerEntry(id: "b", category: .screenshots, bytes: 42, created: newer, modified: newer, keeper: nil)
         check(!CleanerLogic.deletionPreflight(duplicate + [keeperSelected],available:permitted,favorites:[]), "selecting keeper blocked")
         check(CleanerLogic.deletionPreflight([s],available:permitted,favorites:[]), "single screenshot valid only with confirmation")
+        func visual(_ photo: CleanerFingerprint, _ pixels: Int64 = 100, _ hash: UInt64 = 42, aspect: Double = 1) -> CleanerVisualCandidate {
+            CleanerVisualCandidate(photo: photo, pixels: pixels, aspect: aspect, hash: hash)
+        }
+        let other = CleanerFingerprint(id: "other", digest: "different2", bytes: 42, created: newer, modified: newer, favorite: false)
+        let candidate = visual(unique, 100)
+        let anchor = visual(other, 200)
+        let similar = CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in 0.05 }
+        check(similar.count == 1 && similar.first?.id == "unique" && similar.first?.keeper?.id == "other", "similar keeper uses resolution")
+        check(similar.first?.category == .similar, "similar not exact")
+        check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in 0.50 }.isEmpty, "visual false positive rejected")
+        check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in nil }.isEmpty, "unavailable ML comparison rejected")
+        check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in .nan }.isEmpty, "nonfinite distance rejected")
+        check(CleanerLogic.similar([candidate,visual(other,200,UInt64.max)], exact: []) { _,_ in 0 }.isEmpty, "unrelated visual hashes excluded")
+        check(CleanerLogic.similar([candidate,visual(other,200,42,aspect: 3)], exact: []) { _,_ in 0 }.isEmpty, "different aspect ratio excluded")
+        check(CleanerLogic.similar([visual(a),visual(b),candidate], exact: duplicate) { _,_ in 0 }.isEmpty, "exact group cannot overlap similar category")
+        check(CleanerLogic.similar([candidate,visual(fav,10)], exact: []) { _,_ in 0 }.first?.keeper?.id == "fav", "favorite prioritized despite resolution")
+        let chain = CleanerLogic.similar([visual(unique,100),visual(other,200),visual(differentBytes,50)], exact: []) { a,b in
+            Set([a,b]) == Set(["other","unique"]) || Set([a,b]) == Set(["unique","bytes"]) ? 0.03 : 0.8
+        }
+        check(chain.count == 1 && chain.first?.id == "unique", "no transitive visual chain")
+        let references = ["unique":CleanerReference(id:"unique",modified:d), "other":CleanerReference(id:"other",modified:newer)]
+        check(CleanerLogic.deletionPreflight(similar, available: references, favorites:[]), "similar deletion retains compared original")
+        check(!CleanerLogic.deletionPreflight(similar, available:["unique":references["unique"]!], favorites:[]), "missing visual keeper blocks")
+        check(!CleanerLogic.deletionPreflight(similar, available:references, favorites:["unique"]), "new favorite blocks similar deletion")
+        check(!CleanerLogic.deletionPreflight(similar, available:["unique":references["unique"]!, "other":CleanerReference(id:"other",modified:d)], favorites:[]), "modified visual keeper blocks")
+        #if canImport(Vision)
+        if let folder = CommandLine.arguments.dropFirst().first {
+            func observation(_ file: String) -> VNFeaturePrintObservation {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent(file) as CFURL
+                guard let source = CGImageSourceCreateWithURL(url, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                      let feature = CleanerVisualMatcher.observation(image) else {
+                    fatalError("Native Vision failed for \(file)")
+                }
+                return feature
+            }
+            let original = observation("visual-a.png")
+            let near = observation("visual-b.png")
+            let unrelated = observation("unrelated.png")
+            let nearDistance = CleanerVisualMatcher.distance(original, near) ?? .infinity
+            let unrelatedDistance = CleanerVisualMatcher.distance(original, unrelated) ?? .infinity
+            print("VISION_DISTANCES near=\(nearDistance) unrelated=\(unrelatedDistance)")
+            check(nearDistance <= CleanerLogic.visualDistanceLimit, "native Vision identifies small pixel changes")
+            check(unrelatedDistance.isFinite && unrelatedDistance > CleanerLogic.visualDistanceLimit, "native Vision rejects unrelated scene")
+        }
+        #endif
         print("CLEANER_LOGIC_OK \(count) checks")
     }
 }

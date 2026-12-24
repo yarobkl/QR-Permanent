@@ -408,3 +408,13 @@
 "Options de compression" = "Boponi ya kokitisa kilo";
 "Replier les outils" = "Kobomba bisaleli";
 "%lld élément(s) analysé(s)" = "Biloko %lld etalelami";
+
+/* Local visual similarity */
+"Photos similaires" = "Bafoto oyo ekokani";
+"Comparaison visuelle…" = "Kokokanisa bafoto…";
+"Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes." = "Luká bafoto ya écran, bakopi ndenge moko, bafoto oyo ekokani mpe bavideo ya minene.";
+"Comparaison visuelle limitée à 1 000 photos locales prioritaires." = "Kokokanisa etaleli kaka bafoto 1 000 ya telefone oyo ezali na esika ya liboso.";
+"Certaines photos n’ont pas pu être comparées visuellement." = "Bafoto mosusu ekokisaki kokokanisama te.";
+"Photo suggérée à conserver" = "Foto oyo tozali kopesa likanisi ya kobomba";
+"Photos ressemblantes, pas identiques. Comparez avant de choisir." = "Bafoto ekokani kasi ezali ndenge moko te. Kokanisá liboso ya kopona.";
+"Photo à vérifier" = "Foto ya kotala lisusu";

@@ -66,8 +66,25 @@ jobs:
           (p/"one.png").write_bytes(png(b"\x30\x90\xee"))
           (p/"two.png").write_bytes(png(b"\x30\x90\xee"))
           (p/"third.png").write_bytes(png(b"\x58\x20\x80"))
+          def scene(variant):
+              def chunk(k,d):return struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d)&0xffffffff)
+              w=h=256
+              def pixel(x,y):
+                  if variant == 2:
+                      return (250,40,25) if ((x//16+y//16)%2) else (20,25,40)
+                  if variant == 1 and x < 8 and y < 8: return (62,153,185)
+                  if (x-105)**2+(y-130)**2 < 60**2:return (235,184,30)
+                  if x>162 and y<120:return (22,66,182)
+                  return (48 if x<128 else 96, 142, 189 if y<100 else 110)
+              rows=b"".join(b"\x00"+bytes(c for x in range(w) for c in pixel(x,y)) for y in range(h))
+              # Different PNG bytes and small pixel change; no exact SHA match.
+              return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"tEXt",b"Comment\x00"+str(variant).encode())+chunk(b"IDAT",zlib.compress(rows,1 if variant==0 else 9))+chunk(b"IEND",b"")
+          (p/"visual-a.png").write_bytes(scene(0))
+          (p/"visual-b.png").write_bytes(scene(1))
+          (p/"unrelated.png").write_bytes(scene(2))
           PY
-          xcrun simctl addmedia "$CLEANER_DEVICE" "$RUNNER_TEMP/cleaner-media/one.png" "$RUNNER_TEMP/cleaner-media/two.png" "$RUNNER_TEMP/cleaner-media/third.png"
+          "$RUNNER_TEMP/cleaner-logic" "$RUNNER_TEMP/cleaner-media" | tee "$RUNNER_TEMP/cleaner-vision.log"
+          xcrun simctl addmedia "$CLEANER_DEVICE" "$RUNNER_TEMP/cleaner-media/one.png" "$RUNNER_TEMP/cleaner-media/two.png" "$RUNNER_TEMP/cleaner-media/third.png" "$RUNNER_TEMP/cleaner-media/visual-a.png" "$RUNNER_TEMP/cleaner-media/visual-b.png" "$RUNNER_TEMP/cleaner-media/unrelated.png"
           xcrun simctl privacy "$CLEANER_DEVICE" grant photos com.yaroconsulting.qrpermanent
       - name: Run actual app navigation, fixture scenarios and native PhotoKit scan
         run: |
@@ -97,6 +114,7 @@ jobs:
             ${{ runner.temp }}/cleaner-screenshots
             ${{ runner.temp }}/cleaner-commit.txt
             ${{ runner.temp }}/cleaner-logic.log
+            ${{ runner.temp }}/cleaner-vision.log
             ${{ runner.temp }}/cleaner-build.log
             ${{ runner.temp }}/cleaner-tests.log
           if-no-files-found: warn

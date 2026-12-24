@@ -3,6 +3,8 @@ import Photos
 import AVFoundation
 import CryptoKit
 import UIKit
+import Vision
+import ImageIO
 
 private enum CleanerAccess: Equatable { case notRequested, denied, granted, limited }
 
@@ -53,6 +55,9 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var total = 0
     @Published var skipped = 0
     @Published var hasResult = false
+    @Published var comparing = false
+    @Published var visualLimited = false
+    @Published var visualSkipped = 0
     private var task: Task<Void, Never>?
 
     // Fixture is available only in the debug simulator. It never uses PhotoKit.
@@ -66,10 +71,10 @@ private final class PhotoCleanerModel: ObservableObject {
 
     func start() {
         guard !scanning else { return }
-        scanning = true; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []
+        scanning = true; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; comparing = false; visualLimited = false; visualSkipped = 0
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.scanning = false; self.awaitingPermission = false; self.task = nil }
+            defer { self.scanning = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
             #if DEBUG && targetEnvironment(simulator)
             if self.demo {
                 self.runFixture()
@@ -121,8 +126,81 @@ private final class PhotoCleanerModel: ObservableObject {
                 if index % 20 == 0 { await Task.yield() }
             }
             guard !Task.isCancelled else { return }
-            self.entries = found + CleanerLogic.duplicates(fingerprints)
+            let exact = CleanerLogic.duplicates(fingerprints)
+            self.comparing = true
+            let similar = await self.visualSuggestions(fingerprints, exact: exact)
+            guard !Task.isCancelled else { return }
+            self.entries = found + exact + similar
             self.hasResult = true
+        }
+    }
+
+    private func visualSuggestions(_ photos: [CleanerFingerprint], exact: [CleanerEntry]) async -> [CleanerEntry] {
+        let excluded = Set(exact.map(\.id) + exact.compactMap { $0.keeper?.id })
+        let eligible = photos.filter { !excluded.contains($0.id) }.sorted {
+            if $0.favorite != $1.favorite { return $0.favorite }
+            return ($0.created ?? .distantPast) > ($1.created ?? .distantPast)
+        }
+        visualLimited = eligible.count > CleanerLogic.visualLimit
+        let bounded = Array(eligible.prefix(CleanerLogic.visualLimit))
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: bounded.map(\.id), options: nil)
+        let metadata = Dictionary(uniqueKeysWithValues: bounded.map { ($0.id, $0) })
+        var candidates: [CleanerVisualCandidate] = []
+        var observations: [String: VNFeaturePrintObservation] = [:]
+        for index in 0..<assets.count {
+            guard !Task.isCancelled else { return [] }
+            let asset = assets.object(at: index)
+            guard let photo = metadata[asset.localIdentifier],
+                  photo.modified == asset.modificationDate, !asset.isHidden,
+                  let image = await Self.localThumbnail(asset), let cg = image.cgImage else {
+                visualSkipped += 1; continue
+            }
+            let orientation: CGImagePropertyOrientation
+            switch image.imageOrientation {
+            case .up: orientation = .up
+            case .down: orientation = .down
+            case .left: orientation = .left
+            case .right: orientation = .right
+            case .upMirrored: orientation = .upMirrored
+            case .downMirrored: orientation = .downMirrored
+            case .leftMirrored: orientation = .leftMirrored
+            case .rightMirrored: orientation = .rightMirrored
+            @unknown default: orientation = .up
+            }
+            let match = await Task.detached(priority: .utility) {
+                guard let hash = CleanerVisualMatcher.hash(cg),
+                      let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as (UInt64, VNFeaturePrintObservation)? }
+                return (hash, feature)
+            }.value
+            guard let (hash, feature) = match else { visualSkipped += 1; continue }
+            let width = max(1, asset.pixelWidth), height = max(1, asset.pixelHeight)
+            candidates.append(CleanerVisualCandidate(photo: photo, pixels: Int64(width) * Int64(height),
+                aspect: Double(width) / Double(height), hash: hash))
+            observations[photo.id] = feature
+        }
+        visualSkipped += max(0, bounded.count - assets.count)
+        guard !Task.isCancelled else { return [] }
+        let finalCandidates = candidates, finalObservations = observations
+        return await Task.detached(priority: .utility) {
+            CleanerLogic.similar(finalCandidates, exact: exact) { a, b in
+                guard let first = finalObservations[a], let second = finalObservations[b] else { return nil }
+                return CleanerVisualMatcher.distance(first, second)
+            }
+        }.value
+    }
+
+    private static func localThumbnail(_ asset: PHAsset) async -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .exact
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            let once = CleanerImageResult(continuation)
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
+                contentMode: .aspectFit, options: options) { value, info in
+                if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+                once.complete(value)
+            }
         }
     }
 
@@ -161,7 +239,8 @@ private final class PhotoCleanerModel: ObservableObject {
         #if DEBUG && targetEnvironment(simulator)
         if demo {
             if ProcessInfo.processInfo.arguments.contains("--cleaner-fixture-deny-delete") { throw CleanerError.simulated }
-            entries.removeAll { item in items.contains { $0.id == item.id } }
+            let removed = Set(items.map(\.id))
+            entries.removeAll { removed.contains($0.id) || $0.keeper.map { removed.contains($0.id) } == true }
             return
         }
         #endif
@@ -184,7 +263,7 @@ private final class PhotoCleanerModel: ObservableObject {
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(toRemoveFinal as NSArray)
         }
-        entries.removeAll { requested.contains($0.id) }
+        entries.removeAll { requested.contains($0.id) || $0.keeper.map { requested.contains($0.id) } == true }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -192,7 +271,7 @@ private final class PhotoCleanerModel: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--cleaner-fixture-denied") { access = .denied; return }
         access = args.contains("--cleaner-fixture-limited") ? .limited : .granted
-        total = 5; checked = 5; hasResult = true
+        total = 6; checked = 6; hasResult = true
         guard !args.contains("--cleaner-fixture-empty") else { return }
         let date = Date(timeIntervalSince1970: 1_798_000_000)
         entries = [
@@ -201,7 +280,9 @@ private final class PhotoCleanerModel: ObservableObject {
             CleanerEntry(id: "qa-shot-3", category: .screenshots, bytes: nil, created: date, modified: date, keeper: nil),
             CleanerEntry(id: "qa-duplicate", category: .duplicates, bytes: 3_000_000, created: date, modified: date,
                          keeper: CleanerReference(id: "qa-keeper", modified: date)),
-            CleanerEntry(id: "qa-video", category: .videos, bytes: 64_000_000, created: date, modified: date, keeper: nil)
+            CleanerEntry(id: "qa-video", category: .videos, bytes: 64_000_000, created: date, modified: date, keeper: nil),
+            CleanerEntry(id: "qa-similar", category: .similar, bytes: 800_000, created: date, modified: date,
+                         keeper: CleanerReference(id: "qa-similar-keeper", modified: date))
         ]
     }
     #endif
@@ -222,7 +303,7 @@ struct PhotoCleanerView: View {
                 if model.scanning {
                     Section {
                         ProgressView(value: Double(model.checked), total: Double(max(1, model.total)))
-                        Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" : "Analyse en cours…")).font(.headline)
+                        Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" : (model.comparing ? "Comparaison visuelle…" : "Analyse en cours…"))).font(.headline)
                         Text("\(model.checked) / \(model.total)").monospacedDigit()
                         Button(tr("Annuler l’analyse"), role: .cancel) { model.stop() }
                             .accessibilityIdentifier("cleaner-stop")
@@ -273,13 +354,19 @@ struct PhotoCleanerView: View {
                     if model.skipped > 0 {
                         Section { Text(tr("Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés.")).foregroundStyle(.secondary) }
                     }
+                    if model.visualLimited {
+                        Section { Text(tr("Comparaison visuelle limitée à 1 000 photos locales prioritaires.")).foregroundStyle(.secondary) }
+                    }
+                    if model.visualSkipped > 0 {
+                        Section { Text(tr("Certaines photos n’ont pas pu être comparées visuellement.")).foregroundStyle(.secondary) }
+                    }
                     Section { Button(tr("Analyser à nouveau")) { model.start() }.accessibilityIdentifier("cleaner-rescan") }
                 } else {
                     Section {
                         VStack(alignment: .leading, spacing: 14) {
                             Image(systemName: "photo.on.rectangle.angled").font(.system(size: 44, weight: .light)).foregroundStyle(.blue)
                             Text(tr("Faites de la place")).font(.title2.bold())
-                            Text(tr("Retrouvez vos captures, doublons exacts et vidéos lourdes.")).foregroundStyle(.secondary)
+                            Text(tr("Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes.")).foregroundStyle(.secondary)
                             Button { model.start() } label: {
                                 Text(tr("Analyser mes photos")).font(.headline).frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("cleaner-scan")
@@ -364,6 +451,7 @@ private struct CleanerReviewView: View {
     @State private var review = false
     @State private var drag = CGSize.zero
     @State private var readyID: String?
+    @State private var readyKeeperID: String?
     @State private var busy = false
     @State private var issue = false
     @State private var discard = false
@@ -375,7 +463,10 @@ private struct CleanerReviewView: View {
     }
 
     private func tr(_ key: String) -> String { AppLanguage.text(key, locale: locale) }
-    private var ready: Bool { deck.current?.id == readyID && readyID != nil }
+    private var ready: Bool {
+        guard let item = deck.current, item.id == readyID else { return false }
+        return item.category != .similar || (item.keeper != nil && readyKeeperID == item.keeper?.id)
+    }
 
     var body: some View {
         NavigationStack {
@@ -416,11 +507,26 @@ private struct CleanerReviewView: View {
                 Text(AppLanguage.format("À supprimer : %lld", locale: locale, Int64(deck.selected.count)))
                     .foregroundStyle(.secondary).accessibilityIdentifier("cleaner-selected-count")
                 if let item = deck.current {
+                    if item.category == .similar, let keeper = item.keeper {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(tr("Photo suggérée à conserver"), systemImage: "checkmark.shield").font(.subheadline.weight(.semibold))
+                            CleanerPreview(item: CleanerEntry(id: keeper.id, category: .similar, bytes: nil,
+                                created: nil, modified: keeper.modified, keeper: nil), demo: demo,
+                                loaded: { value in
+                                    if deck.current?.keeper?.id == keeper.id { readyKeeperID = value ? keeper.id : nil }
+                                })
+                                .id(keeper.id).frame(height: 140).clipShape(RoundedRectangle(cornerRadius: 16))
+                                .accessibilityIdentifier("cleaner-similar-keeper")
+                            Text(tr("Photos ressemblantes, pas identiques. Comparez avant de choisir."))
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Text(tr("Photo à vérifier")).font(.subheadline.weight(.semibold))
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     CleanerPreview(item: item, demo: demo, loaded: { value in
                         if deck.current?.id == item.id { readyID = value ? item.id : nil }
                     })
                     .id(item.id)
-                    .frame(height: 300).clipShape(RoundedRectangle(cornerRadius: 22))
+                    .frame(height: item.category == .similar ? 190 : 300).clipShape(RoundedRectangle(cornerRadius: 22))
                     .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
                     .offset(x: drag.width, y: drag.height / 5)
                     .rotationEffect(.degrees(Double(drag.width / 28)))
@@ -443,7 +549,7 @@ private struct CleanerReviewView: View {
                         if let bytes = item.bytes { Text(bytes, format: .byteCount(style: .file)) }
                         else { Text(tr("Taille inconnue")) }
                     }.font(.subheadline).foregroundStyle(.secondary)
-                    if item.keeper != nil {
+                    if item.category == .duplicates && item.keeper != nil {
                         Label(tr("Une copie identique sera conservée"), systemImage: "checkmark.shield").font(.footnote)
                     }
                     HStack(spacing: 44) {

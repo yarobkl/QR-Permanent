@@ -408,3 +408,13 @@
 "Options de compression" = "Opciones de compresión";
 "Replier les outils" = "Ocultar herramientas";
 "%lld élément(s) analysé(s)" = "%lld elemento(s) analizado(s)";
+
+/* Local visual similarity */
+"Photos similaires" = "Fotos similares";
+"Comparaison visuelle…" = "Comparando imágenes…";
+"Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes." = "Encuentra capturas, duplicados exactos, fotos similares y vídeos grandes.";
+"Comparaison visuelle limitée à 1 000 photos locales prioritaires." = "Comparación visual limitada a 1000 fotos locales prioritarias.";
+"Certaines photos n’ont pas pu être comparées visuellement." = "No se pudieron comparar visualmente algunas fotos.";
+"Photo suggérée à conserver" = "Foto sugerida para conservar";
+"Photos ressemblantes, pas identiques. Comparez avant de choisir." = "Fotos parecidas, no idénticas. Compáralas antes de elegir.";
+"Photo à vérifier" = "Foto para revisar";

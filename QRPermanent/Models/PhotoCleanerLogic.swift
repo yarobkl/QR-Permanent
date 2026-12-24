@@ -1,12 +1,13 @@
 import Foundation
 
 enum CleanerCategory: String, CaseIterable, Identifiable {
-    case screenshots, duplicates, videos
+    case screenshots, duplicates, similar, videos
     var id: String { rawValue }
     var title: String {
         switch self {
         case .screenshots: return "Captures d’écran"
         case .duplicates: return "Doublons exacts"
+        case .similar: return "Photos similaires"
         case .videos: return "Vidéos lourdes"
         }
     }
@@ -14,6 +15,7 @@ enum CleanerCategory: String, CaseIterable, Identifiable {
         switch self {
         case .screenshots: return "viewfinder"
         case .duplicates: return "square.on.square"
+        case .similar: return "photo.on.rectangle.angled"
         case .videos: return "video"
         }
     }
@@ -41,6 +43,111 @@ struct CleanerFingerprint {
     let modified: Date?
     let favorite: Bool
 }
+
+// A compact visual signature limits expensive machine-learning comparisons.
+// Only distinct, non-exact candidates are passed by the caller.
+struct CleanerVisualCandidate {
+    let photo: CleanerFingerprint
+    let pixels: Int64
+    let aspect: Double
+    let hash: UInt64
+}
+
+extension CleanerLogic {
+    static let visualLimit = 1_000
+    static let visualDistanceLimit: Float = 0.18
+    static let visualMaxComparisons = 24
+
+    static func similar(_ candidates: [CleanerVisualCandidate], exact: [CleanerEntry],
+                        distance: (String, String) -> Float?) -> [CleanerEntry] {
+        let excluded = Set(exact.map(\.id) + exact.compactMap { $0.keeper?.id })
+        let distinct = Dictionary(candidates.map { ($0.photo.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = distinct.values.filter { !excluded.contains($0.photo.id) && $0.aspect.isFinite && $0.aspect > 0 }
+            .sorted {
+                if $0.photo.favorite != $1.photo.favorite { return $0.photo.favorite }
+                if $0.pixels != $1.pixels { return $0.pixels > $1.pixels }
+                if $0.photo.created != $1.photo.created { return ($0.photo.created ?? .distantPast) > ($1.photo.created ?? .distantPast) }
+                return $0.photo.id < $1.photo.id
+            }
+        var anchors: [CleanerVisualCandidate] = [], result: [CleanerEntry] = []
+        for candidate in ordered {
+            let photo = candidate.photo
+            // Never prescribe removal of a favorite. Every suggestion has its
+            // own confirmed visual match with an anchor, not a transitive chain.
+            if photo.favorite { anchors.append(candidate); continue }
+            let possible = anchors.compactMap { anchor -> (CleanerVisualCandidate, Int)? in
+                guard photo.digest != anchor.photo.digest,
+                      abs(log(candidate.aspect / anchor.aspect)) <= 0.33 else { return nil }
+                let bits = (candidate.hash ^ anchor.hash).nonzeroBitCount
+                let nearby = photo.created.flatMap { date in anchor.photo.created.map { abs(date.timeIntervalSince($0)) <= 600 } } ?? false
+                guard bits <= 8 || (nearby && bits <= 20) else { return nil }
+                return (anchor, bits)
+            }.sorted {
+                if $0.1 != $1.1 { return $0.1 < $1.1 }
+                return $0.0.photo.id < $1.0.photo.id
+            }
+            var best: (CleanerVisualCandidate, Float)?
+            for (anchor, _) in possible.prefix(visualMaxComparisons) {
+                guard let score = distance(photo.id, anchor.photo.id), score.isFinite, score >= 0,
+                      score <= visualDistanceLimit else { continue }
+                if best == nil || score < best!.1 { best = (anchor, score) }
+            }
+            if let (anchor, _) = best {
+                result.append(CleanerEntry(id: photo.id, category: .similar, bytes: photo.bytes,
+                    created: photo.created, modified: photo.modified,
+                    keeper: CleanerReference(id: anchor.photo.id, modified: anchor.photo.modified)))
+            } else { anchors.append(candidate) }
+        }
+        return result.sorted { ($0.keeper?.id ?? "", $0.id) < ($1.keeper?.id ?? "", $1.id) }
+    }
+}
+
+#if canImport(Vision)
+import Vision
+import CoreGraphics
+import ImageIO
+
+enum CleanerVisualMatcher {
+    // Pin the model revision so our conservative cutoff does not silently change.
+    static func observation(_ image: CGImage, orientation: CGImagePropertyOrientation = .up) -> VNFeaturePrintObservation? {
+        guard #available(iOS 17, macOS 14, *) else { return nil }
+        let request = VNGenerateImageFeaturePrintRequest()
+        request.revision = VNGenerateImageFeaturePrintRequestRevision2
+        #if targetEnvironment(simulator) || os(macOS)
+        request.usesCPUOnly = true
+        #endif
+        request.imageCropAndScaleOption = .scaleFit
+        do {
+            try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
+            return request.results?.first
+        } catch { return nil }
+    }
+
+    static func hash(_ image: CGImage) -> UInt64? {
+        var bytes = [UInt8](repeating: 0, count: 72)
+        let rendered = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: 9, height: 8,
+                bitsPerComponent: 8, bytesPerRow: 9, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 9, height: 8))
+            return true
+        }
+        guard rendered else { return nil }
+        var result: UInt64 = 0
+        for y in 0..<8 { for x in 0..<8 {
+            if bytes[y * 9 + x] > bytes[y * 9 + x + 1] { result |= (UInt64(1) << (y * 8 + x)) }
+        } }
+        return result
+    }
+
+    static func distance(_ a: VNFeaturePrintObservation, _ b: VNFeaturePrintObservation) -> Float? {
+        var value: Float = 0
+        do { try a.computeDistance(&value, to: b); return value }
+        catch { return nil }
+    }
+}
+#endif
 
 enum CleanerLogic {
     static let largeVideoBytes: Int64 = 50_000_000
@@ -86,7 +193,7 @@ enum CleanerLogic {
         return selected.allSatisfy { item in
             guard let current = available[item.id], current.modified == item.modified,
                   !favorites.contains(item.id) else { return false }
-            if item.category == .duplicates {
+            if item.category == .duplicates || item.category == .similar {
                 guard let keeper = item.keeper, !ids.contains(keeper.id), available[keeper.id] == keeper else { return false }
             }
             return true

@@ -408,3 +408,13 @@
 "Les éléments restent généralement 30 jours dans Supprimées récemment." = "Items usually stay in Recently Deleted for 30 days.";
 "Confirmer dans Photos" = "Confirm in Photos";
 "%lld élément(s) analysé(s)" = "%lld item(s) analyzed";
+
+/* Local visual similarity */
+"Photos similaires" = "Similar photos";
+"Comparaison visuelle…" = "Comparing images…";
+"Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes." = "Find screenshots, exact duplicates, similar photos and large videos.";
+"Comparaison visuelle limitée à 1 000 photos locales prioritaires." = "Visual comparison limited to 1,000 prioritized local photos.";
+"Certaines photos n’ont pas pu être comparées visuellement." = "Some photos could not be visually compared.";
+"Photo suggérée à conserver" = "Suggested photo to keep";
+"Photos ressemblantes, pas identiques. Comparez avant de choisir." = "Similar, not identical photos. Compare before choosing.";
+"Photo à vérifier" = "Photo to review";

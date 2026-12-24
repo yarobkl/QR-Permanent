@@ -408,3 +408,13 @@
 "Options de compression" = "خيارات الضغط";
 "Replier les outils" = "طي الأدوات";
 "%lld élément(s) analysé(s)" = "تم تحليل %lld عنصر";
+
+/* Local visual similarity */
+"Photos similaires" = "صور متشابهة";
+"Comparaison visuelle…" = "جارٍ مقارنة الصور…";
+"Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes." = "اعثر على لقطات الشاشة والنسخ المطابقة والصور المتشابهة ومقاطع الفيديو الكبيرة.";
+"Comparaison visuelle limitée à 1 000 photos locales prioritaires." = "المقارنة البصرية تقتصر على 1000 صورة محلية ذات أولوية.";
+"Certaines photos n’ont pas pu être comparées visuellement." = "تعذرت المقارنة البصرية لبعض الصور.";
+"Photo suggérée à conserver" = "الصورة المقترح الاحتفاظ بها";
+"Photos ressemblantes, pas identiques. Comparez avant de choisir." = "صور متشابهة وليست متطابقة. قارنها قبل الاختيار.";
+"Photo à vérifier" = "صورة للمراجعة";

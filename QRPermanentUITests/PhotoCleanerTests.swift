@@ -34,6 +34,7 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertEqual(app.buttons["cleaner-category-screenshots"].value as? String, "3")
         XCTAssertEqual(app.buttons["cleaner-category-duplicates"].value as? String, "1")
         XCTAssertEqual(app.buttons["cleaner-category-videos"].value as? String, "1")
+        XCTAssertEqual(app.buttons["cleaner-category-similar"].value as? String, "1")
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Cleaner dashboard"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
@@ -109,6 +110,20 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(app.buttons["cleaner-confirm"].exists)
         XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
     }
+    func testSimilarPhotosRequireComparisonAndExplicitSelection() {
+        let app = app("--cleaner-fixture")
+        open(app); deck(app, category:"similar")
+        XCTAssertTrue(app.staticTexts["Photos ressemblantes, pas identiques. Comparez avant de choisir."].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["cleaner-similar-keeper"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["cleaner-review"].isEnabled)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Similar photos comparison"; screenshot.lifetime = .keepAlways; add(screenshot)
+        app.buttons["cleaner-mark"].tap()
+        app.buttons["cleaner-review"].tap()
+        XCTAssertTrue(app.buttons["cleaner-unmark-qa-similar"].waitForExistence(timeout: 10))
+        app.buttons["cleaner-unmark-qa-similar"].tap()
+        XCTAssertFalse(app.buttons["cleaner-confirm"].isEnabled)
+    }
     func testRealPhotoKitScanUsesAuthorizedSimulatorLibrary() {
         // Xcode may reinstall the target despite simctl privacy grant. Accept
         // only the native full-access prompt for our isolated synthetic library.
@@ -137,7 +152,10 @@ final class PhotoCleanerTests: XCTestCase {
         let checked = app.staticTexts["cleaner-checked"]
         XCTAssertTrue(checked.exists)
         let scanned = checked.label.split(whereSeparator: { !$0.isNumber }).first.flatMap { Int($0) } ?? 0
-        XCTAssertGreaterThanOrEqual(scanned, 3, "The synthetic media must actually be enumerated")
+        XCTAssertGreaterThanOrEqual(scanned, 6, "The synthetic media must actually be enumerated")
+        let similar = app.buttons["cleaner-category-similar"]
+        XCTAssertTrue(similar.exists)
+        XCTAssertGreaterThanOrEqual(Int(similar.value as? String ?? "0") ?? 0, 1, "Distinct files sharing the same visual scene must be found using Vision")
         // The isolated CI simulator has dummy media; no deletion request is made.
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Actual PhotoKit scan"; screenshot.lifetime = .keepAlways; add(screenshot)
