@@ -77,11 +77,35 @@ final class PhotoCleanerTests: XCTestCase {
         app.buttons["cleaner-review"].tap()
         XCTAssertTrue(app.buttons["cleaner-confirm"].waitForExistence(timeout: 10))
         app.buttons["cleaner-confirm"].tap()
-        let ok = app.alerts.buttons["OK"]
-        XCTAssertTrue(ok.waitForExistence(timeout: 12)); ok.tap()
+        let success = app.staticTexts["cleaner-success-count"]
+        XCTAssertTrue(success.waitForExistence(timeout: 12), app.debugDescription)
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Native completion"; proof.lifetime = .keepAlways; add(proof)
+        app.buttons["cleaner-success-done"].tap()
         XCTAssertEqual(app.buttons["cleaner-category-duplicates"].value as? String, "0")
         XCTAssertEqual(app.buttons["cleaner-category-screenshots"].value as? String, "3")
     }
+    func testSharedSelectionAndGalleryScope() {
+        let app = app("--cleaner-fixture")
+        open(app); deck(app)
+        let mark = app.buttons["cleaner-mark"]
+        mark.tap()
+        let count = app.staticTexts["cleaner-selected-count"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label ENDSWITH %@", "1"), object:count)], timeout: 10), .completed)
+        app.buttons["cleaner-scope-duplicates"].tap()
+        XCTAssertTrue(count.label.hasSuffix("1"))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:mark)], timeout: 20), .completed)
+        mark.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label ENDSWITH %@", "2"), object:count)], timeout: 10), .completed)
+        app.buttons["cleaner-scope-gallery"].tap()
+        XCTAssertTrue(count.label.hasSuffix("2"))
+        app.buttons["cleaner-review"].tap()
+        XCTAssertTrue(app.buttons["cleaner-unmark-qa-shot-1"].exists)
+        XCTAssertTrue(app.buttons["cleaner-unmark-qa-duplicate"].exists)
+        XCTAssertFalse(app.buttons["cleaner-unmark-qa-keeper"].exists)
+        XCTAssertFalse(app.buttons["cleaner-success-done"].exists)
+    }
+
     func testPermissionDeniedAndNoScanData() {
         let app = app("--cleaner-fixture-denied")
         open(app)
