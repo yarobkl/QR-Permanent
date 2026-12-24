@@ -423,3 +423,14 @@
 "À gauche : garder · À droite : supprimer" = "À gauche : garder · À droite : supprimer";
 
 "Enregistré" = "Enregistré";
+
+"Documents verrouillés" = "Documents verrouillés";
+"Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil." = "Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil.";
+"Déverrouiller" = "Déverrouiller";
+"Protection" = "Protection";
+"Désactiver le verrou" = "Désactiver le verrou";
+"Activer la protection Face ID" = "Activer la protection Face ID";
+"Verrouiller maintenant" = "Verrouiller maintenant";
+"Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées.";
+"Confirmez votre identité pour accéder à Mes documents." = "Confirmez votre identité pour accéder à Mes documents.";
+"Authentification non effectuée. Réessayez si nécessaire." = "Authentification non effectuée. Réessayez si nécessaire.";

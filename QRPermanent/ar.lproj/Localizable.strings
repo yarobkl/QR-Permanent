@@ -423,3 +423,14 @@
 "À gauche : garder · À droite : supprimer" = "يسارًا: احتفظ · يمينًا: احذف";
 
 "Enregistré" = "تم الحفظ";
+
+"Documents verrouillés" = "المستندات مقفلة";
+"Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil." = "افتح مستنداتي باستخدام Face ID أو Touch ID أو رمز دخول جهازك.";
+"Déverrouiller" = "فتح القفل";
+"Protection" = "الحماية";
+"Désactiver le verrou" = "تعطيل القفل";
+"Activer la protection Face ID" = "تفعيل الحماية باستخدام Face ID";
+"Verrouiller maintenant" = "قفل الآن";
+"Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "يحمي القفل الوصول إلى مستنداتي داخل هذا التطبيق، ولا يحمي النسخ المصدّرة.";
+"Confirmez votre identité pour accéder à Mes documents." = "أكّد هويتك للوصول إلى مستنداتي.";
+"Authentification non effectuée. Réessayez si nécessaire." = "لم تكتمل المصادقة. حاول مجددًا عند الحاجة.";

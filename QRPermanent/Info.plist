@@ -21,6 +21,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>NSFaceIDUsageDescription</key><string>QR Permanent utilise Face ID pour verrouiller l’accès à votre bibliothèque de documents.</string>
     <key>NSCameraUsageDescription</key><string>QR Permanent utilise l’appareil photo pour numériser vos documents dans le Studio PDF.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>QR Permanent analyse les photos autorisées pour identifier les captures, doublons exacts et vidéos lourdes. Vous confirmez chaque suppression.</string>
     <key>UILaunchScreen</key><dict/>

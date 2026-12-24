@@ -10,6 +10,7 @@ import QuickLook
 import Compression
 import CoreText
 import Security
+import LocalAuthentication
 #if DEBUG && targetEnvironment(simulator)
 import CryptoKit
 #endif
@@ -302,6 +303,7 @@ private struct PDFStudioView: View {
     private var librarySection: some View {
         Section("Documents") {
             Button { libraryOpen = true } label: { tool("Mes documents", "Bibliothèque locale", "folder.fill") }
+                .accessibilityIdentifier("studio-library-open")
         }
         Section("Récents") {
             if recentDrafts.isEmpty {
@@ -5439,6 +5441,15 @@ struct StudioLibrarySaveButton: View {
 private struct StudioLibraryView: View {
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("qrPermanent.libraryLockEnabled") private var protectionEnabled = false
+    @State private var authenticated = false
+    @State private var authenticationContext: LAContext?
+    @State private var authenticationToken: UUID?
+    @State private var authenticationMessage: String?
+    private enum AuthenticationIntent { case unlock, enable, disable }
+    private var locked: Bool { protectionEnabled && !authenticated }
+    private var authenticating: Bool { authenticationToken != nil }
     @State private var documents: [URL] = []
     @State private var search = ""
     @State private var category = "Tous"
@@ -5462,7 +5473,62 @@ private struct StudioLibraryView: View {
 
     var body: some View {
         NavigationStack {
+            if locked || (protectionEnabled && scenePhase != .active) {
+                lockScreen
+            } else {
+                libraryContent
+            }
+        }
+        .interactiveDismissDisabled(busy || authenticating)
+        .onChange(of: scenePhase) { _, phase in
+            if protectionEnabled && phase != .active {
+                preview = nil; renaming = nil; deleting = nil; search = ""
+            }
+            if phase == .background && (protectionEnabled || authenticating) { lockSession() }
+        }
+        .onDisappear { lockSession() }
+    }
+
+    private var lockScreen: some View {
+        ContentUnavailableView {
+            Label("Documents verrouillés", systemImage: "lock.shield")
+        } description: {
+            Text("Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil.")
+        } actions: {
+            Button("Déverrouiller", systemImage: "lock.open") { authenticate(.unlock) }
+                .buttonStyle(.borderedProminent)
+                .disabled(authenticating || scenePhase != .active)
+                .accessibilityIdentifier("studio-library-unlock")
+            if authenticating { ProgressView() }
+            if let authenticationMessage { Text(verbatim: authenticationMessage).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .navigationTitle("Mes documents")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Fermer") { lockSession(); dismiss() } }
+        }
+        .accessibilityIdentifier("studio-library-locked")
+    }
+
+    private var libraryContent: some View {
             List {
+                Section("Protection") {
+                    Button(protectionEnabled ? "Désactiver le verrou" : "Activer la protection Face ID",
+                           systemImage: protectionEnabled ? "lock.open" : "faceid") {
+                        authenticate(protectionEnabled ? .disable : .enable)
+                    }
+                    .disabled(authenticating || busy)
+                    .accessibilityIdentifier("studio-library-toggle-lock")
+                    if protectionEnabled {
+                        Button("Verrouiller maintenant", systemImage: "lock") { lockSession() }
+                            .disabled(authenticating || busy)
+                            .accessibilityIdentifier("studio-library-lock-now")
+                    }
+                    Text("Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let authenticationMessage {
+                        Text(verbatim: authenticationMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Picker("Type", selection: $category) {
                     ForEach(["Tous", "PDF", "Word", "Images", "Texte"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) }
                 }
@@ -5493,6 +5559,7 @@ private struct StudioLibraryView: View {
                     }
                 }
             }
+            .accessibilityIdentifier("studio-library-content")
             .navigationTitle("Mes documents")
             .searchable(text: $search, prompt: "Rechercher")
             .toolbar {
@@ -5543,11 +5610,70 @@ private struct StudioLibraryView: View {
                 Button("OK") { error = nil }
             } message: { Text(error ?? "") }
             .onAppear { reload() }
+    }
+
+    // Only the app's local document list is locked. Saved bytes continue to
+    // use iOS file protection; shared copies and other apps are outside this lock.
+    private func lockSession() {
+        authenticationContext?.invalidate()
+        authenticationContext = nil
+        authenticationToken = nil
+        authenticated = false
+        documents.removeAll()
+        preview = nil; renaming = nil; deleting = nil; newName = ""; search = ""; importing = false
+        authenticationMessage = nil
+    }
+
+    @MainActor
+    private func authenticate(_ intent: AuthenticationIntent) {
+        guard !authenticating, scenePhase == .active else { return }
+        let context = LAContext()
+        let token = UUID()
+        authenticationContext = context
+        authenticationToken = token
+        authenticationMessage = nil
+        let reason = AppLanguage.text("Confirmez votre identité pour accéder à Mes documents.", locale: locale)
+        context.localizedCancelTitle = AppLanguage.text("Annuler", locale: locale)
+        Task { @MainActor in
+            let success: Bool
+            #if DEBUG && targetEnvironment(simulator)
+            // Deterministic UI state tests only. Never present these as real biometrics.
+            if ProcessInfo.processInfo.arguments.contains("--qr-library-auth-allow") { success = true }
+            else if ProcessInfo.processInfo.arguments.contains("--qr-library-auth-deny") { success = false }
+            else { success = await evaluate(context, reason: reason) }
+            #else
+            success = await evaluate(context, reason: reason)
+            #endif
+            guard authenticationToken == token, scenePhase != .background else { return }
+            authenticationToken = nil
+            authenticationContext = nil
+            guard success else {
+                authenticationMessage = AppLanguage.text("Authentification non effectuée. Réessayez si nécessaire.", locale: locale)
+                return
+            }
+            switch intent {
+            case .unlock:
+                authenticated = true
+            case .enable:
+                authenticated = true
+                protectionEnabled = true
+            case .disable:
+                protectionEnabled = false
+                authenticated = false
+            }
+            reload()
         }
-        .interactiveDismissDisabled(busy)
+    }
+
+    @MainActor
+    private func evaluate(_ context: LAContext, reason: String) async -> Bool {
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        do { return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) }
+        catch { return false }
     }
 
     private func reload() {
+        guard !locked, scenePhase != .background else { return }
         do { documents = try StudioLibrary.contents() }
         catch { self.error = studioError(error, locale: locale) }
     }

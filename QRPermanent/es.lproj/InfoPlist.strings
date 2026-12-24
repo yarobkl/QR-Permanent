@@ -1,2 +1,4 @@
 "NSCameraUsageDescription" = "QR Permanent usa la cámara para escanear documentos en el Estudio PDF.";
 "NSPhotoLibraryUsageDescription" = "QR Permanent analiza las fotos autorizadas para identificar capturas, duplicados exactos y vídeos grandes. Tú confirmas cada eliminación.";
+
+"NSFaceIDUsageDescription" = "QR Permanent usa Face ID para bloquear el acceso a tu biblioteca de documentos.";

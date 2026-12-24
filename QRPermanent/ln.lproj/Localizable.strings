@@ -423,3 +423,14 @@
 "À gauche : garder · À droite : supprimer" = "Na lobɔkɔ ya mwasi: bomba · Na lobɔkɔ ya mobali: longola";
 
 "Enregistré" = "Ebatelami";
+
+"Documents verrouillés" = "Mikanda ekangami";
+"Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil." = "Fungolá mikanda na yo na Face ID, Touch ID to code ya aparɛyi.";
+"Déverrouiller" = "Kofungola";
+"Protection" = "Bobateli";
+"Désactiver le verrou" = "Longolá bokangami";
+"Activer la protection Face ID" = "Fungolá bobateli ya Face ID";
+"Verrouiller maintenant" = "Kangá sikoyo";
+"Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "Bokangami ebatelaka mikanda na kati ya appli oyo, kasi te bakopi oyo ebimisami.";
+"Confirmez votre identité pour accéder à Mes documents." = "Ndimisá bomoto na yo mpo na kofungola mikanda na yo.";
+"Authentification non effectuée. Réessayez si nécessaire." = "Ondimisaki naino te bomoto na yo. Meká lisusu soki esengeli.";

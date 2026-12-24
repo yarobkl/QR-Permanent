@@ -1,2 +1,4 @@
 "NSCameraUsageDescription" = "QR Permanent esalelaka kamera mpo na koskánɛ mikanda na Esika ya mosala ya PDF.";
 "NSPhotoLibraryUsageDescription" = "QR Permanent etalelaka bilili oyo ondimi mpo na komona bilili ya écran, bilili ndenge moko mpe bavideo ya kilo. Yo ondimi kolongola nyonso.";
+
+"NSFaceIDUsageDescription" = "QR Permanent esalelaka Face ID mpo na kokanga nzela ya mikanda na yo.";

@@ -1348,3 +1348,77 @@ final class StudioDirectSaveTests: XCTestCase {
         capture("PDF-texte-saisi-puis-sauve")
     }
 }
+
+// Simulator-only authentication fixture validates actual library UI boundaries.
+// Real Face ID and passcode are deliberately left for the physical iPhone test.
+final class StudioLibraryProtectionTests: XCTestCase {
+    private func openLibrary(_ flag: String, locked: Bool = true) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr",
+                               "-qrPermanent.libraryLockEnabled", locked ? "YES" : "NO", flag]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 15))
+        studio.tap()
+        let library = app.buttons["studio-library-open"]
+        for _ in 0..<8 where !library.isHittable { app.swipeUp() }
+        XCTAssertTrue(library.isHittable, app.debugDescription)
+        library.tap()
+        XCTAssertTrue(app.navigationBars["Mes documents"].waitForExistence(timeout: 10), app.debugDescription)
+        return app
+    }
+
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name; image.lifetime = .keepAlways; add(image)
+    }
+
+    func testLockedLibraryHidesContentAndDeniedAuthStaysLocked() {
+        let app = openLibrary("--qr-library-auth-deny")
+        let unlock = app.buttons["studio-library-unlock"]
+        XCTAssertTrue(unlock.isHittable, app.debugDescription)
+        XCTAssertFalse(app.buttons["Importer"].exists)
+        XCTAssertFalse(app.buttons["studio-library-toggle-lock"].exists)
+        capture("Mes documents verrouilles")
+        unlock.tap()
+        XCTAssertTrue(app.staticTexts["Authentification non effectuée. Réessayez si nécessaire."].waitForExistence(timeout: 10))
+        XCTAssertTrue(unlock.isHittable)
+        XCTAssertFalse(app.buttons["Importer"].exists)
+        capture("Authentification refusee aucun fichier visible")
+    }
+
+    func testSuccessfulAuthOpensLibraryManualLockAndBackgroundRelock() {
+        let app = openLibrary("--qr-library-auth-allow")
+        let unlock = app.buttons["studio-library-unlock"]
+        XCTAssertTrue(unlock.isHittable)
+        unlock.tap()
+        XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 10), app.debugDescription)
+        let lock = app.buttons["studio-library-lock-now"]
+        XCTAssertTrue(lock.isHittable)
+        capture("Mes documents deverrouilles")
+        lock.tap()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Importer"].exists)
+        unlock.tap()
+        XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.buttons["Importer"].exists)
+        capture("Verrouillage automatique retour application")
+    }
+
+    func testOptionDisabledDoesNotBlockNormalLibrary() {
+        let app = openLibrary("--qr-library-auth-deny", locked: false)
+        XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["studio-library-unlock"].exists)
+        let enable = app.buttons["studio-library-toggle-lock"]
+        XCTAssertTrue(enable.isHittable)
+        enable.tap()
+        XCTAssertTrue(app.staticTexts["Authentification non effectuée. Réessayez si nécessaire."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Importer"].exists)
+        capture("Activation refusee verrou reste desactive")
+    }
+}

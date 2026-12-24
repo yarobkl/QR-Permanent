@@ -423,3 +423,14 @@
 "À gauche : garder · À droite : supprimer" = "Esquerda: manter · Direita: excluir";
 
 "Enregistré" = "Salvo";
+
+"Documents verrouillés" = "Documentos bloqueados";
+"Déverrouillez Mes documents avec Face ID, Touch ID ou le code de votre appareil." = "Desbloqueie Meus documentos com Face ID, Touch ID ou o código do aparelho.";
+"Déverrouiller" = "Desbloquear";
+"Protection" = "Proteção";
+"Désactiver le verrou" = "Desativar bloqueio";
+"Activer la protection Face ID" = "Ativar proteção com Face ID";
+"Verrouiller maintenant" = "Bloquear agora";
+"Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "O bloqueio protege o acesso a Meus documentos neste app, não as cópias exportadas.";
+"Confirmez votre identité pour accéder à Mes documents." = "Confirme sua identidade para acessar Meus documentos.";
+"Authentification non effectuée. Réessayez si nécessaire." = "A autenticação não foi concluída. Tente novamente, se necessário.";
