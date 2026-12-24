@@ -1,0 +1,129 @@
+name: QR Permanent native Face ID capture
+on:
+  push:
+    branches: [qa/qr-22-native-faceid-capture]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Boot isolated iPhone 17
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee "$RUNNER_TEMP/faceid-commit.txt"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/faceid-devices.json"
+          device="$(python3 - "$RUNNER_TEMP/faceid-devices.json" <<'PY'
+          import json,sys
+          for runtime,items in sorted(json.load(open(sys.argv[1]))["devices"].items(),reverse=True):
+              for item in items:
+                  if "iOS-" in runtime and item["isAvailable"] and item["name"]=="iPhone 17":
+                      print(item["udid"]); raise SystemExit(0)
+          raise SystemExit("iPhone 17 simulator not found")
+          PY
+          )"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          echo "FACEID_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Enroll Face ID using the native Simulator menu
+        run: |
+          set -euo pipefail
+          open -a Simulator --args -CurrentDeviceUDID "$FACEID_DEVICE"
+          sleep 5
+          cat > "$RUNNER_TEMP/faceid-enroll.scpt" <<'APPLESCRIPT'
+          tell application "Simulator" to activate
+          tell application "System Events"
+            tell process "Simulator"
+              set frontmost to true
+              set faceMenu to menu 1 of menu item "Face ID" of menu 1 of menu bar item "Features" of menu bar 1
+              set enrollItem to menu item "Enrolled" of faceMenu
+              set currentlyEnrolled to false
+              try
+                set currentlyEnrolled to ((value of attribute "AXMenuItemMarkChar" of enrollItem) is not missing value)
+              end try
+              if not currentlyEnrolled then click enrollItem
+              return "Simulator Face ID Enrollment menu reached"
+            end tell
+          end tell
+          APPLESCRIPT
+          cat > "$RUNNER_TEMP/faceid-match.scpt" <<'APPLESCRIPT'
+          tell application "System Events"
+            tell process "Simulator"
+              click menu item "Matching Face" of menu 1 of menu item "Face ID" of menu 1 of menu bar item "Features" of menu bar 1
+            end tell
+          end tell
+          APPLESCRIPT
+          osascript "$RUNNER_TEMP/faceid-enroll.scpt" 2>&1 | tee "$RUNNER_TEMP/faceid-enrollment.log"
+      - name: Add capture-only XCTest (no changes to shipped app)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("QRPermanentUITests/LanguageTests.swift")
+          s=p.read_text()
+          anchor="    func testLockedLibraryHidesContentAndDeniedAuthStaysLocked() {"
+          assert s.count(anchor)==1
+          method="""    func testNativeFaceIDCapture() {
+                  let app = openLibrary("--qr-native-faceid-capture")
+                  let unlock = app.buttons["studio-library-unlock"]
+                  XCTAssertTrue(unlock.waitForExistence(timeout: 25), app.debugDescription)
+                  capture("Native Face ID before unlock")
+                  unlock.tap()
+                  let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                  for _ in 0..<20 {
+                      if app.buttons["Importer"].exists { break }
+                      for name in ["Allow", "Autoriser", "OK"] {
+                          let button = springboard.alerts.buttons[name]
+                          if button.exists && button.isHittable { button.tap(); break }
+                          let appButton = app.alerts.buttons[name]
+                          if appButton.exists && appButton.isHittable { appButton.tap(); break }
+                      }
+                      Thread.sleep(forTimeInterval: 1.0)
+                  }
+                  XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 15), app.debugDescription)
+                  capture("Native Face ID authenticated library")
+              }
+
+          """
+          p.write_text(s.replace(anchor,method+anchor))
+          PY
+          git diff --stat
+      - name: Build exact app with capture-only test harness
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$FACEID_DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O 2>&1 | tee "$RUNNER_TEMP/faceid-build.log"
+      - name: Record actual native authentication prompt and capture response
+        run: |
+          set -euo pipefail
+          xcrun simctl io "$FACEID_DEVICE" recordVideo --codec=h264 "$RUNNER_TEMP/faceid-native.mp4" > "$RUNNER_TEMP/faceid-record.log" 2>&1 &
+          recorder=$!
+          (
+            for i in $(seq 1 150); do
+              sleep 3
+              osascript "$RUNNER_TEMP/faceid-match.scpt" >> "$RUNNER_TEMP/faceid-match.log" 2>&1 || true
+            done
+          ) &
+          matcher=$!
+          trap 'kill "$matcher" 2>/dev/null || true; kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
+          xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$FACEID_DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/FaceID.xcresult" -only-testing:QRPermanentUITests/StudioLibraryProtectionTests/testNativeFaceIDCapture CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/faceid-tests.log"
+      - name: Export capture evidence
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/FaceID.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/FaceID.xcresult" > "$RUNNER_TEMP/faceid-summary.json" || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/FaceID.xcresult" --output-path "$RUNNER_TEMP/faceid-screenshots" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-native-faceid-capture
+          path: |
+            ${{ runner.temp }}/faceid-*.log
+            ${{ runner.temp }}/faceid-commit.txt
+            ${{ runner.temp }}/faceid-summary.json
+            ${{ runner.temp }}/faceid-native.mp4
+            ${{ runner.temp }}/faceid-screenshots
+          if-no-files-found: warn
+          retention-days: 7
