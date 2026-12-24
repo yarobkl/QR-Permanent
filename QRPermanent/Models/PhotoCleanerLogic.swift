@@ -239,3 +239,19 @@ struct CleanerDeck {
 
     mutating func unmark(_ id: String) { selectedIDs.remove(id) }
 }
+
+// Decide only when the finger is released. Reversing towards the center or
+// vertical scrolling cannot accidentally advance the deck.
+enum CleanerSwipePolicy {
+    static func decision(horizontal x: Double, vertical y: Double,
+                         predicted: Double, cardWidth: Double) -> CleanerDeck.Decision? {
+        guard x.isFinite, y.isFinite, predicted.isFinite, cardWidth.isFinite,
+              cardWidth > 0, abs(x) > abs(y) * 1.15 else { return nil }
+        let threshold = min(115, max(70, cardWidth * 0.25))
+        let sameDirection = (x > 0 && predicted > 0) || (x < 0 && predicted < 0)
+        let deliberate = abs(x) >= threshold
+        let flick = abs(x) >= 38 && sameDirection && abs(predicted) >= threshold * 1.35
+        guard deliberate || flick else { return nil }
+        return x > 0 ? .mark : .keep
+    }
+}

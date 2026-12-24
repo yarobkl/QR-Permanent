@@ -621,8 +621,12 @@ private struct PDFStudioView: View {
                         detail: sizes + "\n" + details)
                     #if DEBUG && targetEnvironment(simulator)
                     if let kind = StudioOutputQA.kind, let source = outputQASource, let baseline = outputQABaseline {
-                        comparison.outputQA = StudioOutputQA.compression(source: source, original: input,
-                                                                        output: result, baseline: baseline, kind: kind)
+                        // QA OCR, hashing and PDF decoding can be expensive in the Intel
+                        // simulator: never block the UI/accessibility thread with evidence generation.
+                        comparison.outputQA = await Task.detached(priority: .utility) {
+                            StudioOutputQA.compression(source: source, original: input,
+                                                       output: result, baseline: baseline, kind: kind)
+                        }.value
                     }
                     #endif
                     compressionComparison = comparison
@@ -5506,7 +5510,8 @@ private struct StudioLibraryView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Fermer") { lockSession(); dismiss() } }
         }
-        .accessibilityIdentifier("studio-library-locked")
+        // A parent identifier on ContentUnavailableView overwrites its children's
+        // identifiers, including the actual accessible Unlock button.
     }
 
     private var libraryContent: some View {

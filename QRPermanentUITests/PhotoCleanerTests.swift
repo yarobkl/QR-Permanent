@@ -22,7 +22,7 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(button.isEnabled)
         button.tap()
         XCTAssertTrue(app.buttons["cleaner-mark"].waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 35), .completed, app.debugDescription)
     }
     func testExistingTabsAndCleanerEntry() {
         let app = app("--cleaner-fixture")
@@ -58,7 +58,7 @@ final class PhotoCleanerTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: restored.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.50)))
         let progress = app.staticTexts["cleaner-progress"]
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "2"), object:progress)], timeout: 10), .completed, app.debugDescription)
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 35), .completed, app.debugDescription)
         app.buttons["cleaner-mark"].tap()
         app.buttons["cleaner-review"].tap()
         XCTAssertTrue(app.staticTexts["cleaner-review-count"].waitForExistence(timeout: 10))
@@ -175,6 +175,37 @@ final class PhotoCleanerTests: XCTestCase {
         app.buttons["cleaner-unmark-qa-similar"].tap()
         XCTAssertFalse(app.buttons["cleaner-confirm"].isEnabled)
     }
+    func testMotionShortDragReturnsAndBothDirectionsUndo() {
+        let app = app("--cleaner-fixture")
+        open(app); deck(app)
+        let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let originalFrame = card.frame
+        let progress = app.staticTexts["cleaner-progress"]
+        let count = app.staticTexts["cleaner-selected-count"]
+        let middle = card.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        middle.press(forDuration: 0.15, thenDragTo: middle.withOffset(CGVector(dx: 25, dy: 0)))
+        XCTAssertTrue(progress.label.hasPrefix("1 /"))
+        XCTAssertTrue(count.label.hasSuffix("0"))
+        XCTAssertEqual(card.frame.midX, originalFrame.midX, accuracy: 5)
+        let neutral = XCTAttachment(screenshot: app.screenshot())
+        neutral.name = "Card springs back without changing selection"; neutral.lifetime = .keepAlways; add(neutral)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.50)))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label ENDSWITH %@", "1"), object:count)], timeout: 10), .completed)
+        app.buttons["cleaner-undo"].tap()
+        XCTAssertTrue(count.label.hasSuffix("0"))
+        XCTAssertTrue(progress.label.hasPrefix("1 /"))
+        let restored = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.50))
+            .press(forDuration: 0.05, thenDragTo: restored.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.50)))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "2"), object:progress)], timeout: 10), .completed)
+        XCTAssertTrue(count.label.hasSuffix("0"))
+        app.buttons["cleaner-undo"].tap()
+        XCTAssertTrue(progress.label.hasPrefix("1 /"))
+        XCTAssertTrue(app.buttons["cleaner-mark"].isHittable && app.buttons["cleaner-keep"].isHittable)
+    }
+
     func testRealPhotoKitScanUsesAuthorizedSimulatorLibrary() {
         // Xcode may reinstall the target despite simctl privacy grant. Accept
         // only the native full-access prompt for our isolated synthetic library.

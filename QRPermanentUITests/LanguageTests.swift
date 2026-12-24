@@ -1255,12 +1255,12 @@ extension PDFFormTests {
         for _ in 0..<4 where !compress.isHittable { app.swipeUp() }
         XCTAssertTrue(compress.waitForExistence(timeout: 10), app.debugDescription)
         compress.tap()
-        XCTAssertTrue(app.segmentedControls["qr-compression-compare"].waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(app.segmentedControls["qr-compression-compare"].waitForExistence(timeout: 120), app.debugDescription)
     }
 
     private func outputProof(_ app: XCUIApplication, id: String, fields: Int) throws -> [String] {
         let item = app.staticTexts[id]
-        XCTAssertTrue(item.waitForExistence(timeout: 45), app.debugDescription)
+        XCTAssertTrue(item.waitForExistence(timeout: 90), app.debugDescription)
         let evidence = item.label.components(separatedBy: "|")
         print("[STUDIO-OUTPUT-QA \(id)] \(item.label)")
         return try XCTUnwrap(evidence.count == fields ? evidence : nil, item.label)
@@ -1378,6 +1378,7 @@ final class StudioLibraryProtectionTests: XCTestCase {
     func testLockedLibraryHidesContentAndDeniedAuthStaysLocked() {
         let app = openLibrary("--qr-library-auth-deny")
         let unlock = app.buttons["studio-library-unlock"]
+        XCTAssertTrue(unlock.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(unlock.isHittable, app.debugDescription)
         XCTAssertFalse(app.buttons["Importer"].exists)
         XCTAssertFalse(app.buttons["studio-library-toggle-lock"].exists)
@@ -1392,9 +1393,10 @@ final class StudioLibraryProtectionTests: XCTestCase {
     func testSuccessfulAuthOpensLibraryManualLockAndBackgroundRelock() {
         let app = openLibrary("--qr-library-auth-allow")
         let unlock = app.buttons["studio-library-unlock"]
-        XCTAssertTrue(unlock.isHittable)
+        XCTAssertTrue(unlock.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(unlock.isHittable, app.debugDescription)
         unlock.tap()
-        XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Importer"].waitForExistence(timeout: 20), app.debugDescription)
         let lock = app.buttons["studio-library-lock-now"]
         XCTAssertTrue(lock.isHittable)
         capture("Mes documents deverrouilles")
