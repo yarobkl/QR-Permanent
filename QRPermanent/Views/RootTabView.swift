@@ -247,7 +247,7 @@ private struct PDFStudioView: View {
                 .sheet(isPresented: $scanning, onDismiss: showScannedPDF) { scannerSheet }
                 .sheet(item: $openedPDF) { StudioPDFReader(file: $0) }
                 .sheet(item: $compressionComparison, onDismiss: cleanComparisonInput) {
-                    StudioCompressionCompareView(comparison: $0)
+                    StudioCompressionCompareView(comparison: $0, onSaved: { result = $0 })
                 }
                 .quickLookPreview($documentPreview)
                 .onAppear(perform: refreshDrafts)
@@ -286,9 +286,9 @@ private struct PDFStudioView: View {
 
     private var studioList: some View {
         List {
+            documentResultSection
             pdfToolsSection
             compressionSection
-            documentResultSection
             conversionSection
             wordAndSignatureSection
             librarySection
@@ -379,7 +379,7 @@ private struct PDFStudioView: View {
                     }
                 }
                 ShareLink(item: result) { Label("Partager ou enregistrer", systemImage: "square.and.arrow.up") }
-                StudioLibrarySaveButton(urls: [result])
+                StudioLibrarySaveButton(urls: [result], compact: true, onSaved: { if let url = $0.first { self.result = url } })
             }
         }
     }
@@ -600,7 +600,7 @@ private struct PDFStudioView: View {
                     let optimized = try PDFCompressionEngine.compress(original, mode: mode, quality: 0.65, target: target ?? 0, allowFlattening: allowFlattening)
                     return optimized.count < original.count ? optimized : original
                 }.value
-                try saveData(output)
+                try saveData(output, name: "PDF-compresse")
                 let outcome = CompressionResult(originalBytes: pendingPDF.bytes, outputBytes: output.count,
                                                 targetBytes: target)
                 compressionResult = outcome
@@ -799,10 +799,8 @@ private struct PDFStudioView: View {
             openedPDF = StudioOpenedPDF(url: result, title: AppLanguage.text(extracting ? "Pages extraites" : "PDF fusionné", locale: locale))
         }
     }
-    private func saveData(_ data: Data) throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("pdf")
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
-        result = url
+    private func saveData(_ data: Data, name: String = "Document-PDF") throws {
+        result = try StudioConversionEngine.export(data, ext: "pdf", name: name)
         compressionResult = nil
     }
 }
@@ -825,9 +823,11 @@ private struct StudioCompressionCompareView: View {
     private let original: PDFDocument?
     private let output: PDFDocument?
     let comparison: StudioCompressionComparison
+    let onSaved: (URL) -> Void
 
-    init(comparison: StudioCompressionComparison) {
+    init(comparison: StudioCompressionComparison, onSaved: @escaping (URL) -> Void) {
         self.comparison = comparison
+        self.onSaved = onSaved
         original = PDFDocument(url: comparison.original)
         output = PDFDocument(url: comparison.output)
     }
@@ -862,7 +862,13 @@ private struct StudioCompressionCompareView: View {
                 } else {
                     ContentUnavailableView("Impossible de traiter le document", systemImage: "doc")
                 }
-                StudioLibrarySaveButton(urls: [comparison.output]).padding(.bottom)
+            }
+            .safeAreaInset(edge: .bottom) {
+                StudioLibrarySaveButton(urls: [comparison.output], compact: true, prominent: true,
+                                        onSaved: { if let url = $0.first { onSaved(url) } })
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
             }
             .navigationTitle(comparison.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1012,7 +1018,13 @@ private struct StudioPDFReader: View {
                         .accessibilityIdentifier("studio-reader-fill-sign")
                         Spacer()
                     }
-                    StudioLibrarySaveButton(urls: [currentURL], compact: true)
+                    if StudioLibrary.isSaved(currentURL) {
+                        Label("Enregistré", systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("studio-saved-document")
+                    } else {
+                        StudioLibrarySaveButton(urls: [currentURL], compact: true).id(currentURL)
+                    }
                     if files.count > 1 {
                         Spacer()
                         ShareLink(items: files) { Text("Tout partager") }
@@ -2629,6 +2641,8 @@ private struct StudioSignatureView: View {
         let args = ProcessInfo.processInfo.arguments
         return !args.contains("--qr-resume-draft-fixture")
             && !args.contains("--qr-pdf-fixture-verify-manual-tools")
+            && !args.contains("--qr-pdf-fixture-verify-text-only")
+            && !args.contains("--qr-pdf-fixture-verify-no-edits")
             && (args.contains("--qr-pdf-form-fixture") || args.contains("--qr-external-pdf-fixture"))
         #else
         return false
@@ -2653,6 +2667,7 @@ private struct StudioSignatureView: View {
     @State private var redoActions: [StudioEditAction] = []
     @State private var revision = 0
     @State private var workspaceChanged = false
+    @State private var sourceBytes: Data?
 
     private struct StudioEditAction {
         let undo: () -> Void
@@ -2718,7 +2733,6 @@ private struct StudioSignatureView: View {
     @State private var editingField: FieldEdit?
     @State private var fieldText = ""
     @State private var manualAnnotations: [PDFAnnotation] = []
-    @State private var formOutputs: [URL] = []
     #if DEBUG && targetEnvironment(simulator)
     @State private var demoSignature: PKDrawing?
     #endif
@@ -2757,6 +2771,7 @@ private struct StudioSignatureView: View {
                                                    manualTextEditing = $0
                                                    if !$0 { fieldValidation = nil }
                                                },
+                                               onSavePDF: exportSignedCopy,
                                                inlineFieldAt: inlineFieldAt,
                                                onFieldCommit: storeField,
                                                onPageChange: { page in
@@ -2881,25 +2896,31 @@ private struct StudioSignatureView: View {
             }
             .onDisappear {
                 persistDraftPosition()
-                // Explicit exports are temporary; the editable draft is stored separately.
+                // Explicit saves are persistent; the editable draft is stored separately.
                 if fillMode {
                     yaroGeneration = UUID()
                     yaroBusy = false
                     yaroScanTask?.cancel()
                     yaroScanTask = nil
                     yaroScanning = false
-                    for url in formOutputs { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-                    formOutputs.removeAll()
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if document != nil && !manualTextEditing {
-                    Button("Enregistrer ou partager", systemImage: "square.and.arrow.up", action: exportSignedCopy)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!workspaceChanged || manualTextEditing)
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
-                        .background(.regularMaterial)
+                if document != nil {
+                    Button {
+                        if manualTextEditing {
+                            manualTextCommand = StudioManualTextCommand(save: true, export: true)
+                        } else {
+                            exportSignedCopy()
+                        }
+                    } label: {
+                        Label("Enregistrer", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("studio-pdf-save")
+                    .padding(12)
+                    .background(.regularMaterial)
                 }
             }
             .toolbar {
@@ -3874,6 +3895,7 @@ private struct StudioSignatureView: View {
         currentPage = 0
         pageJump = nil
         document = imported
+        sourceBytes = data
         if let existing {
             draft = existing
             currentPage = min(max(0, existing.page), imported.pageCount - 1)
@@ -4377,6 +4399,7 @@ private struct StudioSignatureView: View {
             pdf.page(at: 1)?.rotation = 90
         }
         document = pdf
+        sourceBytes = pdf.dataRepresentation()
         if fillMode && yaroBetaEnabled { scanYaro(pdf) }
         if ProcessInfo.processInfo.arguments.contains("--qr-pdf-gallery") {
             #if targetEnvironment(simulator)
@@ -4566,15 +4589,29 @@ private struct StudioSignatureView: View {
 
     private func exportSignedCopy() {
         do {
-            guard let document, workspaceChanged,
-                  let data = document.dataRepresentation() else {
+            guard let document,
+                  let data = workspaceChanged ? document.dataRepresentation() : (sourceBytes ?? document.dataRepresentation()),
+                  let reopened = PDFDocument(data: data), reopened.pageCount == document.pageCount else {
                 throw CocoaError(.fileWriteUnknown)
+            }
+            if let output, StudioLibrary.isSaved(output) {
+                signedPreview = StudioOpenedPDF(url: output, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
+                return
             }
             #if DEBUG
             if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture")
                 && !ProcessInfo.processInfo.arguments.contains("--qr-yaro-verify") {
                 let args = ProcessInfo.processInfo.arguments
-                if args.contains("--qr-yaro-static-fixture") {
+                if args.contains("--qr-pdf-fixture-verify-text-only") {
+                    let marks = (0..<reopened.pageCount).flatMap { reopened.page(at: $0)?.annotations ?? [] }
+                    let texts = marks.filter { $0.type == "FreeText" }
+                    guard texts.count == 1, texts[0].contents == "Camille Test",
+                          !marks.contains(where: { $0.type == "Ink" }),
+                          reopened.page(at: 0)?.string?.contains("Formulaire de démonstration") == true
+                    else { throw CocoaError(.fileWriteUnknown) }
+                } else if args.contains("--qr-pdf-fixture-verify-no-edits") {
+                    guard data == sourceBytes else { throw CocoaError(.fileWriteUnknown) }
+                } else if args.contains("--qr-yaro-static-fixture") {
                     guard let reopened = PDFDocument(data: data),
                           reopened.page(at: 0)?.annotations.contains(where: {
                               $0.type == "FreeText" && $0.contents == "Business Development"
@@ -4614,11 +4651,17 @@ private struct StudioSignatureView: View {
                 }
             }
             #endif
-            let url = try StudioConversionEngine.export(data, ext: "pdf", name: fillMode ? "Formulaire-complete" : "Document-signe")
+            let temporary = try StudioConversionEngine.export(data, ext: "pdf", name: workspaceChanged ? "Document-modifie" : "Document-PDF")
+            defer { try? FileManager.default.removeItem(at: temporary.deletingLastPathComponent()) }
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--qr-yaro-verify") { try verifyYaroQACopy(url) }
+            if ProcessInfo.processInfo.arguments.contains("--qr-yaro-verify") { try verifyYaroQACopy(temporary) }
             #endif
-            if fillMode && onExport == nil { formOutputs.append(url) }
+            let url = try StudioLibrary.save(temporary)
+            guard let saved = try? Data(contentsOf: url), saved == data,
+                  PDFDocument(data: saved)?.pageCount == document.pageCount else {
+                try? FileManager.default.removeItem(at: url)
+                throw CocoaError(.fileWriteUnknown)
+            }
             output = url
             let copy = StudioOpenedPDF(url: url, title: AppLanguage.text(fillMode ? "PDF modifié" : "Copie signée", locale: locale))
             onExport?(copy)
@@ -4740,6 +4783,7 @@ private struct StudioScanProgress: View {
 private struct StudioManualTextCommand {
     let id = UUID()
     let save: Bool
+    var export = false
 }
 
 private struct StudioSignaturePDFView: UIViewRepresentable {
@@ -4757,6 +4801,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let onRestoreText: () -> Void
     let onDraftText: (StudioDraftText?) -> Void
     let onManualTextEditing: (Bool) -> Void
+    let onSavePDF: () -> Void
     let inlineFieldAt: (PDFPage, CGPoint) -> PDFAnnotation?
     let onFieldCommit: (PDFAnnotation, String) -> Bool
     let onPageChange: (Int) -> Void
@@ -4888,8 +4933,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             handledManualCommand = command.id
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.handledManualCommand == command.id else { return }
-                if command.save { self.commitText() }
-                else { self.cancelText() }
+                if command.save {
+                    let accepted = self.commitPendingText()
+                    if accepted && command.export { self.parent.onSavePDF() }
+                } else { self.cancelText() }
             }
         }
 
@@ -5212,8 +5259,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             if let view { updateSelection(in: view) }
         }
 
-        @objc private func commitText() {
-            guard let target = textTarget, let value = editor?.text else { return }
+        @objc private func commitText() { _ = commitPendingText() }
+
+        private func commitPendingText() -> Bool {
+            guard let target = textTarget, let value = editor?.text else { return false }
             let accepted: Bool
             if inlineField, let field = target.0 {
                 accepted = parent.onFieldCommit(field, value)
@@ -5221,6 +5270,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                 accepted = parent.onTextCommit(value, target.0, target.1, target.2)
             }
             if accepted { cancelText() }
+            return accepted
         }
 
         private func placeSignature(at tap: CGPoint, in view: PDFView, page: PDFPage) {
@@ -5283,6 +5333,11 @@ private enum StudioLibrary {
             }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
+    static func isSaved(_ url: URL) -> Bool {
+        guard let directory = try? folder() else { return false }
+        return url.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path
+            && FileManager.default.fileExists(atPath: url.path)
+    }
     static func safeName(_ input: String) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.hasPrefix("."),
@@ -5305,11 +5360,16 @@ private enum StudioLibrary {
             let destination = directory.appendingPathComponent(base + suffix).appendingPathExtension(ext)
             do {
                 try data.write(to: destination, options: [.withoutOverwriting, .completeFileProtection])
-                return destination
             } catch {
                 if FileManager.default.fileExists(atPath: destination.path) { continue }
                 throw error
             }
+            guard let stored = try? Data(contentsOf: destination), stored == data,
+                  ext != "pdf" || PDFDocument(data: stored) != nil else {
+                try? FileManager.default.removeItem(at: destination)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return destination
         }
         throw CocoaError(.fileWriteFileExists)
     }
@@ -5326,29 +5386,50 @@ struct StudioLibrarySaveButton: View {
     @Environment(\.locale) private var locale
     let urls: [URL]
     var compact = false
+    var prominent = false
+    var onSaved: (([URL]) -> Void)? = nil
     @State private var busy = false
+    @State private var completed = false
     @State private var message: String?
     var body: some View {
-        Button {
+        Group {
+            if prominent {
+                saveButton.buttonStyle(.borderedProminent)
+            } else {
+                saveButton
+            }
+        }
+        .onChange(of: urls) { _, _ in completed = false }
+    }
+    private var saveButton: some View {
+        let alreadySaved = completed || (!urls.isEmpty && urls.allSatisfy(StudioLibrary.isSaved))
+        return Button {
             busy = true
             let sources = urls
             Task {
                 defer { busy = false }
                 let outcome = await Task.detached(priority: .userInitiated) {
-                    var count = 0
+                    var saved: [URL] = []
                     var failed = 0
                     for source in sources {
-                        do { _ = try StudioLibrary.save(source); count += 1 }
-                        catch { failed += 1 }
+                        do {
+                            if StudioLibrary.isSaved(source) { saved.append(source) }
+                            else { saved.append(try StudioLibrary.save(source)) }
+                        } catch { failed += 1 }
                     }
-                    return (count, failed)
+                    return (saved, failed)
                 }.value
-                message = AppLanguage.format("%lld document(s) enregistré(s).", locale: locale, Int64(outcome.0)) + (outcome.1 > 0 ? " " + AppLanguage.format("%lld échec(s).", locale: locale, Int64(outcome.1)) : "")
+                completed = outcome.1 == 0 && outcome.0.count == sources.count
+                if completed { onSaved?(outcome.0) }
+                message = AppLanguage.format("%lld document(s) enregistré(s).", locale: locale, Int64(outcome.0.count)) + (outcome.1 > 0 ? " " + AppLanguage.format("%lld échec(s).", locale: locale, Int64(outcome.1)) : "")
             }
         } label: {
-            Label(LocalizedStringKey(busy ? "Enregistrement…" : compact ? "Enregistrer" : "Ajouter à Mes documents"), systemImage: "folder.badge.plus")
+            Label(LocalizedStringKey(busy ? "Enregistrement…" : alreadySaved ? "Enregistré" : compact ? "Enregistrer" : "Ajouter à Mes documents"),
+                  systemImage: alreadySaved ? "checkmark.circle" : "folder.badge.plus")
+                .frame(maxWidth: prominent ? .infinity : nil)
         }
-        .disabled(busy)
+        .accessibilityIdentifier("studio-library-save")
+        .disabled(busy || alreadySaved)
         .alert("Bibliothèque", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") { message = nil }
         } message: { Text(message ?? "") }

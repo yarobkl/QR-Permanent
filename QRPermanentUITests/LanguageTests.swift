@@ -36,7 +36,7 @@ final class YaroCameraGuidanceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Adresse postale · Page 1"].waitForExistence(timeout: 15), app.debugDescription)
         app.buttons["studio-yaro-skip"].tap()
         XCTAssertTrue(guide.waitForExistence(timeout: 10))
-        let copy = app.buttons["Enregistrer ou partager"]
+        let copy = app.buttons["studio-pdf-save"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
@@ -60,7 +60,7 @@ final class YaroCameraGuidanceTests: XCTestCase {
         let confirm = app.buttons["studio-form-manual-confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
-        let copy = app.buttons["Enregistrer ou partager"]
+        let copy = app.buttons["studio-pdf-save"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15))
@@ -369,7 +369,7 @@ final class PDFFormTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(redo.isEnabled)
         redo.tap()
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
@@ -408,7 +408,7 @@ final class PDFFormTests: XCTestCase {
         undo.tap()
         XCTAssertTrue(redo.isEnabled)
         redo.tap()
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12),
@@ -453,7 +453,7 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         XCTAssertEqual(input.value as? String, "Business Development")
         app.navigationBars["Modifier le champ"].buttons["Annuler"].tap()
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 12))
@@ -535,7 +535,7 @@ final class PDFFormTests: XCTestCase {
         checkCount("text=2 · ink=1", "La signature doit être placée sans sélectionner une annotation existante")
         capture("13-Signature-sur-le-PDF")
 
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
         create.tap()
         let ready = app.navigationBars["PDF modifié"].waitForExistence(timeout: 12)
@@ -587,7 +587,7 @@ final class StudioPDFMultipageTests: XCTestCase {
         XCTAssertTrue(fill.waitForExistence(timeout: 12))
         fill.tap()
 
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         XCTAssertTrue(create.waitForExistence(timeout: 12))
         XCTAssertFalse(create.isEnabled, "An untouched fixture must not be reported as a modified copy")
         let signature = app.buttons["Signature"].firstMatch
@@ -720,7 +720,7 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertFalse(app.buttons[": ...................."].exists)
         app.navigationBars["Blocs de texte"].buttons["Fermer"].tap()
         app.buttons["original-pdf-options"].tap()
-        app.buttons["Enregistrer ou partager"].tap()
+        app.buttons["studio-pdf-save"].tap()
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
@@ -761,7 +761,7 @@ final class StudioOriginalPDFTests: XCTestCase {
         let options = app.buttons["original-pdf-options"]
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         options.tap()
-        app.buttons["Enregistrer ou partager"].tap()
+        app.buttons["studio-pdf-save"].tap()
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
@@ -792,7 +792,7 @@ final class StudioOriginalPDFTests: XCTestCase {
         XCTAssertFalse(line.exists)
         app.navigationBars["Blocs de texte"].buttons["Fermer"].tap()
         app.buttons["original-pdf-options"].tap()
-        app.buttons["Enregistrer ou partager"].tap()
+        app.buttons["studio-pdf-save"].tap()
         XCTAssertTrue(app.staticTexts["original-pdf-exported"].waitForExistence(timeout: 10))
     }
 
@@ -1032,7 +1032,7 @@ final class YaroParcoursTests: XCTestCase {
         if keyboard.exists {
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "The Yaro keyboard still covers the PDF export action.")
         }
-        let create = app.buttons["Enregistrer ou partager"]
+        let create = app.buttons["studio-pdf-save"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             create.isHittable && create.isEnabled
         }, object: nil)
@@ -1100,7 +1100,7 @@ final class StudioDraftResumeTests: XCTestCase {
         let confirm = app.buttons["studio-form-manual-done"].firstMatch
         if confirm.isHittable { confirm.tap() }
         else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
-        let copy = app.buttons["Enregistrer ou partager"]
+        let copy = app.buttons["studio-pdf-save"]
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
         XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 10))
@@ -1142,6 +1142,16 @@ extension PDFFormTests {
         let detail = app.staticTexts["studio-qa-compression-detail"]
         XCTAssertFalse(detail.label.contains("n’a pas été atteinte"), detail.label)
         outputSnapshot("compression-scan-reouvert")
+        let save = app.buttons["studio-library-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isHittable && save.isEnabled, app.debugDescription)
+        save.tap()
+        let alert = app.alerts["Bibliothèque"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(alert.staticTexts["1 document(s) enregistré(s)."].exists, alert.debugDescription)
+        alert.buttons["OK"].tap()
+        XCTAssertFalse(save.isEnabled, "A second tap must not duplicate the file.")
+        outputSnapshot("compression-enregistree-sans-date")
     }
 
     @objc func testProtectedFormShowsMissedTargetAndRetainsTextWidgetAndAnnotation() throws {
@@ -1261,5 +1271,80 @@ extension PDFFormTests {
         capture.name = name
         capture.lifetime = .keepAlways
         add(capture)
+    }
+}
+
+// Real UI paths: no date, no signature, persistent local PDF output.
+final class StudioDirectSaveTests: XCTestCase {
+    private func openFixture(_ flag: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", flag]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 15))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 10))
+        fill.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["studio-form-page"].firstMatch.waitForExistence(timeout: 15))
+        return app
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testSaveOriginalWithoutDateOrAnyAnnotation() {
+        let app = openFixture("--qr-pdf-fixture-verify-no-edits")
+        let save = app.buttons["studio-pdf-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isEnabled && save.isHittable, app.debugDescription)
+        capture("PDF-original-enregistrement-visible")
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["studio-saved-document"].firstMatch.exists)
+        capture("PDF-original-enregistre")
+    }
+
+    func testSaveTextOnlyAfterValidation() {
+        let app = openFixture("--qr-pdf-fixture-verify-text-only")
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.24)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        input.typeText("Camille Test")
+        let done = app.buttons["studio-form-manual-done"].firstMatch
+        if done.isHittable { done.tap() }
+        else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
+        let save = app.buttons["studio-pdf-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        capture("PDF-texte-seul-sauvegarde-visible")
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["studio-saved-document"].firstMatch.exists)
+        capture("PDF-texte-seul-enregistre")
+    }
+
+    func testSaveWhileTypingCommitsTextBeforeWriting() {
+        let app = openFixture("--qr-pdf-fixture-verify-text-only")
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.24)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        input.typeText("Camille Test")
+        let save = app.buttons["studio-pdf-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        XCTAssertTrue(save.isEnabled && save.isHittable, app.debugDescription)
+        capture("PDF-enregistrer-pendant-saisie")
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["studio-saved-document"].firstMatch.exists)
+        capture("PDF-texte-saisi-puis-sauve")
     }
 }
