@@ -434,3 +434,14 @@
 "Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "The lock protects access to My Documents in this app, not exported copies.";
 "Confirmez votre identité pour accéder à Mes documents." = "Confirm your identity to access My Documents.";
 "Authentification non effectuée. Réessayez si nécessaire." = "Authentication was not completed. Try again if needed.";
+
+// Photo cleaner: cross-scope review and completion
+"Captures" = "Screenshots";
+"Doublons" = "Duplicates";
+"Toute la galerie" = "Entire library";
+"Photos autorisées" = "Authorized photos";
+"Trier les photos" = "Sort photos";
+"Nettoyage terminé" = "Cleanup complete";
+"Photo protégée" = "Protected photo";
+"Terminé" = "Done";
+"%lld élément(s) supprimé(s)" = "%lld item(s) deleted";
