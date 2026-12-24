@@ -1,7 +1,7 @@
 import Foundation
 
 enum CleanerCategory: String, CaseIterable, Identifiable {
-    case screenshots, duplicates, similar, videos
+    case screenshots, duplicates, similar, videos, gallery
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum CleanerCategory: String, CaseIterable, Identifiable {
         case .duplicates: return "Doublons exacts"
         case .similar: return "Photos similaires"
         case .videos: return "Vidéos lourdes"
+        case .gallery: return "Toute la galerie"
         }
     }
     var symbol: String {
@@ -17,6 +18,7 @@ enum CleanerCategory: String, CaseIterable, Identifiable {
         case .duplicates: return "square.on.square"
         case .similar: return "photo.on.rectangle.angled"
         case .videos: return "video"
+        case .gallery: return "photo.stack"
         }
     }
 }
@@ -297,5 +299,71 @@ enum CleanerSwipePolicy {
         let flick = abs(x) >= 38 && sameDirection && abs(predicted) >= threshold * 1.35
         guard deliberate || flick else { return nil }
         return x > 0 ? .mark : .keep
+    }
+}
+
+
+// A single reversible selection for every scope, keyed by Photos asset ID.
+// Suggestions take precedence over generic entries so keeper constraints survive
+// crossing into the full library. Keepers and favorites are viewable but protected.
+struct CleanerSession {
+    private let candidates: [CleanerEntry]
+    private let gallery: [CleanerEntry]
+    private let protectedIDs: Set<String>
+    private let canonical: [String: CleanerEntry]
+    private var decisions: [String: CleanerDeck.Decision] = [:]
+    private var history: [(CleanerCategory, String)] = []
+    private(set) var scope: CleanerCategory
+    private(set) var index = 0
+
+    init(candidates: [CleanerEntry], gallery: [CleanerEntry], protectedIDs: Set<String>, scope: CleanerCategory) {
+        self.candidates = candidates
+        let canonical = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let resolvedGallery = gallery.filter { seen.insert($0.id).inserted }.map { canonical[$0.id] ?? $0 }
+        self.gallery = resolvedGallery
+        self.protectedIDs = protectedIDs.union(candidates.compactMap { $0.keeper?.id })
+        self.canonical = Dictionary((candidates + resolvedGallery).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.scope = scope
+        refreshIndex()
+    }
+
+    var items: [CleanerEntry] { scope == .gallery ? gallery : candidates.filter { $0.category == scope } }
+    var current: CleanerEntry? { items.indices.contains(index) ? items[index] : nil }
+    var next: CleanerEntry? { items.dropFirst(min(index + 1, items.count)).first { decisions[$0.id] == nil } }
+    var selected: [CleanerEntry] { history.compactMap { entry in
+        decisions[entry.1] == .mark ? canonical[entry.1] : nil
+    } }
+    private mutating func refreshIndex() {
+        let scoped = items
+        index = scoped.firstIndex { decisions[$0.id] == nil } ?? scoped.count
+    }
+    var keptCount: Int { items.filter { decisions[$0.id] == .keep }.count }
+    var canUndo: Bool { !history.isEmpty }
+    var canMarkCurrent: Bool { current.map { !protectedIDs.contains($0.id) } ?? false }
+
+    mutating func switchScope(_ scope: CleanerCategory) { self.scope = scope; refreshIndex() }
+
+    @discardableResult
+    mutating func choose(_ decision: CleanerDeck.Decision) -> Bool {
+        guard let item = current, decision != .mark || canMarkCurrent else { return false }
+        decisions[item.id] = decision
+        history.append((scope, item.id))
+        let scoped = items
+        repeat { index += 1 } while index < scoped.count && decisions[scoped[index].id] != nil
+        return true
+    }
+
+    @discardableResult
+    mutating func undo() -> Bool {
+        guard let last = history.popLast() else { return false }
+        scope = last.0
+        decisions.removeValue(forKey: last.1)
+        refreshIndex()
+        return true
+    }
+
+    mutating func unmark(_ id: String) {
+        if decisions[id] == .mark { decisions[id] = .keep }
     }
 }
