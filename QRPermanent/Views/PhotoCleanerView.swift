@@ -451,6 +451,10 @@ private struct CleanerReviewView: View {
     @State private var deck: CleanerDeck
     @State private var review = false
     @State private var drag = CGSize.zero
+    @State private var dragAxis: DragAxis?
+    @State private var transitionID: UUID?
+    private enum DragAxis { case horizontal, vertical }
+    private var transitioning: Bool { transitionID != nil }
     @State private var readyID: String?
     @State private var readyKeeperID: String?
     @State private var busy = false
@@ -484,13 +488,17 @@ private struct CleanerReviewView: View {
                         if review { review = false }
                         else if deck.selected.isEmpty { dismiss() }
                         else { discard = true }
-                    }.disabled(busy)
+                    }.disabled(busy || transitioning)
                 }
                 if !review {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { _ = deck.undo(); readyID = nil; resetDrag() } label: {
+                        Button {
+                            guard !transitioning, deck.undo() else { return }
+                            readyID = nil
+                            resetDrag()
+                        } label: {
                             Image(systemName: "arrow.uturn.backward")
-                        }.disabled(!deck.canUndo).accessibilityLabel(tr("Annuler le dernier geste"))
+                        }.disabled(!deck.canUndo || transitioning).accessibilityLabel(tr("Annuler le dernier geste"))
                             .accessibilityIdentifier("cleaner-undo")
                     }
                 }
@@ -509,7 +517,7 @@ private struct CleanerReviewView: View {
                 }
             }
             .sensoryFeedback(.selection, trigger: deck.index)
-            .interactiveDismissDisabled(busy || !deck.selected.isEmpty)
+            .interactiveDismissDisabled(busy || transitioning || !deck.selected.isEmpty)
             .confirmationDialog(tr("Abandonner la sélection ?"), isPresented: $discard, titleVisibility: .visible) {
                 Button(tr("Abandonner"), role: .destructive) { dismiss() }
                 Button(tr("Annuler"), role: .cancel) {}
@@ -534,7 +542,7 @@ private struct CleanerReviewView: View {
                             comparisonHeader(keeper)
                         }
                         swipeCard(item, height: max(180, min(440, geometry.size.height -
-                            (item.category == .similar ? 380 : 258))))
+                            (item.category == .similar ? 392 : 270))), width: min(620, geometry.size.width) - 32)
                         HStack(spacing: 8) {
                             if let date = item.created { Text(date, style: .date) }
                             Spacer(minLength: 4)
@@ -563,7 +571,7 @@ private struct CleanerReviewView: View {
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { deckFooter }
+            .safeAreaInset(edge: .bottom, spacing: 0) { deckFooter(width: min(620, geometry.size.width) - 32) }
         }
         .background(Color(uiColor: .systemGroupedBackground))
     }
@@ -624,47 +632,81 @@ private struct CleanerReviewView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func swipeCard(_ item: CleanerEntry, height: CGFloat) -> some View {
-        CleanerPreview(item: item, demo: demo, loaded: { value in
-            if deck.current?.id == item.id { readyID = value ? item.id : nil }
-        })
-        .id(item.id)
-        .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
-        .overlay(alignment: .top) {
-            if abs(drag.width) > 25 {
-                Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
-                      systemImage: drag.width > 0 ? "trash" : "checkmark")
-                    .font(.headline).padding(10)
-                    .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(12).allowsHitTesting(false).accessibilityHidden(true)
+    private func swipeCard(_ item: CleanerEntry, height: CGFloat, width: CGFloat) -> some View {
+        let amount = min(1, abs(drag.width) / max(90, width * 0.55))
+        let next = deck.items.indices.contains(deck.index + 1) ? deck.items[deck.index + 1] : nil
+        return ZStack {
+            // The following card is already loading underneath, but cannot be
+            // selected or marked until it becomes the current visible item.
+            if let next, !reduceMotion {
+                CleanerPreview(item: next, demo: demo)
+                    .id(next.id)
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
+                    .scaleEffect(0.94 + amount * 0.06)
+                    .offset(y: 8 * (1 - amount))
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
+            CleanerPreview(item: item, demo: demo, loaded: { value in
+                if deck.current?.id == item.id { readyID = value ? item.id : nil }
+            })
+            .id(item.id)
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
+            .shadow(color: .black.opacity(reduceMotion ? 0 : 0.10), radius: 8, y: 3)
+            .overlay(alignment: drag.width > 0 ? .topLeading : .topTrailing) {
+                if abs(drag.width) > 12, drag.width < 0 || ready {
+                    Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
+                          systemImage: drag.width > 0 ? "trash" : "checkmark")
+                        .font(.headline.weight(.bold)).padding(10)
+                        .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(drag.width > 0 ? Color.red : Color.blue, lineWidth: 1.5))
+                        .opacity(min(1, abs(drag.width) / 55))
+                        .padding(14).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .rotationEffect(.degrees(reduceMotion ? 0 : Double(max(-12, min(12, drag.width / 24)))))
+            .offset(x: drag.width, y: reduceMotion ? 0 : drag.height * 0.18)
+            .contentShape(RoundedRectangle(cornerRadius: 22))
+            .highPriorityGesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !transitioning else { return }
+                    if dragAxis == nil {
+                        dragAxis = abs(value.translation.width) > abs(value.translation.height) * 1.15 ? .horizontal : .vertical
+                    }
+                    guard dragAxis == .horizontal else { return }
+                    // No animation while the finger moves: the card follows it.
+                    drag = CGSize(width: value.translation.width, height: value.translation.height)
+                }
+                .onEnded { value in
+                    defer { dragAxis = nil }
+                    guard !transitioning, dragAxis == .horizontal,
+                          let choice = CleanerSwipePolicy.decision(
+                            horizontal: Double(value.translation.width), vertical: Double(value.translation.height),
+                            predicted: Double(value.predictedEndTranslation.width), cardWidth: Double(width)) else {
+                        if !transitioning { resetDrag() }; return
+                    }
+                    choose(choice, width: width)
+                })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tr("Aperçu"))
+            .accessibilityIdentifier("cleaner-card")
+            .accessibilityAction(named: Text(verbatim: tr("Garder"))) { choose(.keep, width: width) }
+            .accessibilityAction(named: Text(verbatim: tr("À supprimer"))) { choose(.mark, width: width) }
         }
-        .offset(x: drag.width, y: drag.height / 5)
-        .rotationEffect(.degrees(Double(drag.width / 28)))
-        .contentShape(Rectangle())
-        .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { value in
-            if abs(value.translation.width) > abs(value.translation.height) { drag = value.translation }
-        }.onEnded { value in
-            let horizontal = abs(value.translation.width) > abs(value.translation.height)
-            if horizontal && value.translation.width > 70 && ready { choose(.mark) }
-            else if horizontal && value.translation.width < -70 { choose(.keep) }
-            else { resetDrag() }
-        })
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tr("Aperçu"))
-        .accessibilityIdentifier("cleaner-card")
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
     }
 
-    private var deckFooter: some View {
+    private func deckFooter(width: CGFloat) -> some View {
         VStack(spacing: 9) {
             if deck.current != nil {
                 if dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: 8) { keepButton; markButton }
+                    VStack(spacing: 8) { actionButton(.keep, width: width); actionButton(.mark, width: width) }
                 } else {
-                    HStack(spacing: 12) { keepButton; markButton }
+                    HStack(spacing: 26) { actionButton(.keep, width: width); actionButton(.mark, width: width) }
+                        .frame(maxWidth: .infinity)
                 }
                 Text(tr("À gauche : garder · À droite : supprimer"))
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -674,7 +716,7 @@ private struct CleanerReviewView: View {
                     .font(.headline).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
-            .disabled(deck.selected.isEmpty).accessibilityIdentifier("cleaner-review")
+            .disabled(deck.selected.isEmpty || transitioning).accessibilityIdentifier("cleaner-review")
         }
         .frame(maxWidth: 620)
         .padding(.horizontal, 16).padding(.vertical, 12)
@@ -683,22 +725,28 @@ private struct CleanerReviewView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
-    private var keepButton: some View {
-        Button { choose(.keep) } label: {
-            Label(tr("Garder"), systemImage: "checkmark")
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+    private func actionButton(_ choice: CleanerDeck.Decision, width: CGFloat) -> some View {
+        let mark = choice == .mark
+        return Button { choose(choice, width: width) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: mark ? "trash" : "checkmark")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(mark ? Color.red : Color.primary)
+                    .frame(width: 56, height: 56)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
+                    .overlay(Circle().strokeBorder(Color(uiColor: .separator), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.06), radius: 3, y: 2)
+                Text(tr(mark ? "À supprimer" : "Garder"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered).tint(.blue).controlSize(.large)
-        .accessibilityIdentifier("cleaner-keep")
-    }
-
-    private var markButton: some View {
-        Button { choose(.mark) } label: {
-            Label(tr("À supprimer"), systemImage: "trash")
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
-        }
-        .buttonStyle(.bordered).tint(.red).controlSize(.large)
-        .disabled(!ready).accessibilityIdentifier("cleaner-mark")
+        .buttonStyle(CleanerRoundButtonStyle())
+        .disabled(transitioning || (mark && !ready))
+        .accessibilityLabel(tr(mark ? "À supprimer" : "Garder"))
+        .accessibilityIdentifier(mark ? "cleaner-mark" : "cleaner-keep")
     }
 
     private var reviewList: some View {
@@ -747,12 +795,45 @@ private struct CleanerReviewView: View {
         }.disabled(busy).listStyle(.insetGrouped)
     }
 
-    private func choose(_ choice: CleanerDeck.Decision) {
+    private func choose(_ choice: CleanerDeck.Decision, width: CGFloat) {
+        guard !transitioning, let current = deck.current else { return }
         if choice == .mark && !ready { resetDrag(); return }
-        let apply = { _ = deck.choose(choice); drag = .zero; readyID = nil }
-        if reduceMotion { apply() } else { withAnimation(.easeOut(duration: 0.18), apply) }
+        let token = UUID()
+        transitionID = token
+        let apply = {
+            guard transitionID == token, deck.current?.id == current.id else { return }
+            // Only here, after the outgoing card is offscreen, advance selection.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                _ = deck.choose(choice)
+                drag = .zero
+                dragAxis = nil
+                readyID = nil
+                transitionID = nil
+            }
+        }
+        if reduceMotion { apply(); return }
+        let offscreen = max(500, width * 1.55)
+        withAnimation(.easeOut(duration: 0.27), completionCriteria: .logicallyComplete) {
+            drag = CGSize(width: choice == .mark ? offscreen : -offscreen, height: drag.height)
+        } completion: { apply() }
     }
+
     private func resetDrag() {
-        if reduceMotion { drag = .zero } else { withAnimation(.spring(response: 0.28)) { drag = .zero } }
+        dragAxis = nil
+        if reduceMotion { drag = .zero }
+        else { withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { drag = .zero } }
+    }
+}
+
+private struct CleanerRoundButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }

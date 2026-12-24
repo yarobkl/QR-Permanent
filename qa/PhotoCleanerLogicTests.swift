@@ -43,6 +43,15 @@ struct PhotoCleanerLogicTests {
         check(deck.selected.isEmpty, "review can remove selection")
         check(deck.choose(.keep) && deck.choose(.keep) && deck.current == nil, "deck ends")
         check(!deck.choose(.mark), "cannot mark past end")
+        check(CleanerSwipePolicy.decision(horizontal: 150, vertical: 8, predicted: 160, cardWidth: 350) == .mark, "long right swipe marks")
+        check(CleanerSwipePolicy.decision(horizontal: -150, vertical: 8, predicted: -160, cardWidth: 350) == .keep, "long left swipe keeps")
+        check(CleanerSwipePolicy.decision(horizontal: 20, vertical: 0, predicted: 240, cardWidth: 350) == nil, "small movement cancels despite velocity")
+        check(CleanerSwipePolicy.decision(horizontal: -8, vertical: 0, predicted: 8, cardWidth: 350) == nil, "reversal to center cancels")
+        check(CleanerSwipePolicy.decision(horizontal: 90, vertical: 120, predicted: 130, cardWidth: 350) == nil, "vertical or diagonal gesture cancels")
+        check(CleanerSwipePolicy.decision(horizontal: 45, vertical: 4, predicted: 180, cardWidth: 350) == .mark, "deliberate right flick")
+        check(CleanerSwipePolicy.decision(horizontal: 45, vertical: 4, predicted: -180, cardWidth: 350) == nil, "opposite velocity does not mark")
+        check(CleanerSwipePolicy.decision(horizontal: .nan, vertical: 0, predicted: 0, cardWidth: 350) == nil, "nonfinite gesture rejected")
+
         let permitted = ["a":CleanerReference(id:"a",modified:d), "b":CleanerReference(id:"b",modified:newer), "s":CleanerReference(id:"s",modified:d)]
         check(CleanerLogic.deletionPreflight(duplicate,available:permitted,favorites:[]), "valid preflight")
         check(!CleanerLogic.deletionPreflight(duplicate,available:["a":permitted["a"]!],favorites:[]), "missing keeper blocks deletion")
