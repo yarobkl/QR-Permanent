@@ -114,6 +114,13 @@ final class PhotoCleanerTests: XCTestCase {
         let app = app("--cleaner-fixture")
         open(app); deck(app)
         let mark = app.buttons["cleaner-mark"]
+        XCTAssertTrue(mark.isHittable, "Delete action must be immediately visible")
+        XCTAssertTrue(app.buttons["cleaner-keep"].isHittable, "Keep action must be immediately visible")
+        let initialCard = app.descendants(matching: .any)["cleaner-card"].firstMatch
+        XCTAssertTrue(initialCard.exists)
+        XCTAssertGreaterThan(initialCard.frame.height, 250, "The photo should dominate the screen")
+        let initial = XCTAttachment(screenshot: app.screenshot())
+        initial.name = "Screenshot swipe card"; initial.lifetime = .keepAlways; add(initial)
         func swipeRight() {
             let card = app.descendants(matching: .any)["cleaner-card"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -147,11 +154,21 @@ final class PhotoCleanerTests: XCTestCase {
     func testSimilarPhotosRequireComparisonAndExplicitSelection() {
         let app = app("--cleaner-fixture")
         open(app); deck(app, category:"similar")
-        XCTAssertTrue(app.staticTexts["Photos ressemblantes, pas identiques. Comparez avant de choisir."].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["cleaner-similar-keeper"].firstMatch.exists)
+        let reference = app.buttons["cleaner-similar-keeper"]
+        XCTAssertTrue(reference.exists)
+        let warning = "Photos ressemblantes, pas identiques. Comparez avant de choisir."
+        XCTAssertTrue(app.staticTexts[warning].exists || reference.label.contains(warning), app.debugDescription)
+        XCTAssertTrue(app.buttons["cleaner-mark"].isHittable && app.buttons["cleaner-keep"].isHittable, "Actions must stay visible while comparing")
         XCTAssertFalse(app.buttons["cleaner-review"].isEnabled)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Similar photos comparison"; screenshot.lifetime = .keepAlways; add(screenshot)
+        reference.tap()
+        let enlargedTitle = app.navigationBars["Photo suggérée à conserver"]
+        XCTAssertTrue(enlargedTitle.waitForExistence(timeout: 10), app.debugDescription)
+        let expanded = XCTAttachment(screenshot: app.screenshot())
+        expanded.name = "Full-size reference preview"; expanded.lifetime = .keepAlways; add(expanded)
+        enlargedTitle.buttons["Fermer"].tap()
+        XCTAssertTrue(app.buttons["cleaner-mark"].waitForExistence(timeout: 10))
         app.buttons["cleaner-mark"].tap()
         app.buttons["cleaner-review"].tap()
         XCTAssertTrue(app.buttons["cleaner-unmark-qa-similar"].waitForExistence(timeout: 10))
@@ -193,5 +210,10 @@ final class PhotoCleanerTests: XCTestCase {
         // The isolated CI simulator has dummy media; no deletion request is made.
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Actual PhotoKit scan"; screenshot.lifetime = .keepAlways; add(screenshot)
+        deck(app, category:"similar")
+        XCTAssertTrue(app.buttons["cleaner-similar-keeper"].exists)
+        XCTAssertTrue(app.buttons["cleaner-mark"].isHittable && app.buttons["cleaner-keep"].isHittable)
+        let realComparison = XCTAttachment(screenshot: app.screenshot())
+        realComparison.name = "Actual PhotoKit visual pair"; realComparison.lifetime = .keepAlways; add(realComparison)
     }
 }

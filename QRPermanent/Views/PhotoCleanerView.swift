@@ -447,6 +447,7 @@ private struct CleanerReviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var deck: CleanerDeck
     @State private var review = false
     @State private var drag = CGSize.zero
@@ -455,6 +456,7 @@ private struct CleanerReviewView: View {
     @State private var busy = false
     @State private var issue = false
     @State private var discard = false
+    @State private var enlargedReference: CleanerEntry?
 
     init(category: CleanerCategory, initial: [CleanerEntry], demo: Bool,
          delete: @escaping ([CleanerEntry]) async throws -> Void, finished: @escaping () -> Void) {
@@ -484,7 +486,29 @@ private struct CleanerReviewView: View {
                         else { discard = true }
                     }.disabled(busy)
                 }
+                if !review {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { _ = deck.undo(); readyID = nil; resetDrag() } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                        }.disabled(!deck.canUndo).accessibilityLabel(tr("Annuler le dernier geste"))
+                            .accessibilityIdentifier("cleaner-undo")
+                    }
+                }
             }
+            .sheet(item: $enlargedReference) { reference in
+                NavigationStack {
+                    CleanerPreview(item: reference, demo: demo)
+                        .padding()
+                        .navigationTitle(Text(verbatim: tr("Photo suggérée à conserver")))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(tr("Fermer")) { enlargedReference = nil }
+                            }
+                        }
+                }
+            }
+            .sensoryFeedback(.selection, trigger: deck.index)
             .interactiveDismissDisabled(busy || !deck.selected.isEmpty)
             .confirmationDialog(tr("Abandonner la sélection ?"), isPresented: $discard, titleVisibility: .visible) {
                 Button(tr("Abandonner"), role: .destructive) { dismiss() }
@@ -499,111 +523,182 @@ private struct CleanerReviewView: View {
     }
 
     private var deckPage: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                Text("\(min(deck.index + 1, deck.items.count)) / \(deck.items.count)")
-                    .font(.headline).monospacedDigit().accessibilityIdentifier("cleaner-progress")
-                ProgressView(value: Double(deck.index), total: Double(max(1, deck.items.count)))
-                VStack(spacing: 4) {
-                    Text(AppLanguage.format("À supprimer : %lld", locale: locale, Int64(deck.selected.count)))
-                        .foregroundStyle(.secondary).accessibilityIdentifier("cleaner-selected-count")
-                    Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
-                        .font(.title2.bold()).monospacedDigit()
-                        .accessibilityIdentifier("cleaner-selected-bytes")
-                    Text(tr("Espace récupérable estimé")).font(.caption).foregroundStyle(.secondary)
-                    if deck.selected.contains(where: { $0.bytes == nil }) {
-                        Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }.frame(maxWidth: .infinity).padding(.vertical, 4)
-
-                if let item = deck.current {
-                    if item.category == .similar, let keeper = item.keeper {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(tr("Photo suggérée à conserver"), systemImage: "checkmark.shield").font(.subheadline.weight(.semibold))
-                            CleanerPreview(item: CleanerEntry(id: keeper.id, category: .similar, bytes: nil,
-                                created: nil, modified: keeper.modified, keeper: nil), demo: demo,
-                                loaded: { value in
-                                    if deck.current?.keeper?.id == keeper.id { readyKeeperID = value ? keeper.id : nil }
-                                })
-                                .id(keeper.id).frame(height: 140).clipShape(RoundedRectangle(cornerRadius: 16))
-                                .accessibilityIdentifier("cleaner-similar-keeper")
-                            Text(tr("Photos ressemblantes, pas identiques. Comparez avant de choisir."))
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Text(tr("Photo à vérifier")).font(.subheadline.weight(.semibold))
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    CleanerPreview(item: item, demo: demo, loaded: { value in
-                        if deck.current?.id == item.id { readyID = value ? item.id : nil }
-                    })
-                    .id(item.id)
-                    .frame(height: item.category == .similar ? 190 : 300).clipShape(RoundedRectangle(cornerRadius: 22))
-                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
-                    .overlay(alignment: .top) {
-                        if abs(drag.width) > 25 {
-                            Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
-                                  systemImage: drag.width > 0 ? "trash" : "checkmark")
-                                .font(.headline).padding(10)
-                                .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
-                                .background(.regularMaterial, in: Capsule())
-                                .padding(12).allowsHitTesting(false).accessibilityHidden(true)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 12) {
+                    ProgressView(value: Double(deck.index), total: Double(max(1, deck.items.count)))
+                        .tint(.blue)
+                    deckHeader
+                    if let item = deck.current {
+                        if item.category == .similar, let keeper = item.keeper {
+                            comparisonHeader(keeper)
                         }
+                        swipeCard(item, height: max(180, min(440, geometry.size.height -
+                            (item.category == .similar ? 380 : 258))))
+                        HStack(spacing: 8) {
+                            if let date = item.created { Text(date, style: .date) }
+                            Spacer(minLength: 4)
+                            if let bytes = item.bytes { Text(bytes, format: .byteCount(style: .file)) }
+                            else { Text(tr("Taille inconnue")) }
+                        }.font(.caption).foregroundStyle(.secondary)
+                        if item.category == .duplicates && item.keeper != nil {
+                            Label(tr("Une copie identique sera conservée"), systemImage: "checkmark.shield")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        VStack(spacing: 14) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 60, weight: .light)).foregroundStyle(.blue)
+                                .accessibilityHidden(true)
+                            Text(tr("Tri terminé")).font(.title2.bold())
+                            Text(AppLanguage.format("Conservés : %lld", locale: locale, Int64(deck.items.count - deck.selected.count)))
+                                .font(.headline).accessibilityIdentifier("cleaner-kept-count")
+                            Text(tr("Vérifiez les éléments sélectionnés avant de supprimer."))
+                                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 36)
                     }
-                    .offset(x: drag.width, y: drag.height / 5)
-                    .rotationEffect(.degrees(Double(drag.width / 28)))
-                    // Recognize a horizontal drag anywhere on the entire preview,
-                    // including its empty margins, not only on the rendered image.
-                    .contentShape(Rectangle())
-                    .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { value in
-                        if abs(value.translation.width) > abs(value.translation.height) { drag = value.translation }
-                    }.onEnded { value in
-                        let horizontal = abs(value.translation.width) > abs(value.translation.height)
-                        if horizontal && value.translation.width > 70 && ready { choose(.mark) }
-                        else if horizontal && value.translation.width < -70 { choose(.keep) }
-                        else { resetDrag() }
-                    })
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(tr("Aperçu"))
-                    .accessibilityIdentifier("cleaner-card")
-                    HStack {
-                        if let date = item.created { Text(date, style: .date) }
-                        if let bytes = item.bytes { Text(bytes, format: .byteCount(style: .file)) }
-                        else { Text(tr("Taille inconnue")) }
-                    }.font(.subheadline).foregroundStyle(.secondary)
-                    if item.category == .duplicates && item.keeper != nil {
-                        Label(tr("Une copie identique sera conservée"), systemImage: "checkmark.shield").font(.footnote)
-                    }
-                    HStack(spacing: 44) {
-                        Button { choose(.keep) } label: {
-                            VStack {
-                                Image(systemName: "checkmark").font(.title2.weight(.semibold)).frame(width: 60, height: 60)
-                                    .background(Color.blue.opacity(0.12), in: Circle())
-                                Text(tr("Garder")).font(.subheadline.weight(.semibold))
-                            }.foregroundStyle(.blue)
-                        }.accessibilityIdentifier("cleaner-keep")
-                        Button { choose(.mark) } label: {
-                            VStack {
-                                Image(systemName: "trash").font(.title2).frame(width: 60, height: 60)
-                                    .background(Color.red.opacity(0.12), in: Circle())
-                                Text(tr("À supprimer")).font(.subheadline.weight(.semibold))
-                            }.foregroundStyle(.red)
-                        }.disabled(!ready).accessibilityIdentifier("cleaner-mark")
-                    }.buttonStyle(.plain)
-                    Text(tr("À gauche : garder · À droite : supprimer")).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ContentUnavailableView(tr("Tri terminé"), systemImage: "checkmark.circle",
-                        description: Text(tr("Vérifiez les éléments sélectionnés avant de supprimer.")))
-                    Text(AppLanguage.format("Conservés : %lld", locale: locale, Int64(deck.items.count - deck.selected.count)))
-                        .font(.headline).accessibilityIdentifier("cleaner-kept-count")
                 }
-                Button { _ = deck.undo(); readyID = nil; resetDrag() } label: {
-                    Label(tr("Annuler le dernier geste"), systemImage: "arrow.uturn.backward")
-                }.disabled(!deck.canUndo).accessibilityIdentifier("cleaner-undo")
-                Button { review = true } label: {
-                    Text(tr("Vérifier la sélection")).font(.headline).frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(deck.selected.isEmpty)
-                    .accessibilityIdentifier("cleaner-review")
-            }.padding()
-        }.background(Color(uiColor: .systemGroupedBackground))
+                .frame(maxWidth: 620)
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { deckFooter }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var deckHeader: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("\(min(deck.index + 1, deck.items.count)) / \(deck.items.count)")
+                    .font(.footnote.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(.secondary).accessibilityIdentifier("cleaner-progress")
+                Spacer()
+                Text(AppLanguage.format("À supprimer : %lld", locale: locale, Int64(deck.selected.count)))
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("cleaner-selected-count")
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
+                    .font(.title2.bold()).monospacedDigit()
+                    .accessibilityIdentifier("cleaner-selected-bytes")
+                Spacer(minLength: 8)
+                Text(tr("Espace récupérable estimé")).font(.caption)
+                    .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            }
+            if deck.selected.contains(where: { $0.bytes == nil }) {
+                Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func comparisonHeader(_ keeper: CleanerReference) -> some View {
+        let reference = CleanerEntry(id: keeper.id, category: .similar, bytes: nil,
+            created: nil, modified: keeper.modified, keeper: nil)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button { enlargedReference = reference } label: {
+                HStack(spacing: 12) {
+                    CleanerPreview(item: reference, demo: demo, small: true, loaded: { value in
+                        if deck.current?.keeper?.id == keeper.id { readyKeeperID = value ? keeper.id : nil }
+                    })
+                    .id(keeper.id)
+                    .frame(width: 98, height: 82).clipShape(RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(tr("Photo suggérée à conserver"), systemImage: "checkmark.shield")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text(tr("Photos ressemblantes, pas identiques. Comparez avant de choisir."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption).foregroundStyle(.blue)
+                }
+                .padding(9).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cleaner-similar-keeper")
+            Text(tr("Photo à vérifier")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func swipeCard(_ item: CleanerEntry, height: CGFloat) -> some View {
+        CleanerPreview(item: item, demo: demo, loaded: { value in
+            if deck.current?.id == item.id { readyID = value ? item.id : nil }
+        })
+        .id(item.id)
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary))
+        .overlay(alignment: .top) {
+            if abs(drag.width) > 25 {
+                Label(tr(drag.width > 0 ? "À supprimer" : "Garder"),
+                      systemImage: drag.width > 0 ? "trash" : "checkmark")
+                    .font(.headline).padding(10)
+                    .foregroundStyle(drag.width > 0 ? Color.red : Color.blue)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(12).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .offset(x: drag.width, y: drag.height / 5)
+        .rotationEffect(.degrees(Double(drag.width / 28)))
+        .contentShape(Rectangle())
+        .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { value in
+            if abs(value.translation.width) > abs(value.translation.height) { drag = value.translation }
+        }.onEnded { value in
+            let horizontal = abs(value.translation.width) > abs(value.translation.height)
+            if horizontal && value.translation.width > 70 && ready { choose(.mark) }
+            else if horizontal && value.translation.width < -70 { choose(.keep) }
+            else { resetDrag() }
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("Aperçu"))
+        .accessibilityIdentifier("cleaner-card")
+    }
+
+    private var deckFooter: some View {
+        VStack(spacing: 9) {
+            if deck.current != nil {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 8) { keepButton; markButton }
+                } else {
+                    HStack(spacing: 12) { keepButton; markButton }
+                }
+                Text(tr("À gauche : garder · À droite : supprimer"))
+                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            Button { review = true } label: {
+                Text(tr("Vérifier la sélection"))
+                    .font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(deck.selected.isEmpty).accessibilityIdentifier("cleaner-review")
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var keepButton: some View {
+        Button { choose(.keep) } label: {
+            Label(tr("Garder"), systemImage: "checkmark")
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.bordered).tint(.blue).controlSize(.large)
+        .accessibilityIdentifier("cleaner-keep")
+    }
+
+    private var markButton: some View {
+        Button { choose(.mark) } label: {
+            Label(tr("À supprimer"), systemImage: "trash")
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.bordered).tint(.red).controlSize(.large)
+        .disabled(!ready).accessibilityIdentifier("cleaner-mark")
     }
 
     private var reviewList: some View {
