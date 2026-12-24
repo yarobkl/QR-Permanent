@@ -1142,7 +1142,7 @@ extension PDFFormTests {
         let detail = app.staticTexts["studio-qa-compression-detail"]
         XCTAssertFalse(detail.label.contains("n’a pas été atteinte"), detail.label)
         outputSnapshot("compression-scan-reouvert")
-        let save = app.buttons["studio-library-save"]
+        let save = app.buttons["studio-compression-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         XCTAssertTrue(save.isHittable && save.isEnabled, app.debugDescription)
         save.tap()

@@ -871,6 +871,7 @@ private struct StudioCompressionCompareView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 StudioLibrarySaveButton(urls: [comparison.output], compact: true, prominent: true,
+                                        accessibilityID: "studio-compression-save",
                                         onSaved: { if let url = $0.first { onSaved(url) } })
                     .padding(12)
                     .frame(maxWidth: .infinity)
@@ -5393,6 +5394,7 @@ struct StudioLibrarySaveButton: View {
     let urls: [URL]
     var compact = false
     var prominent = false
+    var accessibilityID = "studio-library-save"
     var onSaved: (([URL]) -> Void)? = nil
     @State private var busy = false
     @State private var completed = false
@@ -5432,9 +5434,9 @@ struct StudioLibrarySaveButton: View {
         } label: {
             Label(LocalizedStringKey(busy ? "Enregistrement…" : alreadySaved ? "Enregistré" : compact ? "Enregistrer" : "Ajouter à Mes documents"),
                   systemImage: alreadySaved ? "checkmark.circle" : "folder.badge.plus")
-                .frame(maxWidth: prominent ? .infinity : nil)
+                .frame(maxWidth: prominent ? .infinity : nil, minHeight: prominent ? 44 : nil)
         }
-        .accessibilityIdentifier("studio-library-save")
+        .accessibilityIdentifier(accessibilityID)
         .disabled(busy || alreadySaved)
         .alert("Bibliothèque", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") { message = nil }
