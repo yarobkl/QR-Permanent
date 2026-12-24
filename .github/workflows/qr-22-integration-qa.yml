@@ -1,7 +1,7 @@
-name: QR Permanent 2.2 integrated QA
+name: QR Permanent 2.2 premium QA
 on:
   push:
-    branches: [qa/qr-2.2-integration]
+    branches: [qa/qr-2.2-premium]
   workflow_dispatch:
 permissions:
   contents: read
@@ -146,7 +146,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qr-22-${{ matrix.suite }}-proof
+          name: qr-22-premium-${{ matrix.suite }}-proof
           path: |
             ${{ runner.temp }}/Motion.xcresult
             ${{ runner.temp }}/cleaner-motion-summary.json
