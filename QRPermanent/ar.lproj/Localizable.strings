@@ -418,3 +418,5 @@
 "Photo suggérée à conserver" = "الصورة المقترح الاحتفاظ بها";
 "Photos ressemblantes, pas identiques. Comparez avant de choisir." = "صور متشابهة وليست متطابقة. قارنها قبل الاختيار.";
 "Photo à vérifier" = "صورة للمراجعة";
+"Certaines tailles sont inconnues." = "بعض الأحجام غير معروفة.";
+"Conservés : %lld" = "تم الاحتفاظ بها: %lld";

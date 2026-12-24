@@ -110,6 +110,29 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(app.buttons["cleaner-confirm"].exists)
         XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
     }
+    func testScreenshotsCompleteDeckShowsReclaimableSpaceAndKeptCount() {
+        let app = app("--cleaner-fixture")
+        open(app); deck(app)
+        let mark = app.buttons["cleaner-mark"]
+        mark.tap()
+        let selected = app.staticTexts["cleaner-selected-count"], storage = app.staticTexts["cleaner-selected-bytes"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label ENDSWITH %@", "1"), object:selected)], timeout: 10), .completed)
+        XCTAssertTrue(storage.exists); XCTAssertTrue(storage.label.contains("1,8") || storage.label.contains("1.8"), storage.label)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:mark)], timeout: 10), .completed)
+        mark.tap()
+        app.buttons["cleaner-keep"].tap()
+        let kept = app.staticTexts["cleaner-kept-count"]
+        XCTAssertTrue(kept.waitForExistence(timeout: 10))
+        XCTAssertTrue(kept.label.hasSuffix("1"))
+        XCTAssertTrue(selected.label.hasSuffix("2"))
+        XCTAssertTrue(storage.label.contains("4,3") || storage.label.contains("4.3"), storage.label)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Screenshot swipe completion"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["cleaner-review"].tap()
+        XCTAssertTrue(app.buttons["cleaner-unmark-qa-shot-1"].exists)
+        XCTAssertTrue(app.buttons["cleaner-unmark-qa-shot-2"].exists)
+        XCTAssertFalse(app.buttons["cleaner-unmark-qa-shot-3"].exists)
+    }
     func testSimilarPhotosRequireComparisonAndExplicitSelection() {
         let app = app("--cleaner-fixture")
         open(app); deck(app, category:"similar")

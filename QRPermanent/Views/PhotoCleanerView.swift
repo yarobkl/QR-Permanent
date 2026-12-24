@@ -504,8 +504,18 @@ private struct CleanerReviewView: View {
                 Text("\(min(deck.index + 1, deck.items.count)) / \(deck.items.count)")
                     .font(.headline).monospacedDigit().accessibilityIdentifier("cleaner-progress")
                 ProgressView(value: Double(deck.index), total: Double(max(1, deck.items.count)))
-                Text(AppLanguage.format("À supprimer : %lld", locale: locale, Int64(deck.selected.count)))
-                    .foregroundStyle(.secondary).accessibilityIdentifier("cleaner-selected-count")
+                VStack(spacing: 4) {
+                    Text(AppLanguage.format("À supprimer : %lld", locale: locale, Int64(deck.selected.count)))
+                        .foregroundStyle(.secondary).accessibilityIdentifier("cleaner-selected-count")
+                    Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
+                        .font(.title2.bold()).monospacedDigit()
+                        .accessibilityIdentifier("cleaner-selected-bytes")
+                    Text(tr("Espace récupérable estimé")).font(.caption).foregroundStyle(.secondary)
+                    if deck.selected.contains(where: { $0.bytes == nil }) {
+                        Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity).padding(.vertical, 4)
+
                 if let item = deck.current {
                     if item.category == .similar, let keeper = item.keeper {
                         VStack(alignment: .leading, spacing: 6) {
@@ -572,6 +582,8 @@ private struct CleanerReviewView: View {
                 } else {
                     ContentUnavailableView(tr("Tri terminé"), systemImage: "checkmark.circle",
                         description: Text(tr("Vérifiez les éléments sélectionnés avant de supprimer.")))
+                    Text(AppLanguage.format("Conservés : %lld", locale: locale, Int64(deck.items.count - deck.selected.count)))
+                        .font(.headline).accessibilityIdentifier("cleaner-kept-count")
                 }
                 Button { _ = deck.undo(); readyID = nil; resetDrag() } label: {
                     Label(tr("Annuler le dernier geste"), systemImage: "arrow.uturn.backward")
@@ -592,6 +604,9 @@ private struct CleanerReviewView: View {
                 Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
                     .font(.title2.bold())
                 Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
+                if deck.selected.contains(where: { $0.bytes == nil }) {
+                    Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section {
                 ForEach(deck.selected) { item in

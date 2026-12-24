@@ -418,3 +418,5 @@
 "Photo suggérée à conserver" = "Suggested photo to keep";
 "Photos ressemblantes, pas identiques. Comparez avant de choisir." = "Similar, not identical photos. Compare before choosing.";
 "Photo à vérifier" = "Photo to review";
+"Certaines tailles sont inconnues." = "Some sizes are unknown.";
+"Conservés : %lld" = "Kept: %lld";
