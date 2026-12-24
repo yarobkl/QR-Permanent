@@ -434,3 +434,14 @@
 "Le verrou protège l’accès à Mes documents dans cette app, pas les copies exportées." = "Bokangami ebatelaka mikanda na kati ya appli oyo, kasi te bakopi oyo ebimisami.";
 "Confirmez votre identité pour accéder à Mes documents." = "Ndimisá bomoto na yo mpo na kofungola mikanda na yo.";
 "Authentification non effectuée. Réessayez si nécessaire." = "Ondimisaki naino te bomoto na yo. Meká lisusu soki esengeli.";
+
+// Photo cleaner: cross-scope review and completion
+"Captures" = "Bilili ya écran";
+"Doublons" = "Bilili ya ndenge moko";
+"Toute la galerie" = "Bilili nyonso";
+"Photos autorisées" = "Bilili oyo opesi nzela";
+"Trier les photos" = "Kopona bilili";
+"Nettoyage terminé" = "Bopɛtoli esili";
+"Photo protégée" = "Elili ebatelami";
+"Terminé" = "Esili";
+"%lld élément(s) supprimé(s)" = "Biloko %lld elongolami";
