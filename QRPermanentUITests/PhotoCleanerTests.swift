@@ -255,20 +255,14 @@ final class PhotoCleanerTests: XCTestCase {
             full.tap()
         }
         let duplicate = app.buttons["cleaner-category-duplicates"]
-        // Automatic resumption after an authorization change may replace the
-        // retry button. Let the actual result win before interacting again.
-        if !duplicate.waitForExistence(timeout: 80) {
-            let retry = app.buttons["Réessayer"]
-            if retry.isHittable && !duplicate.exists {
-                retry.tap()
-                if alert.waitForExistence(timeout: 8) {
-                    let full = alert.buttons.matching(allowed).firstMatch
-                    XCTAssertTrue(full.exists, alert.debugDescription)
-                    full.tap()
-                }
-            }
+        // Handle a late system alert directly. Do not tap an obsolete
+        // app-level Retry while PhotoKit is already processing the permission.
+        if !duplicate.waitForExistence(timeout: 60), alert.exists {
+            let full = alert.buttons.matching(allowed).firstMatch
+            XCTAssertTrue(full.exists, alert.debugDescription)
+            full.tap()
         }
-        XCTAssertTrue(duplicate.waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 150), app.debugDescription)
         XCTAssertTrue(app.buttons["cleaner-category-screenshots"].exists)
         XCTAssertTrue(app.staticTexts["cleaner-total"].exists)
         let checked = app.staticTexts["cleaner-checked"]

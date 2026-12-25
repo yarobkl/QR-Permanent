@@ -48,9 +48,9 @@ private struct AppLanguageRoot: View {
             .environment(\.locale, Locale(identifier: language.rawValue))
             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
             .overlay {
-                if showsOpening, let startedAt, !reduceMotion, !voiceOver {
+                if showsOpening && !reduceMotion && !voiceOver {
                     TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-                        OpeningLogoScene(seconds: max(0, context.date.timeIntervalSince(startedAt)))
+                        OpeningLogoScene(seconds: startedAt.map { max(0, context.date.timeIntervalSince($0)) } ?? 0)
                     }
                     .ignoresSafeArea()
                     .contentShape(Rectangle())

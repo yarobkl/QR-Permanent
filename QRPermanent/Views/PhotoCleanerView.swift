@@ -35,14 +35,41 @@ private enum CleanerError: Error { case changed, unavailable, simulated }
 private final class CleanerImageResult: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<UIImage?, Never>?
+    private var fallback: UIImage?
     init(_ continuation: CheckedContinuation<UIImage?, Never>) { self.continuation = continuation }
+    func remember(_ image: UIImage) {
+        lock.lock(); defer { lock.unlock() }
+        guard continuation != nil, let cg = image.cgImage, cg.width >= 64, cg.height >= 64 else { return }
+        let previous = fallback?.cgImage
+        if previous == nil || cg.width * cg.height > (previous?.width ?? 0) * (previous?.height ?? 0) {
+            fallback = image
+        }
+    }
     @discardableResult
     func complete(_ image: UIImage?) -> Bool {
         lock.lock()
         let pending = continuation
+        let result = image ?? fallback
+        continuation = nil
+        fallback = nil
+        lock.unlock()
+        pending?.resume(returning: result)
+        return pending != nil
+    }
+}
+
+
+private final class CleanerTimedResult<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value?, Never>?
+    init(_ continuation: CheckedContinuation<Value?, Never>) { self.continuation = continuation }
+    @discardableResult
+    func complete(_ value: Value?) -> Bool {
+        lock.lock()
+        let pending = continuation
         continuation = nil
         lock.unlock()
-        pending?.resume(returning: image)
+        pending?.resume(returning: value)
         return pending != nil
     }
 }
@@ -211,7 +238,13 @@ private final class PhotoCleanerModel: ObservableObject {
                 self.awaitingPermission = true
                 // Ask iOS once, then observe its actual authorization state. A
                 // missing framework callback must not trap the UI in an eternal scan.
-                PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in }
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] status in
+                    Task { @MainActor in
+                        guard let self, self.permissionDelayed, !self.scanning, !self.hasResult else { return }
+                        if status == .authorized || status == .limited { self.start() }
+                        else if status != .notDetermined { self.access = .denied; self.permissionDelayed = false }
+                    }
+                }
                 for _ in 0..<180 {
                     guard !Task.isCancelled else { return }
                     permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -380,7 +413,7 @@ private final class PhotoCleanerModel: ObservableObject {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func scanAsset(_ asset: PHAsset, index: Int) async -> CleanerScanDelta {
+    private nonisolated static func scanAsset(_ asset: PHAsset, index: Int) async -> CleanerScanDelta {
         var delta = CleanerScanDelta(index: index)
         guard !Task.isCancelled, !asset.isHidden else { return delta }
         if asset.mediaType == .image {
@@ -501,8 +534,18 @@ private final class PhotoCleanerModel: ObservableObject {
         return suggestions
     }
 
-    private static func makeVisualCandidate(_ asset: PHAsset, photo: CleanerFingerprint) async -> CleanerVisualDelta? {
-        guard !Task.isCancelled, let image = await localThumbnail(asset), let cg = image.cgImage else { return nil }
+    private nonisolated static func makeVisualCandidate(_ asset: PHAsset, photo: CleanerFingerprint) async -> CleanerVisualDelta? {
+        guard !Task.isCancelled else { return nil }
+        var thumbnail = await localThumbnail(asset, allowNetwork: false)
+        // A small verified local original is an alternative when PhotoKit's
+        // thumbnail cache is unavailable. Never download an original for matching.
+        if thumbnail == nil, !Task.isCancelled, photo.bytes > 0, photo.bytes <= 4_000_000 {
+            thumbnail = await smallLocalOriginalThumbnail(asset)
+        }
+        if thumbnail == nil, !Task.isCancelled {
+            thumbnail = await localThumbnail(asset, allowNetwork: true)
+        }
+        guard !Task.isCancelled, let image = thumbnail, let cg = image.cgImage else { return nil }
         let orientation: CGImagePropertyOrientation
         switch image.imageOrientation {
         case .up: orientation = .up
@@ -525,59 +568,106 @@ private final class PhotoCleanerModel: ObservableObject {
         }.value
     }
 
-    private static func localThumbnail(_ asset: PHAsset) async -> UIImage? {
-        let options = PHImageRequestOptions()
-        // Fast-format PhotoKit may initially return nil or a degraded thumbnail
-        // while the actual 256px thumbnail is being prepared. Vision needs the
-        // final image (or a real low-res fallback), not the first nil callback.
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .exact
-        options.isNetworkAccessAllowed = true
+    private nonisolated static func localThumbnail(_ asset: PHAsset, allowNetwork: Bool) async -> UIImage? {
+        // PhotoKit IPC can block even before an asynchronous request returns.
+        // Keep both the request and its deadline independent of the UI actor.
         return await withCheckedContinuation { continuation in
             let once = CleanerImageResult(continuation)
-            let request = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
-                contentMode: .aspectFit, options: options) { value, info in
-                if info?[PHImageCancelledKey] as? Bool == true || info?[PHImageErrorKey] != nil {
-                    once.complete(nil)
-                    return
+            let deadline = DispatchTime.now() + (allowNetwork ? 4.0 : 2.0)
+            let queue = DispatchQueue.global(qos: .utility)
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHImageRequestOptions()
+                options.deliveryMode = .opportunistic
+                options.resizeMode = .fast
+                options.isNetworkAccessAllowed = allowNetwork
+                let manager = PHImageManager.default()
+                let request = manager.requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
+                    contentMode: .aspectFit, options: options) { value, info in
+                    if let image = value, let cg = image.cgImage, cg.width >= 64, cg.height >= 64 {
+                        once.remember(image)
+                        if info?[PHImageResultIsDegradedKey] as? Bool != true { once.complete(image) }
+                    }
+                    if info?[PHImageCancelledKey] as? Bool == true || info?[PHImageErrorKey] != nil {
+                        once.complete(nil)
+                    }
                 }
-                if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
-                if let value, value.cgImage != nil { once.complete(value) }
-                // A nil interim callback is not a final failure; the bounded
-                // timeout below remains the single cancellation path.
+                queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-                if once.complete(nil) { PHImageManager.default().cancelImageRequest(request) }
+        }
+    }
+
+    private nonisolated static func smallLocalOriginalThumbnail(_ asset: PHAsset) async -> UIImage? {
+        return await withCheckedContinuation { continuation in
+            let once = CleanerImageResult(continuation)
+            let queue = DispatchQueue.global(qos: .utility)
+            let deadline = DispatchTime.now() + 3.0
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHImageRequestOptions()
+                options.version = .original
+                options.deliveryMode = .highQualityFormat
+                options.isNetworkAccessAllowed = false
+                let manager = PHImageManager.default()
+                let request = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
+                    guard info?[PHImageCancelledKey] as? Bool != true, info?[PHImageErrorKey] == nil,
+                          let data, data.count <= 4_000_000,
+                          let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                            kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 256
+                          ] as CFDictionary),
+                          cg.width >= 64, cg.height >= 64 else { once.complete(nil); return }
+                    once.complete(UIImage(cgImage: cg))
+                }
+                queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
             }
         }
     }
 
     func stop() { task?.cancel(); discardCheckpoint() }
 
-    private static func entry(_ asset: PHAsset, _ category: CleanerCategory, bytes: Int64?) -> CleanerEntry {
+    private nonisolated static func entry(_ asset: PHAsset, _ category: CleanerCategory, bytes: Int64?) -> CleanerEntry {
         CleanerEntry(id: asset.localIdentifier, category: category, bytes: bytes, created: asset.creationDate,
             modified: asset.modificationDate, keeper: nil)
     }
 
-    private static func digest(_ resource: PHAssetResource) async -> (String, Int64)? {
+    private nonisolated static func digest(_ resource: PHAssetResource) async -> (String, Int64)? {
         let accumulator = CleanerDigestAccumulator()
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = false
         return await withCheckedContinuation { continuation in
-            PHAssetResourceManager.default().requestData(for: resource, options: options,
-                dataReceivedHandler: { accumulator.append($0) },
-                completionHandler: { error in continuation.resume(returning: error == nil ? accumulator.finish() : nil) })
+            let once = CleanerTimedResult(continuation)
+            let queue = DispatchQueue.global(qos: .utility)
+            let deadline = DispatchTime.now() + 8.0
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHAssetResourceRequestOptions()
+                options.isNetworkAccessAllowed = false
+                let manager = PHAssetResourceManager.default()
+                let request = manager.requestData(for: resource, options: options,
+                    dataReceivedHandler: { accumulator.append($0) },
+                    completionHandler: { error in once.complete(error == nil ? accumulator.finish() : nil) })
+                queue.asyncAfter(deadline: deadline) { manager.cancelDataRequest(request) }
+            }
         }
     }
 
-    private static func videoBytes(_ asset: PHAsset) async -> Int64? {
-        let options = PHVideoRequestOptions()
-        options.isNetworkAccessAllowed = false
-        options.version = .original
+    private nonisolated static func videoBytes(_ asset: PHAsset) async -> Int64? {
         return await withCheckedContinuation { continuation in
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { item, _, _ in
-                let size = (item as? AVURLAsset).flatMap { try? $0.url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
-                continuation.resume(returning: size.map(Int64.init))
+            let once = CleanerTimedResult(continuation)
+            let queue = DispatchQueue.global(qos: .utility)
+            let deadline = DispatchTime.now() + 8.0
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHVideoRequestOptions()
+                options.isNetworkAccessAllowed = false
+                options.version = .original
+                let manager = PHImageManager.default()
+                let request = manager.requestAVAsset(forVideo: asset, options: options) { item, _, _ in
+                    let size = (item as? AVURLAsset).flatMap { try? $0.url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+                    once.complete(size.map(Int64.init))
+                }
+                queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
             }
         }
     }
