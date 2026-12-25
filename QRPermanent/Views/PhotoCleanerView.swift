@@ -86,6 +86,8 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var access: CleanerAccess = .notRequested
     static let shared = PhotoCleanerModel()
     @Published var scanning = false
+    @Published var restoring = false
+    @Published var cachedResultChanged = false
     @Published var visualChecked = 0
     @Published var visualTotal = 0
     private var checkpoint: CleanerScanCheckpoint?
@@ -173,11 +175,16 @@ private final class PhotoCleanerModel: ObservableObject {
     func start(resume: Bool = false) {
         guard !scanning else { return }
         if !resume { discardCheckpoint() }
+        let savedCheckpoint: CleanerScanCheckpoint? = resume
+            ? (try? Data(contentsOf: Self.checkpointURL)).flatMap { try? JSONDecoder().decode(CleanerScanCheckpoint.self, from: $0) }
+            : nil
+        restoring = savedCheckpoint?.completedEntries != nil
+        cachedResultChanged = false
         visualChecked = 0; visualTotal = 0
         scanning = true; permissionDelayed = false; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; gallery = []; protectedIDs = []; comparing = false; visualLimited = false; visualSkipped = 0
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.scanning = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
+            defer { self.scanning = false; self.restoring = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
             #if DEBUG && targetEnvironment(simulator)
             if self.demo {
                 if ProcessInfo.processInfo.arguments.contains("--cleaner-fixture-slow") {
@@ -232,10 +239,42 @@ private final class PhotoCleanerModel: ObservableObject {
             // inaccessible or modified photo may inherit an old fingerprint.
             let signature = await Self.snapshotSignature(result, permission: permission)
             guard !Task.isCancelled else { return }
-            if resume, let data = try? Data(contentsOf: Self.checkpointURL),
-               let saved = try? JSONDecoder().decode(CleanerScanCheckpoint.self, from: data),
-               saved.version == CleanerScanCheckpoint.schemaVersion, saved.signature == signature,
-               (0...result.count).contains(saved.nextIndex) {
+            if let saved = savedCheckpoint, saved.version == CleanerScanCheckpoint.schemaVersion,
+               let finished = saved.completedEntries {
+                // A completed scan is a saved dashboard, not a new scan. Check
+                // only current authorized metadata, remove stale suggestions and
+                // keep valid results; a library change never forces a full rescan.
+                var restored = saved
+                let current = Dictionary(result.map { ($0.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+                func stillValid(_ id: String, _ modified: Date?) -> Bool {
+                    guard let asset = current[id], !asset.isHidden else { return false }
+                    return asset.modificationDate == modified
+                }
+                restored.gallery = saved.gallery.filter { stillValid($0.id, $0.modified) }
+                restored.completedEntries = finished.filter { item in
+                    guard stillValid(item.id, item.modified), current[item.id]?.isFavorite != true else { return false }
+                    if let keeper = item.keeper { return stillValid(keeper.id, keeper.modified) }
+                    return true
+                }
+                restored.protectedIDs.formIntersection(Set(current.keys))
+                restored.protectedIDs.formUnion(result.filter { $0.isFavorite || $0.isHidden }.map(\.localIdentifier))
+                self.cachedResultChanged = saved.signature != signature
+                self.checked = saved.nextIndex; self.skipped = saved.skipped
+                self.checkpoint = restored
+                self.entries = restored.completedEntries ?? []
+                self.gallery = restored.gallery; self.protectedIDs = restored.protectedIDs
+                self.visualLimited = restored.visualLimited; self.visualSkipped = restored.visualSkipped
+                self.hasResult = true
+                self.persistCheckpoint(force: true)
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--cleaner-real-slow") {
+                    self.realResumeEvidence = "completed:\(saved.nextIndex)"
+                }
+                #endif
+                return
+            }
+            if let saved = savedCheckpoint, saved.version == CleanerScanCheckpoint.schemaVersion,
+               saved.signature == signature, (0...result.count).contains(saved.nextIndex) {
                 self.checkpoint = saved
                 #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("--cleaner-real-slow") {
@@ -246,16 +285,10 @@ private final class PhotoCleanerModel: ObservableObject {
                 self.discardCheckpoint()
                 self.checkpoint = CleanerScanCheckpoint(signature: signature)
             }
+            self.restoring = false
             guard var scan = self.checkpoint else { return }
             self.checked = scan.nextIndex
             self.skipped = scan.skipped
-            if let finished = scan.completedEntries, scan.nextIndex == result.count {
-                self.entries = finished; self.gallery = scan.gallery
-                self.protectedIDs = scan.protectedIDs
-                self.visualLimited = scan.visualLimited; self.visualSkipped = scan.visualSkipped
-                self.hasResult = true
-                return
-            }
             // Small, bounded batches overlap local PhotoKit requests rather than
             // waiting on every file sequentially. Results are applied in order
             // and published once per batch to avoid thousands of SwiftUI redraws.
@@ -561,9 +594,14 @@ private final class PhotoCleanerModel: ObservableObject {
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(toRemoveFinal as NSArray)
         }
-        discardCheckpoint()
         entries.removeAll { requested.contains($0.id) || $0.keeper.map { requested.contains($0.id) } == true }
         gallery.removeAll { requested.contains($0.id) }
+        protectedIDs.subtract(requested)
+        if var saved = checkpoint, saved.completedEntries != nil {
+            saved.completedEntries = entries; saved.gallery = gallery; saved.protectedIDs = protectedIDs
+            checkpoint = saved
+            persistCheckpoint(force: true)
+        }
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -622,11 +660,11 @@ struct PhotoCleanerView: View {
                             CleanerScanningIllustration(active: scenePhase == .active && !model.awaitingPermission,
                                 reduceMotion: reduceMotion)
                             Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" :
-                                (model.comparing ? "Comparaison visuelle…" : "Scan en cours…")))
+                                (model.restoring ? "Chargement des résultats…" : (model.comparing ? "Comparaison visuelle…" : "Scan en cours…"))))
                                 .font(.title3.bold())
                             let done = model.comparing ? model.visualChecked : model.checked
                             let total = model.comparing ? model.visualTotal : model.total
-                            if total > 0 {
+                            if total > 0 && !model.restoring {
                                 ProgressView(value: Double(done), total: Double(total))
                                     .tint(.blue)
                                     .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: done)
@@ -641,13 +679,15 @@ struct PhotoCleanerView: View {
                             } else {
                                 ProgressView().tint(.blue)
                             }
-                            if !model.awaitingPermission {
+                            if !model.awaitingPermission && !model.restoring {
                                 Text(tr("Vous pouvez quitter l’app et reprendre le scan."))
                                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             }
-                            Button(tr("Annuler le scan"), role: .cancel) { model.stop() }
-                                .buttonStyle(.borderless)
-                                .accessibilityIdentifier("cleaner-stop")
+                            if !model.restoring {
+                                Button(tr("Annuler le scan"), role: .cancel) { model.stop() }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityIdentifier("cleaner-stop")
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 16)
@@ -718,6 +758,12 @@ struct PhotoCleanerView: View {
                     }
                     if model.visualSkipped > 0 {
                         Section { Text(tr("Certaines photos n’ont pas pu être comparées visuellement.")).foregroundStyle(.secondary) }
+                    }
+                    if model.cachedResultChanged {
+                        Section {
+                            Text(tr("Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire."))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     Section { Button(tr("Scanner à nouveau")) { model.start() }.accessibilityIdentifier("cleaner-rescan") }
                 } else {

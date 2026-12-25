@@ -316,6 +316,15 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(app.buttons["cleaner-category-duplicates"].waitForExistence(timeout: 120), app.debugDescription)
         let proof = XCTAttachment(screenshot: app.screenshot())
         proof.name = "Real scan resumed after app termination"; proof.lifetime = .keepAlways; add(proof)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
+        tab.tap()
+        XCTAssertTrue(app.buttons["cleaner-category-duplicates"].waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(evidence.waitForExistence(timeout: 8))
+        XCTAssertTrue(evidence.label.hasPrefix("completed:"), evidence.label)
+        XCTAssertFalse(app.buttons["cleaner-scan"].exists)
+        XCTAssertFalse(app.staticTexts["cleaner-scan-progress"].exists)
     }
 
     func testBulkGridMarkClearAndUndo() {

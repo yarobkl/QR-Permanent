@@ -471,3 +471,5 @@
 "Tout désélectionner" = "Deselect all";
 "Tout sélectionner" = "Select all";
 "Les aperçus iCloud peuvent nécessiter une connexion Internet." = "iCloud previews may require an internet connection.";
+"Chargement des résultats…" = "Loading results…";
+"Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire." = "Saved results. Your photo library changed; refresh the scan if needed.";
