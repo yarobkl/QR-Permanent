@@ -40,7 +40,7 @@ private struct AppLanguageRoot: View {
         return true
         #endif
     }
-    @State private var startedAt = Date()
+    @State private var startedAt: Date?
 
     var body: some View {
         let language = AppLanguage.resolve(selectedLanguage, preferredLanguages: Locale.preferredLanguages)
@@ -48,7 +48,7 @@ private struct AppLanguageRoot: View {
             .environment(\.locale, Locale(identifier: language.rawValue))
             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
             .overlay {
-                if showsOpening && !reduceMotion && !voiceOver {
+                if showsOpening, let startedAt, !reduceMotion, !voiceOver {
                     TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
                         OpeningLogoScene(seconds: max(0, context.date.timeIntervalSince(startedAt)))
                     }
@@ -58,11 +58,13 @@ private struct AppLanguageRoot: View {
                     .accessibilityHidden(true)
                 }
             }
-            .task {
-                guard showsOpening, !reduceMotion, !voiceOver else {
+            .task(id: scenePhase) {
+                guard showsOpening, scenePhase == .active else { return }
+                guard !reduceMotion, !voiceOver else {
                     showsOpening = false
                     return
                 }
+                guard startedAt == nil else { return }
                 startedAt = .now
                 do { try await Task.sleep(for: .milliseconds(2480)) }
                 catch { return }
@@ -70,7 +72,9 @@ private struct AppLanguageRoot: View {
                 showsOpening = false
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { showsOpening = false }
+                // Initial inactive/background phases are normal during a cold launch.
+                // Only dismiss an animation that has actually begun.
+                if phase != .active, startedAt != nil { showsOpening = false }
                 // Returning from an iOS permission sheet (.inactive) is not
                 // another opening. A true background -> foreground is.
                 if phase == .background { countedActiveSession = false }
