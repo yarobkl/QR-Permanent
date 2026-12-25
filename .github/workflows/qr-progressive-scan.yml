@@ -5,6 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
+  release-build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile app Release without signing/distribution
+        run: |
+          set -euo pipefail
+          xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/release-build.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-progressive-release-log
+          path: ${{ runner.temp }}/release-build.log
+          if-no-files-found: warn
+          retention-days: 7
   native:
     runs-on: macos-26
     timeout-minutes: 45
@@ -66,7 +82,13 @@ jobs:
           xcrun simctl launch "$SMART_DEVICE" com.yaroconsulting.qrpermanent -AppleLanguages '(fr)' -AppleLocale fr_FR
           sleep 5
           xcrun simctl privacy "$SMART_DEVICE" grant photos com.yaroconsulting.qrpermanent
-          xcrun simctl terminate "$SMART_DEVICE" com.yaroconsulting.qrpermanent
+          # A privacy grant may terminate a running target. If the simulator
+          # states that nothing is running, the intended cold-start state is
+          # already satisfied; any other termination failure remains fatal.
+          if ! term="$(xcrun simctl terminate "$SMART_DEVICE" com.yaroconsulting.qrpermanent 2>&1)"; then
+            printf '%s\n' "$term"
+            grep -q 'found nothing to terminate' <<< "$term" || exit 1
+          fi
       - name: Verify native metadata-first scan and local original sizes
         run: |
           set -euo pipefail
@@ -98,7 +120,11 @@ jobs:
           sleep 4
           xcrun simctl io "$SMART_DEVICE" screenshot "$proof/first-result.png"
           stop_recording; trap - EXIT
-          test "$found" = 1
+          if [[ "$found" != 1 ]]; then
+            # Only the test application's process log on the disposable simulator.
+            xcrun simctl spawn "$SMART_DEVICE" log show --last 5m --predicate 'process == "QR Permanent"' --style compact > "$proof/app-process.log" 2>&1 || true
+            exit 1
+          fi
           python3 - "$proof/stages.log" "$RUNNER_TEMP/media" <<'PYTHON'
           import pathlib,re,sys
           log=pathlib.Path(sys.argv[1]).read_text()
@@ -109,7 +135,10 @@ jobs:
           print(f"Metadata count before any size: 2; PhotoKit exact original-byte subtotal: {sizes[2]}; fixture file subtotal: {fixtures}; measurement completed after {float(sizes[1])-float(count[1]):.3f}s")
           PYTHON
           # Relaunch cold without clearing the checkpoint; no new scan should be necessary.
-          xcrun simctl terminate "$SMART_DEVICE" "$bundle"
+          if ! term="$(xcrun simctl terminate "$SMART_DEVICE" "$bundle" 2>&1)"; then
+            printf '%s\n' "$term"
+            grep -q 'found nothing to terminate' <<< "$term" || exit 1
+          fi
           xcrun simctl launch "$SMART_DEVICE" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR --cleaner-real-simulator --cleaner-progressive-proof --cleaner-qa-stable-scan
           restored=0
           for i in $(seq 1 30); do
