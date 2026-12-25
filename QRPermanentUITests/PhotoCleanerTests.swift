@@ -6,7 +6,7 @@ final class PhotoCleanerTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr", fixture]
         if fixture == "--cleaner-real-simulator" || fixture == "--cleaner-real-slow" {
-            app.launchArguments.append("--cleaner-qa-fresh")
+            app.launchArguments += ["--cleaner-qa-fresh", "--cleaner-qa-stable-scan"]
         }
         app.launch()
         return app

@@ -32,6 +32,29 @@ private final class CleanerDigestAccumulator: @unchecked Sendable {
 
 private enum CleanerError: Error { case changed, unavailable, simulated }
 
+// Vision's first model initialization may be slow. One dedicated serial worker
+// avoids competing initializations and a deadline keeps the scan responsive.
+private let cleanerVisionQueue = DispatchQueue(label: "com.yaroconsulting.qrpermanent.photo-vision", qos: .utility)
+
+#if DEBUG && targetEnvironment(simulator)
+private enum CleanerStageQA {
+    private static let lock = NSLock()
+    static func record(_ event: String) {
+        guard ProcessInfo.processInfo.arguments.contains("--cleaner-real-simulator") ||
+            ProcessInfo.processInfo.arguments.contains("--cleaner-real-slow") else { return }
+        lock.lock(); defer { lock.unlock() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cleaner-qa-stages.log")
+        let line = Data("\(Date().timeIntervalSince1970) \(event)\n".utf8)
+        if let file = try? FileHandle(forWritingTo: url) {
+            defer { try? file.close() }
+            _ = try? file.seekToEnd()
+            try? file.write(contentsOf: line)
+        } else { try? line.write(to: url) }
+    }
+}
+#endif
+
+
 private final class CleanerImageResult: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<UIImage?, Never>?
@@ -63,6 +86,10 @@ private final class CleanerTimedResult<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value?, Never>?
     init(_ continuation: CheckedContinuation<Value?, Never>) { self.continuation = continuation }
+    var isPending: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return continuation != nil
+    }
     @discardableResult
     func complete(_ value: Value?) -> Bool {
         lock.lock()
@@ -471,10 +498,15 @@ private final class PhotoCleanerModel: ObservableObject {
         var candidates: [CleanerVisualCandidate] = []
         var observations: [String: VNFeaturePrintObservation] = [:]
         var offset = 0
+        var consecutiveTimedOutBatches = 0
         while offset < assets.count {
             guard !Task.isCancelled else { return [] }
             let upper = min(offset + 4, assets.count)
             let batch = (offset..<upper).map { assets.object(at: $0) }
+            let batchStarted = Date()
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("visual-batch-start:\(offset)/\(assets.count)")
+            #endif
             let results = await withTaskGroup(of: CleanerVisualDelta?.self, returning: [CleanerVisualDelta].self) { group in
                 for asset in batch {
                     guard let photo = metadata[asset.localIdentifier],
@@ -494,6 +526,18 @@ private final class PhotoCleanerModel: ObservableObject {
                 observations[result.candidate.photo.id] = result.observation
             }
             offset = upper; visualChecked = upper
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("visual-batch-done:\(offset) results:\(results.count)")
+            #endif
+            if results.isEmpty && Date().timeIntervalSince(batchStarted) >= 29 {
+                consecutiveTimedOutBatches += 1
+            } else { consecutiveTimedOutBatches = 0 }
+            // A stalled native Vision worker must not leave the user waiting
+            // through hundreds of batches. Unverified items remain unverified.
+            if consecutiveTimedOutBatches >= 2 {
+                visualSkipped += assets.count - offset
+                break
+            }
             await Task.yield()
         }
         visualSkipped += max(0, bounded.count - assets.count)
@@ -537,6 +581,9 @@ private final class PhotoCleanerModel: ObservableObject {
     private nonisolated static func makeVisualCandidate(_ asset: PHAsset, photo: CleanerFingerprint) async -> CleanerVisualDelta? {
         guard !Task.isCancelled else { return nil }
         var thumbnail = await localThumbnail(asset, allowNetwork: false)
+        #if DEBUG && targetEnvironment(simulator)
+        CleanerStageQA.record("visual-local-thumbnail:\(thumbnail != nil)")
+        #endif
         // A small verified local original is an alternative when PhotoKit's
         // thumbnail cache is unavailable. Never download an original for matching.
         if thumbnail == nil, !Task.isCancelled, photo.bytes > 0, photo.bytes <= 4_000_000 {
@@ -559,13 +606,37 @@ private final class PhotoCleanerModel: ObservableObject {
         @unknown default: orientation = .up
         }
         let width = max(1, asset.pixelWidth), height = max(1, asset.pixelHeight)
-        return await Task.detached(priority: .utility) {
-            guard let hash = CleanerVisualMatcher.hash(cg),
-                  let colors = CleanerVisualMatcher.colorGrid(cg),
-                  let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as CleanerVisualDelta? }
-            return CleanerVisualDelta(candidate: CleanerVisualCandidate(photo: photo, pixels: Int64(width) * Int64(height),
-                aspect: Double(width) / Double(height), hash: hash, colorGrid: colors), observation: feature)
-        }.value
+        #if DEBUG && targetEnvironment(simulator)
+        CleanerStageQA.record("visual-image-ready")
+        #endif
+        return await withCheckedContinuation { continuation in
+            let once = CleanerTimedResult(continuation)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30) {
+                if once.complete(nil) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    CleanerStageQA.record("visual-worker-timeout")
+                    #endif
+                }
+            }
+            cleanerVisionQueue.async {
+                guard once.isPending else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                CleanerStageQA.record("visual-worker-start")
+                #endif
+                guard let hash = CleanerVisualMatcher.hash(cg),
+                      let colors = CleanerVisualMatcher.colorGrid(cg) else { once.complete(nil); return }
+                #if DEBUG && targetEnvironment(simulator)
+                CleanerStageQA.record("visual-pixels-ready")
+                #endif
+                guard let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { once.complete(nil); return }
+                #if DEBUG && targetEnvironment(simulator)
+                CleanerStageQA.record("visual-feature-ready")
+                #endif
+                once.complete(CleanerVisualDelta(candidate: CleanerVisualCandidate(photo: photo,
+                    pixels: Int64(width) * Int64(height), aspect: Double(width) / Double(height),
+                    hash: hash, colorGrid: colors), observation: feature))
+            }
+        }
     }
 
     private nonisolated static func localThumbnail(_ asset: PHAsset, allowNetwork: Bool) async -> UIImage? {
@@ -745,6 +816,12 @@ struct PhotoCleanerView: View {
     @StateObject private var model = PhotoCleanerModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var scanReduceMotion: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-qa-stable-scan") { return true }
+        #endif
+        return reduceMotion
+    }
     @Environment(\.locale) private var locale
     @Environment(\.openURL) private var openURL
     @State private var category: CleanerCategory?
@@ -766,7 +843,7 @@ struct PhotoCleanerView: View {
                     Section {
                         VStack(spacing: 16) {
                             CleanerScanningIllustration(active: scenePhase == .active && !model.awaitingPermission,
-                                reduceMotion: reduceMotion)
+                                reduceMotion: scanReduceMotion)
                             Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" :
                                 (model.restoring ? "Chargement des résultats…" : (model.comparing ? "Comparaison visuelle…" : "Scan en cours…"))))
                                 .font(.title3.bold())
@@ -775,7 +852,7 @@ struct PhotoCleanerView: View {
                             if total > 0 && !model.restoring {
                                 ProgressView(value: Double(done), total: Double(total))
                                     .tint(.blue)
-                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: done)
+                                    .animation(scanReduceMotion ? nil : .easeOut(duration: 0.18), value: done)
                                 HStack {
                                     Text("\(done.formatted()) / \(total.formatted())")
                                         .monospacedDigit().foregroundStyle(.secondary)
