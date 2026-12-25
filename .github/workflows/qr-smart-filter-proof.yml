@@ -69,7 +69,7 @@ jobs:
           try png.write(to: URL(fileURLWithPath:output))
           SWIFT
           swift "$RUNNER_TEMP/receipt.swift" "$RUNNER_TEMP/media/receipt.png"
-          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x240:r=24 -t 2 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/media/video.mp4"
+          swift qa/GenerateVideoFixture.swift "$RUNNER_TEMP/media/video.mp4"
           app="$(find "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
           xcrun simctl install "$SMART_DEVICE" "$app"
           xcrun simctl addmedia "$SMART_DEVICE" "$RUNNER_TEMP/media/receipt.png" "$RUNNER_TEMP/media/video.mp4"
