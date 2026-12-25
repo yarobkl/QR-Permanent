@@ -473,3 +473,6 @@
 "Les aperçus iCloud peuvent nécessiter une connexion Internet." = "قد تحتاج معاينات iCloud إلى اتصال بالإنترنت.";
 "Chargement des résultats…" = "جارٍ تحميل النتائج…";
 "Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire." = "النتائج محفوظة. تغيرت مكتبة الصور؛ حدّث المسح عند الحاجة.";
+"Vérifier le compte iCloud" = "التحقق من حساب iCloud";
+"%lld QR code(s) enregistré(s) sur cet iPhone" = "%lld رمز QR محفوظ على هذا iPhone";
+"Le résultat du scan photo reste sur cet iPhone. Il n’est pas synchronisé avec iCloud." = "تبقى نتائج مسح الصور على هذا iPhone. ولا تتم مزامنتها مع iCloud.";

@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: qr-22-scan-resume-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   checks:
     runs-on: macos-26-intel

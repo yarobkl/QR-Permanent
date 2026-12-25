@@ -473,3 +473,6 @@
 "Les aperçus iCloud peuvent nécessiter une connexion Internet." = "As prévias do iCloud podem precisar de conexão à internet.";
 "Chargement des résultats…" = "Carregando resultados…";
 "Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire." = "Resultados salvos. A fototeca mudou; atualize o escaneamento se necessário.";
+"Vérifier le compte iCloud" = "Verificar conta do iCloud";
+"%lld QR code(s) enregistré(s) sur cet iPhone" = "%lld código(s) QR salvo(s) neste iPhone";
+"Le résultat du scan photo reste sur cet iPhone. Il n’est pas synchronisé avec iCloud." = "O resultado do escaneamento de fotos fica neste iPhone. Não é sincronizado com o iCloud.";

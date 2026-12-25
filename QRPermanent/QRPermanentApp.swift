@@ -1,8 +1,18 @@
 import SwiftUI
 import SwiftData
+import StoreKit
 
 @main
 struct QRPermanentApp: App {
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--qr-review-qa-reset") {
+            UserDefaults.standard.removeObject(forKey: "qrPermanent.reviewOpeningCount")
+            UserDefaults.standard.removeObject(forKey: "qrPermanent.reviewRequestedOnce")
+        }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             AppLanguageRoot()
@@ -18,6 +28,10 @@ private struct AppLanguageRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.requestReview) private var requestReview
+    @AppStorage("qrPermanent.reviewOpeningCount") private var reviewOpeningCount = 0
+    @AppStorage("qrPermanent.reviewRequestedOnce") private var reviewRequestedOnce = false
+    @State private var countedActiveSession = false
     @State private var showsOpening = Self.showOpeningOnLaunch
     private static var showOpeningOnLaunch: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -57,13 +71,51 @@ private struct AppLanguageRoot: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { showsOpening = false }
+                // Returning from an iOS permission sheet (.inactive) is not
+                // another opening. A true background -> foreground is.
+                if phase == .background { countedActiveSession = false }
             }
+            .task(id: scenePhase) { await considerReviewOnOpening() }
+            #if DEBUG && targetEnvironment(simulator)
+            .overlay(alignment: .bottomLeading) {
+                if ProcessInfo.processInfo.arguments.contains("--qr-review-qa") {
+                    Text(verbatim: "openings:\(reviewOpeningCount)|requested:\(reviewRequestedOnce)")
+                        .font(.system(size: 1))
+                        .accessibilityIdentifier("review-policy-evidence")
+                        .allowsHitTesting(false)
+                }
+            }
+            #endif
             .onChange(of: reduceMotion) { _, value in
                 if value { showsOpening = false }
             }
             .onChange(of: voiceOver) { _, value in
                 if value { showsOpening = false }
             }
+    }
+
+    @MainActor
+    private func considerReviewOnOpening() async {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-AppleLanguages") && !args.contains("--qr-review-qa") { return }
+        #endif
+        guard scenePhase == .active, !reviewRequestedOnce else { return }
+        if !countedActiveSession {
+            countedActiveSession = true
+            reviewOpeningCount = min(5, max(0, reviewOpeningCount) + 1)
+        }
+        guard reviewOpeningCount >= 5 else { return }
+        do { try await Task.sleep(for: .seconds(3)) }
+        catch { return }
+        guard !Task.isCancelled, scenePhase == .active, !reviewRequestedOnce else { return }
+        reviewRequestedOnce = true
+        // At most one request per install. StoreKit decides whether it may
+        // actually present the system sheet (not presented through TestFlight).
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--qr-review-qa") { return }
+        #endif
+        requestReview()
     }
 }
 

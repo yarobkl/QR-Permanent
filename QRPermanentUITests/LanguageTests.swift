@@ -1469,6 +1469,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(status.label, "État iCloud non vérifiable")
         XCTAssertTrue(app.buttons["settings.icloud.system"].isEnabled)
+        XCTAssertTrue(app.staticTexts["settings.icloud.localcount"].exists)
         app.buttons["settings.icloud.refresh"].tap()
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         app.navigationBars["Sauvegarde iCloud"].buttons.firstMatch.tap()
@@ -1495,6 +1496,7 @@ final class SettingsTests: XCTestCase {
         let version = row(app, "settings.version")
         XCTAssertTrue(version.label.contains("2.2 ("), version.label)
         XCTAssertFalse(version.label.contains("1.0"))
+        XCTAssertFalse(app.descendants(matching: .any)["settings.widget.future"].exists)
     }
 
     func testSettingsPrivacyInformationOpens() {
@@ -1504,4 +1506,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple."].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["settings.privacy.policy"].exists)
     }
+    func testReviewRequestedExactlyOnceAfterFiveOpenings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let args = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "--qr-review-qa"]
+        app.launchArguments = args + ["--qr-review-qa-reset"]
+        app.launch()
+        let status = app.staticTexts["review-policy-evidence"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label == %@", "openings:1|requested:false"), object:status)], timeout: 10), .completed)
+        for count in 2...6 {
+            app.terminate()
+            app.launchArguments = args
+            app.launch()
+            let expected = "openings:\(min(count,5))|requested:\(count >= 5)"
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label == %@", expected), object:status)], timeout: 15), .completed, app.debugDescription)
+        }
+    }
+
 }

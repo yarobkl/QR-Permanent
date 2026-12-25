@@ -1,5 +1,6 @@
 import SwiftUI
 import CloudKit
+import SwiftData
 import Photos
 import UIKit
 
@@ -7,8 +8,10 @@ struct AboutView: View {
     @AppStorage(AppLanguage.storageKey) private var selectedLanguage = AppLanguage.system.rawValue
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
     @State private var cloudStatusKey = "État iCloud non vérifiable"
     @State private var checkingCloud = false
+    @State private var savedCodeCount: Int?
     @State private var photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var copiedAddress = false
     @State private var linkFailed = false
@@ -18,7 +21,7 @@ struct AboutView: View {
     private static let supportMail = URL(string: "mailto:contact@yaroconsulting.fr?subject=QR%20Permanent")!
     private static let supportWebsite = URL(string: "https://www.yaroconsulting.fr/")!
     private static let reviewURL = URL(string: "https://apps.apple.com/app/id6834140571?action=write-review")!
-    private static let developerURL = URL(string: "https://apps.apple.com/developer/id6829908643")!
+    private static let developerURL = URL(string: "https://linktr.ee/yaro_bkl")!
     private static let privacyURL = URL(string: "https://qr-permanent-wallet.vercel.app/privacy")!
 
     private var languageLocale: Locale {
@@ -102,23 +105,6 @@ struct AboutView: View {
                     }
                     .accessibilityIdentifier("settings.icloud")
                 }
-                // No WidgetKit target exists yet. Show the planned feature as
-                // information, rather than instructions that cannot work.
-                Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: tr("Widget sur l’écran verrouillé"))
-                                .foregroundStyle(.primary)
-                            Text(verbatim: tr("Le widget sera disponible dans une prochaine version."))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "lock.rectangle.on.rectangle")
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityIdentifier("settings.widget.future")
-                }
                 Section {
                     Button {
                         openExternal(Self.reviewURL)
@@ -171,13 +157,21 @@ struct AboutView: View {
                             .accessibilityIdentifier("settings.icloud.status")
                     }
                 }
-                Button(tr("Réessayer")) {
+                if let savedCodeCount {
+                    Text(AppLanguage.format("%lld QR code(s) enregistré(s) sur cet iPhone", locale: languageLocale, Int64(savedCodeCount)))
+                        .font(.subheadline)
+                        .accessibilityIdentifier("settings.icloud.localcount")
+                }
+                Button(tr("Vérifier le compte iCloud")) {
                     Task { await refreshCloudStatus() }
                 }
                 .disabled(checkingCloud)
                 .accessibilityIdentifier("settings.icloud.refresh")
             } footer: {
-                Text(verbatim: tr("La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS."))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: tr("La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS."))
+                    Text(verbatim: tr("Le résultat du scan photo reste sur cet iPhone. Il n’est pas synchronisé avec iCloud."))
+                }
             }
             Section {
                 Button(tr("Ouvrir les réglages")) {
@@ -199,6 +193,7 @@ struct AboutView: View {
     private func refreshCloudStatus() async {
         guard !checkingCloud else { return }
         checkingCloud = true
+        savedCodeCount = try? modelContext.fetchCount(FetchDescriptor<QRCodeItem>())
         defer { checkingCloud = false }
         // Unsigned simulator QA cannot verify the production CloudKit account.
         // Never represent simulator account availability as a successful sync.
