@@ -355,8 +355,8 @@
 "Captures d’écran" = "Capturas de pantalla";
 "Doublons exacts" = "Duplicados exactos";
 "Vidéos lourdes" = "Vídeos grandes";
-"Analyse en cours…" = "Analizando…";
-"Annuler l’analyse" = "Cancelar análisis";
+"Scan en cours…" = "Escaneando…";
+"Annuler le scan" = "Cancelar escaneo";
 "Accès Photos nécessaire" = "Se requiere acceso a Fotos";
 "Vous pouvez autoriser seulement certaines photos." = "Puedes permitir el acceso solo a algunas fotos.";
 "Ouvrir les réglages" = "Abrir ajustes";
@@ -367,11 +367,11 @@
 "Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Se conservan los favoritos. Se protege una copia de cada duplicado exacto.";
 "Aucun élément à trier" = "Nada que clasificar";
 "Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "No se pudieron comparar algunos archivos de iCloud, editados o no disponibles.";
-"Analyser à nouveau" = "Analizar de nuevo";
+"Scanner à nouveau" = "Escanear de nuevo";
 "Faites de la place" = "Haz espacio";
 "Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Encuentra capturas, duplicados exactos y vídeos grandes.";
-"Analyser mes photos" = "Analizar mis fotos";
-"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Análisis en tu iPhone. Nada se elimina sin tu confirmación.";
+"Scanner mes photos" = "Escanear mis fotos";
+"Scan sur votre iPhone. Aucune suppression sans votre confirmation." = "Escaneo en tu iPhone. Nada se elimina sin tu confirmación.";
 "Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Selección eliminada. Fotos puede conservarla en Eliminados recientemente.";
 "Photo de test" = "Foto de prueba";
 "Aperçu indisponible" = "Vista previa no disponible";
@@ -380,7 +380,7 @@
 "Abandonner la sélection ?" = "¿Descartar selección?";
 "Abandonner" = "Descartar";
 "Suppression non effectuée" = "Eliminación no realizada";
-"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "Se conserva tu selección. Comprueba el acceso a Fotos o analiza de nuevo si cambió la fototeca.";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez le scan si la photothèque a changé." = "Tu selección se conserva. Comprueba el acceso a Fotos o vuelve a escanear si la fototeca ha cambiado.";
 "À supprimer : %lld" = "Por eliminar: %lld";
 "Taille inconnue" = "Tamaño desconocido";
 "Une copie identique sera conservée" = "Se conservará una copia idéntica";
@@ -407,7 +407,7 @@
 "Choisir un fichier PDF" = "Elegir un archivo PDF";
 "Options de compression" = "Opciones de compresión";
 "Replier les outils" = "Ocultar herramientas";
-"%lld élément(s) analysé(s)" = "%lld elemento(s) analizado(s)";
+"%lld élément(s) scanné(s)" = "%lld elemento(s) escaneado(s)";
 
 /* Local visual similarity */
 "Photos similaires" = "Fotos similares";
@@ -445,3 +445,29 @@
 "Photo protégée" = "Foto protegida";
 "Terminé" = "Listo";
 "%lld élément(s) supprimé(s)" = "%lld elemento(s) eliminado(s)";
+"Vous pouvez quitter l’app et reprendre le scan." = "Puedes salir de la app y reanudar el escaneo.";
+"Accès aux photos" = "Acceso a las fotos";
+"Pour un QR Code contenant un lien, la destination doit rester disponible." = "Si el código QR contiene un enlace, su destino debe seguir disponible.";
+"Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple." = "Tus códigos QR se guardan en el iPhone. La sincronización con iCloud depende de los ajustes de tu cuenta de Apple.";
+"Politique de confidentialité" = "Política de privacidad";
+"Compte iCloud" = "Cuenta de iCloud";
+"Compte disponible" = "Cuenta disponible";
+"Aucun compte iCloud" = "Sin cuenta de iCloud";
+"Accès iCloud restreint" = "Acceso a iCloud restringido";
+"État iCloud non vérifiable" = "Estado de iCloud no comprobable";
+"La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS." = "Una cuenta disponible no garantiza la sincronización. Los códigos QR permanecen guardados localmente. iOS gestiona los ajustes de iCloud.";
+"Dans les réglages de l’iPhone, ouvrez votre compte Apple puis iCloud pour gérer la synchronisation." = "En los ajustes del iPhone, abre tu cuenta de Apple y luego iCloud para gestionar la sincronización.";
+"Accès complet" = "Acceso completo";
+"Accès refusé" = "Acceso denegado";
+"Accès non demandé" = "Acceso no solicitado";
+"Écrire au support" = "Escribir a soporte";
+"Adresse copiée" = "Dirección copiada";
+"Site Yaro Consulting" = "Sitio de Yaro Consulting";
+"Impossible d’ouvrir ce lien." = "No se puede abrir este enlace.";
+"Chargement de l’aperçu…" = "Cargando vista previa…";
+"Non vérifié" = "Sin verificar";
+"Tri par glissement" = "Clasificar deslizando";
+"Sélection multiple" = "Selección múltiple";
+"Tout désélectionner" = "Desmarcar todo";
+"Tout sélectionner" = "Seleccionar todo";
+"Les aperçus iCloud peuvent nécessiter une connexion Internet." = "Las vistas previas de iCloud pueden necesitar conexión a Internet.";

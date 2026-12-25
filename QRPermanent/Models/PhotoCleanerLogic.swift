@@ -1,6 +1,6 @@
 import Foundation
 
-enum CleanerCategory: String, CaseIterable, Identifiable {
+enum CleanerCategory: String, CaseIterable, Identifiable, Codable, Sendable {
     case screenshots, duplicates, similar, videos, gallery
     var id: String { rawValue }
     var title: String {
@@ -23,12 +23,12 @@ enum CleanerCategory: String, CaseIterable, Identifiable {
     }
 }
 
-struct CleanerReference: Equatable, Hashable {
+struct CleanerReference: Equatable, Hashable, Codable, Sendable {
     let id: String
     let modified: Date?
 }
 
-struct CleanerEntry: Equatable, Identifiable {
+struct CleanerEntry: Equatable, Identifiable, Codable, Sendable {
     let id: String
     let category: CleanerCategory
     let bytes: Int64?
@@ -37,7 +37,7 @@ struct CleanerEntry: Equatable, Identifiable {
     let keeper: CleanerReference?
 }
 
-struct CleanerFingerprint {
+struct CleanerFingerprint: Codable, Sendable {
     let id: String
     let digest: String
     let bytes: Int64
@@ -99,7 +99,7 @@ extension CleanerLogic {
             // own confirmed visual match with an anchor, not a transitive chain.
             if photo.favorite { anchors.append(candidate); continue }
             let possible = anchors.compactMap { anchor -> (CleanerVisualCandidate, Int)? in
-                guard photo.digest != anchor.photo.digest,
+                guard (photo.digest.isEmpty || anchor.photo.digest.isEmpty || photo.digest != anchor.photo.digest),
                       abs(log(candidate.aspect / anchor.aspect)) <= 0.33 else { return nil }
                 let bits = (candidate.hash ^ anchor.hash).nonzeroBitCount
                 let nearby = photo.created.flatMap { date in anchor.photo.created.map { abs(date.timeIntervalSince($0)) <= 600 } } ?? false
@@ -117,7 +117,7 @@ extension CleanerLogic {
                 if best == nil || score < best!.1 { best = (anchor, score) }
             }
             if let (anchor, _) = best {
-                result.append(CleanerEntry(id: photo.id, category: .similar, bytes: photo.bytes,
+                result.append(CleanerEntry(id: photo.id, category: .similar, bytes: photo.bytes > 0 ? photo.bytes : nil,
                     created: photo.created, modified: photo.modified,
                     keeper: CleanerReference(id: anchor.photo.id, modified: anchor.photo.modified)))
             } else { anchors.append(candidate) }
@@ -307,58 +307,106 @@ enum CleanerSwipePolicy {
 // Suggestions take precedence over generic entries so keeper constraints survive
 // crossing into the full library. Keepers and favorites are viewable but protected.
 struct CleanerSession {
-    private let candidates: [CleanerEntry]
-    private let gallery: [CleanerEntry]
+    private struct Change {
+        let id: String
+        let previous: CleanerDeck.Decision?
+    }
+    private struct Batch {
+        let scope: CleanerCategory
+        let changes: [Change]
+    }
+    private let scopes: [CleanerCategory: [CleanerEntry]]
     private let protectedIDs: Set<String>
     private let canonical: [String: CleanerEntry]
+    private let orderedIDs: [String]
     private var decisions: [String: CleanerDeck.Decision] = [:]
-    private var history: [(CleanerCategory, String)] = []
+    private var history: [Batch] = []
     private(set) var scope: CleanerCategory
     private(set) var index = 0
 
     init(candidates: [CleanerEntry], gallery: [CleanerEntry], protectedIDs: Set<String>, scope: CleanerCategory) {
-        self.candidates = candidates
-        let canonical = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let canonical = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
+            first.keeper != nil ? first : (second.keeper != nil ? second : first)
+        })
         var seen = Set<String>()
         let resolvedGallery = gallery.filter { seen.insert($0.id).inserted }.map { canonical[$0.id] ?? $0 }
-        self.gallery = resolvedGallery
+        var groups = Dictionary(grouping: candidates, by: \.category)
+        groups[.gallery] = resolvedGallery
+        self.scopes = groups
         self.protectedIDs = protectedIDs.union(candidates.compactMap { $0.keeper?.id })
-        self.canonical = Dictionary((candidates + resolvedGallery).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.canonical = canonical.merging(Dictionary(resolvedGallery.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })) { first, _ in first }
+        seen.removeAll()
+        self.orderedIDs = (candidates + resolvedGallery).map(\.id).filter { seen.insert($0).inserted }
         self.scope = scope
         refreshIndex()
     }
 
-    var items: [CleanerEntry] { scope == .gallery ? gallery : candidates.filter { $0.category == scope } }
+    var items: [CleanerEntry] { scopes[scope] ?? [] }
     var current: CleanerEntry? { items.indices.contains(index) ? items[index] : nil }
     var next: CleanerEntry? { items.dropFirst(min(index + 1, items.count)).first { decisions[$0.id] == nil } }
-    var selected: [CleanerEntry] { history.compactMap { entry in
-        decisions[entry.1] == .mark ? canonical[entry.1] : nil
-    } }
+    var selected: [CleanerEntry] { orderedIDs.compactMap { decisions[$0] == .mark ? canonical[$0] : nil } }
     private mutating func refreshIndex() {
         let scoped = items
         index = scoped.firstIndex { decisions[$0.id] == nil } ?? scoped.count
     }
     var keptCount: Int { items.filter { decisions[$0.id] == .keep }.count }
     var canUndo: Bool { !history.isEmpty }
-    var canMarkCurrent: Bool { current.map { !protectedIDs.contains($0.id) } ?? false }
+    var canMarkCurrent: Bool { current.map { canMark($0.id) } ?? false }
+    func canMark(_ id: String) -> Bool { canonical[id] != nil && !protectedIDs.contains(id) }
+    func isMarked(_ id: String) -> Bool { decisions[id] == .mark }
+    var allEligibleMarked: Bool {
+        let eligible = items.filter { canMark($0.id) }
+        return !eligible.isEmpty && eligible.allSatisfy { isMarked($0.id) }
+    }
+    var hasEligible: Bool { items.contains { canMark($0.id) } }
 
     mutating func switchScope(_ scope: CleanerCategory) { self.scope = scope; refreshIndex() }
 
     @discardableResult
-    mutating func choose(_ decision: CleanerDeck.Decision) -> Bool {
-        guard let item = current, decision != .mark || canMarkCurrent else { return false }
-        decisions[item.id] = decision
-        history.append((scope, item.id))
-        let scoped = items
-        repeat { index += 1 } while index < scoped.count && decisions[scoped[index].id] != nil
+    private mutating func apply(_ decision: CleanerDeck.Decision, to ids: [String]) -> Bool {
+        var changed: [Change] = []
+        var seen = Set<String>()
+        for id in ids where seen.insert(id).inserted {
+            guard canonical[id] != nil, decision != .mark || canMark(id),
+                  decisions[id] != decision else { continue }
+            changed.append(Change(id: id, previous: decisions[id]))
+            decisions[id] = decision
+        }
+        guard !changed.isEmpty else { return false }
+        history.append(Batch(scope: scope, changes: changed))
+        refreshIndex()
         return true
+    }
+
+    @discardableResult
+    mutating func choose(_ decision: CleanerDeck.Decision) -> Bool {
+        guard let item = current else { return false }
+        return apply(decision, to: [item.id])
+    }
+
+    @discardableResult
+    mutating func toggle(_ id: String) -> Bool {
+        guard items.contains(where: { $0.id == id }), canMark(id) else { return false }
+        return apply(isMarked(id) ? .keep : .mark, to: [id])
+    }
+
+    @discardableResult
+    mutating func markAllInScope() -> Bool {
+        let ids = items.map(\.id).filter { canMark($0) }
+        return apply(.mark, to: ids)
+    }
+
+    @discardableResult
+    mutating func clearMarksInScope() -> Bool {
+        let ids = items.map(\.id).filter { isMarked($0) }
+        return apply(.keep, to: ids)
     }
 
     @discardableResult
     mutating func undo() -> Bool {
         guard let last = history.popLast() else { return false }
-        scope = last.0
-        decisions.removeValue(forKey: last.1)
+        scope = last.scope
+        for change in last.changes { decisions[change.id] = change.previous }
         refreshIndex()
         return true
     }

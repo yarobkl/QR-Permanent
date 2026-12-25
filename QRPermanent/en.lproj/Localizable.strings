@@ -366,8 +366,8 @@
 "Captures d’écran" = "Screenshots";
 "Doublons exacts" = "Exact duplicates";
 "Vidéos lourdes" = "Large videos";
-"Analyse en cours…" = "Analyzing…";
-"Annuler l’analyse" = "Cancel analysis";
+"Scan en cours…" = "Scanning…";
+"Annuler le scan" = "Cancel scan";
 "Accès Photos nécessaire" = "Photos access needed";
 "Vous pouvez autoriser seulement certaines photos." = "You can allow access to selected photos only.";
 "Ouvrir les réglages" = "Open Settings";
@@ -378,11 +378,11 @@
 "Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Favorites are kept. One copy of each exact duplicate is protected.";
 "Aucun élément à trier" = "Nothing to sort";
 "Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "Some iCloud, edited or unavailable files could not be compared.";
-"Analyser à nouveau" = "Scan again";
+"Scanner à nouveau" = "Scan again";
 "Faites de la place" = "Make room";
 "Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Find screenshots, exact duplicates and large videos.";
-"Analyser mes photos" = "Analyze my photos";
-"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Analysis on your iPhone. Nothing is deleted without confirmation.";
+"Scanner mes photos" = "Scan my photos";
+"Scan sur votre iPhone. Aucune suppression sans votre confirmation." = "Scan on your iPhone. Nothing is deleted without confirmation.";
 "Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Selection deleted. Photos may keep it in Recently Deleted.";
 "Photo de test" = "Test photo";
 "Aperçu indisponible" = "Preview unavailable";
@@ -391,7 +391,7 @@
 "Abandonner la sélection ?" = "Discard selection?";
 "Abandonner" = "Discard";
 "Suppression non effectuée" = "Deletion not completed";
-"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "Your selection stays intact. Check Photos access or scan again if the library changed.";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez le scan si la photothèque a changé." = "Your selection is kept. Check Photos access or scan again if the photo library has changed.";
 "À supprimer : %lld" = "To delete: %lld";
 "Taille inconnue" = "Unknown size";
 "Une copie identique sera conservée" = "One identical copy will be kept";
@@ -407,7 +407,7 @@
 "Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils." = "If iCloud Photos is enabled, deletion may also affect your other devices.";
 "Les éléments restent généralement 30 jours dans Supprimées récemment." = "Items usually stay in Recently Deleted for 30 days.";
 "Confirmer dans Photos" = "Confirm in Photos";
-"%lld élément(s) analysé(s)" = "%lld item(s) analyzed";
+"%lld élément(s) scanné(s)" = "%lld item(s) scanned";
 
 /* Local visual similarity */
 "Photos similaires" = "Similar photos";
@@ -445,3 +445,29 @@
 "Photo protégée" = "Protected photo";
 "Terminé" = "Done";
 "%lld élément(s) supprimé(s)" = "%lld item(s) deleted";
+"Vous pouvez quitter l’app et reprendre le scan." = "You can leave the app and resume scanning.";
+"Accès aux photos" = "Photo access";
+"Pour un QR Code contenant un lien, la destination doit rester disponible." = "For a QR code containing a link, its destination must remain available.";
+"Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple." = "Your QR codes are saved on your iPhone. iCloud syncing depends on your Apple Account settings.";
+"Politique de confidentialité" = "Privacy policy";
+"Compte iCloud" = "iCloud account";
+"Compte disponible" = "Account available";
+"Aucun compte iCloud" = "No iCloud account";
+"Accès iCloud restreint" = "iCloud access restricted";
+"État iCloud non vérifiable" = "iCloud status unavailable";
+"La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS." = "An available account does not guarantee syncing. Your QR codes remain saved locally. iOS manages iCloud settings.";
+"Dans les réglages de l’iPhone, ouvrez votre compte Apple puis iCloud pour gérer la synchronisation." = "In iPhone Settings, open your Apple Account, then iCloud, to manage syncing.";
+"Accès complet" = "Full access";
+"Accès refusé" = "Access denied";
+"Accès non demandé" = "Access not requested";
+"Écrire au support" = "Email support";
+"Adresse copiée" = "Address copied";
+"Site Yaro Consulting" = "Yaro Consulting website";
+"Impossible d’ouvrir ce lien." = "Unable to open this link.";
+"Chargement de l’aperçu…" = "Loading preview…";
+"Non vérifié" = "Not verified";
+"Tri par glissement" = "Swipe sorting";
+"Sélection multiple" = "Select multiple";
+"Tout désélectionner" = "Deselect all";
+"Tout sélectionner" = "Select all";
+"Les aperçus iCloud peuvent nécessiter une connexion Internet." = "iCloud previews may require an internet connection.";

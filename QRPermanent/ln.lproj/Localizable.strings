@@ -355,8 +355,8 @@
 "Captures d’écran" = "Bilili ya écran";
 "Doublons exacts" = "Bilili ya ndenge moko mpenza";
 "Vidéos lourdes" = "Bavideo ya kilo";
-"Analyse en cours…" = "Kotalela ezali kosalema…";
-"Annuler l’analyse" = "Kolongola botali";
+"Scan en cours…" = "Scanner ezali kosalema…";
+"Annuler le scan" = "Tika scanner";
 "Accès Photos nécessaire" = "Ndinga ya kokɔta na Bilili esengeli";
 "Vous pouvez autoriser seulement certaines photos." = "Okoki kondima kaka bilili oponi.";
 "Ouvrir les réglages" = "Fungola bobongisi";
@@ -367,11 +367,11 @@
 "Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "Bilili ya motema ebatelami. Kopi moko ya bilili ndenge moko ekobatelama.";
 "Aucun élément à trier" = "Eloko ya kopona ezali te";
 "Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "Bafichiers mosusu ya iCloud, ebongwani to ezangi, ekokaki kokokanisama te.";
-"Analyser à nouveau" = "Talela lisusu";
+"Scanner à nouveau" = "Scanner lisusu";
 "Faites de la place" = "Pesa esika";
 "Retrouvez vos captures, doublons exacts et vidéos lourdes." = "Luka bilili ya écran, bilili ndenge moko mpe bavideo ya kilo.";
-"Analyser mes photos" = "Talela bilili na ngai";
-"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "Botali na iPhone na yo. Eloko elongwami te soki ondimi te.";
+"Scanner mes photos" = "Scanner bilili na ngai";
+"Scan sur votre iPhone. Aucune suppression sans votre confirmation." = "Scanner na iPhone na yo. Eloko elongwami te soki ondimi te.";
 "Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "Biloko oponi elongolami. Photos ekoki kobatela yango na biloko elongolami kala mingi te.";
 "Photo de test" = "Elili ya komeka";
 "Aperçu indisponible" = "Elili ya kotala ezali te";
@@ -380,7 +380,7 @@
 "Abandonner la sélection ?" = "Kotika oyo oponi?";
 "Abandonner" = "Tika";
 "Suppression non effectuée" = "Kolongola esalemi te";
-"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "Oyo oponi ebatelami. Tala ndinga ya Bilili to talela lisusu soki bilili ebongwani.";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez le scan si la photothèque a changé." = "Biloko oyo oponi ebatelami. Talela nzela ya kokɔta na bafoto to scanner lisusu soki bibliotɛkɛ ebongwani.";
 "À supprimer : %lld" = "Ya kolongola: %lld";
 "Taille inconnue" = "Kilo eyebani te";
 "Une copie identique sera conservée" = "Kopi moko ndenge moko ekobatelama";
@@ -407,7 +407,7 @@
 "Choisir un fichier PDF" = "Pona fichier PDF";
 "Options de compression" = "Boponi ya kokitisa kilo";
 "Replier les outils" = "Kobomba bisaleli";
-"%lld élément(s) analysé(s)" = "Biloko %lld etalelami";
+"%lld élément(s) scanné(s)" = "Biloko %lld eskanami";
 
 /* Local visual similarity */
 "Photos similaires" = "Bafoto oyo ekokani";
@@ -445,3 +445,29 @@
 "Photo protégée" = "Elili ebatelami";
 "Terminé" = "Esili";
 "%lld élément(s) supprimé(s)" = "Biloko %lld elongolami";
+"Vous pouvez quitter l’app et reprendre le scan." = "Okoki kobima na app mpe kozongela scanner.";
+"Accès aux photos" = "Nzela ya kokɔta na bafoto";
+"Pour un QR Code contenant un lien, la destination doit rester disponible." = "Soki code QR ezali na lien, esika oyo lien ememi esengeli kotikala ya polele.";
+"Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple." = "Ba code QR na yo ebatelami na iPhone. Kosangisa na iCloud etali bobongisi ya compte Apple na yo.";
+"Politique de confidentialité" = "Mibeko ya kobatela makambo ya moto";
+"Compte iCloud" = "Compte iCloud na yo";
+"Compte disponible" = "Compte ezali";
+"Aucun compte iCloud" = "Compte iCloud ezali te";
+"Accès iCloud restreint" = "Nzela ya kokɔta na iCloud ezali na ndelo";
+"État iCloud non vérifiable" = "Tokoki te kotala ezalela ya iCloud";
+"La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS." = "Soki compte ezali, elakisi te ete kosangisa esilaki. Ba code QR etikali na telefone. iOS nde ebongisaka iCloud.";
+"Dans les réglages de l’iPhone, ouvrez votre compte Apple puis iCloud pour gérer la synchronisation." = "Na bobongisi ya iPhone, fungolá compte Apple na yo, na nsima iCloud, mpo na kobongisa kosangisa.";
+"Accès complet" = "Nzela nyonso efungwami";
+"Accès refusé" = "Nzela eboyami";
+"Accès non demandé" = "Nzela esengami naino te";
+"Écrire au support" = "Komela bato ya lisungi";
+"Adresse copiée" = "Adresse ekopiami";
+"Site Yaro Consulting" = "Site ya Yaro Consulting";
+"Impossible d’ouvrir ce lien." = "Tokoki te kofungola lien oyo.";
+"Chargement de l’aperçu…" = "Kolakisa elili…";
+"Non vérifié" = "Endimisami te";
+"Tri par glissement" = "Kopona na kobalusa";
+"Sélection multiple" = "Kopona ebele";
+"Tout désélectionner" = "Longola boponi nyonso";
+"Tout sélectionner" = "Pona nyonso";
+"Les aperçus iCloud peuvent nécessiter une connexion Internet." = "Bilili ya iCloud ekoki kosenga Internet.";

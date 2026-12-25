@@ -36,13 +36,46 @@ private final class CleanerImageResult: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<UIImage?, Never>?
     init(_ continuation: CheckedContinuation<UIImage?, Never>) { self.continuation = continuation }
-    func complete(_ image: UIImage?) {
+    @discardableResult
+    func complete(_ image: UIImage?) -> Bool {
         lock.lock()
         let pending = continuation
         continuation = nil
         lock.unlock()
         pending?.resume(returning: image)
+        return pending != nil
     }
+}
+
+// Local scan checkpoints never contain image data. A library signature makes
+// partial or completed results reusable only for the same authorized snapshot.
+private struct CleanerScanCheckpoint: Codable {
+    static let schemaVersion = 2
+    var version = 2
+    let signature: String
+    var nextIndex = 0
+    var entries: [CleanerEntry] = []
+    var fingerprints: [CleanerFingerprint] = []
+    var gallery: [CleanerEntry] = []
+    var protectedIDs = Set<String>()
+    var skipped = 0
+    var completedEntries: [CleanerEntry]? = nil
+    var visualLimited = false
+    var visualSkipped = 0
+}
+
+private struct CleanerScanDelta: Sendable {
+    let index: Int
+    var entry: CleanerEntry? = nil
+    var fingerprint: CleanerFingerprint? = nil
+    var gallery: CleanerEntry? = nil
+    var protectedID: String? = nil
+    var skipped = false
+}
+
+private struct CleanerVisualDelta: @unchecked Sendable {
+    let candidate: CleanerVisualCandidate
+    let observation: VNFeaturePrintObservation
 }
 
 @MainActor
@@ -51,7 +84,68 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var gallery: [CleanerEntry] = []
     @Published var protectedIDs = Set<String>()
     @Published var access: CleanerAccess = .notRequested
+    static let shared = PhotoCleanerModel()
     @Published var scanning = false
+    @Published var visualChecked = 0
+    @Published var visualTotal = 0
+    private var checkpoint: CleanerScanCheckpoint?
+    private var lastCheckpointWrite = Date.distantPast
+    private static let checkpointDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("QRPhotoScan", isDirectory: true)
+    private static let checkpointURL = checkpointDirectory.appendingPathComponent("scan-v1.json")
+
+    private func persistCheckpoint(force: Bool = false) {
+        guard !demo, let checkpoint,
+              force || Date().timeIntervalSince(lastCheckpointWrite) >= 12 else { return }
+        do {
+            var folder = Self.checkpointDirectory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
+            let data = try JSONEncoder().encode(checkpoint)
+            try data.write(to: Self.checkpointURL, options: [.atomic, .completeFileProtection])
+            lastCheckpointWrite = Date()
+        } catch { /* iOS may lock protected data; the previous checkpoint remains valid. */ }
+    }
+
+    private func discardCheckpoint() {
+        checkpoint = nil
+        lastCheckpointWrite = .distantPast
+        try? FileManager.default.removeItem(at: Self.checkpointURL)
+    }
+
+    func resumeIfAvailable() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-qa-fresh") && !scanning && !hasResult {
+            discardCheckpoint(); return
+        }
+        #endif
+        guard !demo, !scanning, !hasResult,
+              FileManager.default.fileExists(atPath: Self.checkpointURL.path) else { return }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else { discardCheckpoint(); return }
+        start(resume: true)
+    }
+
+    func enteredBackground() { persistCheckpoint(force: true) }
+
+    func becameActive() {
+        guard !demo else { return }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status != .authorized && status != .limited && !awaitingPermission {
+            if scanning { stop() }
+            if hasResult { entries = []; gallery = []; protectedIDs = []; hasResult = false }
+            discardCheckpoint()
+        }
+        if hasResult && ((access == .limited && status == .authorized) ||
+                         (access == .granted && status == .limited)) {
+            entries = []; gallery = []; protectedIDs = []; hasResult = false
+            discardCheckpoint()
+        }
+        // Never restart a live task or replace a completed result just because
+        // the scene became active again.
+    }
     @Published var awaitingPermission = false
     @Published var permissionDelayed = false
     @Published var checked = 0
@@ -63,6 +157,7 @@ private final class PhotoCleanerModel: ObservableObject {
     @Published var visualSkipped = 0
     #if DEBUG && targetEnvironment(simulator)
     @Published var realPhotoQAEvidence: String?
+    @Published var realResumeEvidence: String?
     #endif
     private var task: Task<Void, Never>?
 
@@ -75,14 +170,24 @@ private final class PhotoCleanerModel: ObservableObject {
         #endif
     }
 
-    func start() {
+    func start(resume: Bool = false) {
         guard !scanning else { return }
+        if !resume { discardCheckpoint() }
+        visualChecked = 0; visualTotal = 0
         scanning = true; permissionDelayed = false; checked = 0; total = 0; skipped = 0; hasResult = false; entries = []; gallery = []; protectedIDs = []; comparing = false; visualLimited = false; visualSkipped = 0
         task = Task { [weak self] in
             guard let self else { return }
             defer { self.scanning = false; self.awaitingPermission = false; self.comparing = false; self.task = nil }
             #if DEBUG && targetEnvironment(simulator)
             if self.demo {
+                if ProcessInfo.processInfo.arguments.contains("--cleaner-fixture-slow") {
+                    self.total = 120
+                    for i in 1...120 {
+                        guard !Task.isCancelled else { return }
+                        self.checked = i
+                        try? await Task.sleep(for: .milliseconds(150))
+                    }
+                }
                 self.runFixture()
                 return
             }
@@ -110,61 +215,173 @@ private final class PhotoCleanerModel: ObservableObject {
             guard !Task.isCancelled else { return }
             guard permission == .authorized || permission == .limited else { self.access = .denied; return }
             self.access = permission == .limited ? .limited : .granted
-            let result = PHAsset.fetchAssets(with: nil)
-            self.total = result.count
-            var found: [CleanerEntry] = [], fingerprints: [CleanerFingerprint] = []
-            var gallery: [CleanerEntry] = [], protectedIDs = Set<String>()
-            for index in 0..<result.count {
+            let fetched = PHAsset.fetchAssets(with: nil)
+            var result: [PHAsset] = []
+            result.reserveCapacity(fetched.count)
+            for index in 0..<fetched.count {
                 guard !Task.isCancelled else { return }
-                let asset = result.object(at: index)
-                if !asset.isHidden {
-                    if asset.mediaType == .image {
-                        // Gallery includes all visible authorized images, even non-candidates.
-                        gallery.append(Self.entry(asset, .gallery, bytes: nil))
-                        if asset.isFavorite { protectedIDs.insert(asset.localIdentifier) }
-                    }
-                    if asset.mediaType == .image && asset.mediaSubtypes.contains(.photoScreenshot) {
-                        if !asset.isFavorite {
-                            let resource = PHAssetResource.assetResources(for: asset).first { $0.type == .photo }
-                            let digest: (String, Int64)?
-                            if let resource { digest = await Self.digest(resource) } else { digest = nil }
-                            found.append(Self.entry(asset, .screenshots, bytes: digest?.1))
-                            if digest == nil { self.skipped += 1 }
-                        }
-                    } else if asset.mediaType == .image && !asset.mediaSubtypes.contains(.photoLive) {
-                        // Only unedited, single-resource photos qualify for exact comparison.
-                        let resources = PHAssetResource.assetResources(for: asset)
-                        if resources.count == 1, let resource = resources.first, resource.type == .photo,
-                           let (hash, bytes) = await Self.digest(resource) {
-                            fingerprints.append(CleanerFingerprint(id: asset.localIdentifier, digest: hash, bytes: bytes,
-                                created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite))
-                        } else { self.skipped += 1 }
-                    } else if asset.mediaType == .video && !asset.isFavorite {
-                        if let bytes = await Self.videoBytes(asset) {
-                            if bytes >= CleanerLogic.largeVideoBytes {
-                                found.append(Self.entry(asset, .videos, bytes: bytes))
-                            }
-                        } else { self.skipped += 1 }
-                    }
+                result.append(fetched.object(at: index))
+                if index % 128 == 0 { await Task.yield() }
+            }
+            // Stable ordering across process launches, even for photos with the
+            // same creation date.
+            result.sort { $0.localIdentifier < $1.localIdentifier }
+            self.total = result.count
+
+            // Validate the ordered snapshot before reusing local work. No
+            // inaccessible or modified photo may inherit an old fingerprint.
+            let signature = await Self.snapshotSignature(result, permission: permission)
+            guard !Task.isCancelled else { return }
+            if resume, let data = try? Data(contentsOf: Self.checkpointURL),
+               let saved = try? JSONDecoder().decode(CleanerScanCheckpoint.self, from: data),
+               saved.version == CleanerScanCheckpoint.schemaVersion, saved.signature == signature,
+               (0...result.count).contains(saved.nextIndex) {
+                self.checkpoint = saved
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--cleaner-real-slow") {
+                    self.realResumeEvidence = "resumed:\(saved.nextIndex)"
                 }
-                self.checked = index + 1
-                // Allow updates and cancellation even for an all-metadata pass.
-                if index % 20 == 0 { await Task.yield() }
+                #endif
+            } else {
+                self.discardCheckpoint()
+                self.checkpoint = CleanerScanCheckpoint(signature: signature)
+            }
+            guard var scan = self.checkpoint else { return }
+            self.checked = scan.nextIndex
+            self.skipped = scan.skipped
+            if let finished = scan.completedEntries, scan.nextIndex == result.count {
+                self.entries = finished; self.gallery = scan.gallery
+                self.protectedIDs = scan.protectedIDs
+                self.visualLimited = scan.visualLimited; self.visualSkipped = scan.visualSkipped
+                self.hasResult = true
+                return
+            }
+            // Small, bounded batches overlap local PhotoKit requests rather than
+            // waiting on every file sequentially. Results are applied in order
+            // and published once per batch to avoid thousands of SwiftUI redraws.
+            var lastProgressUpdate = Date.distantPast
+            while scan.nextIndex < result.count {
+                guard !Task.isCancelled else { return }
+                guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
+                    self.discardCheckpoint(); self.access = .notRequested; return
+                }
+                let upper = min(scan.nextIndex + 4, result.count)
+                let batch = (scan.nextIndex..<upper).map { ($0, result[$0]) }
+                let deltas = await withTaskGroup(of: CleanerScanDelta.self, returning: [CleanerScanDelta].self) { group in
+                    for (index, asset) in batch {
+                        group.addTask { await Self.scanAsset(asset, index: index) }
+                    }
+                    var values: [CleanerScanDelta] = []
+                    for await delta in group { values.append(delta) }
+                    return values.sorted { $0.index < $1.index }
+                }
+                guard !Task.isCancelled else { return }
+                for delta in deltas {
+                    if let item = delta.entry { scan.entries.append(item) }
+                    if let item = delta.fingerprint { scan.fingerprints.append(item) }
+                    if let item = delta.gallery { scan.gallery.append(item) }
+                    if let id = delta.protectedID { scan.protectedIDs.insert(id) }
+                    if delta.skipped { scan.skipped += 1 }
+                }
+                scan.nextIndex = upper
+                self.checkpoint = scan
+                if upper == result.count || Date().timeIntervalSince(lastProgressUpdate) >= 0.12 {
+                    self.checked = upper; self.skipped = scan.skipped
+                    lastProgressUpdate = Date()
+                }
+                self.persistCheckpoint()
+                #if DEBUG && targetEnvironment(simulator)
+                if upper < result.count && ProcessInfo.processInfo.arguments.contains("--cleaner-real-slow") {
+                    try? await Task.sleep(for: .seconds(25))
+                }
+                #endif
+                await Task.yield()
             }
             guard !Task.isCancelled else { return }
-            let exact = CleanerLogic.duplicates(fingerprints)
+            self.checked = result.count; self.skipped = scan.skipped
+            self.persistCheckpoint(force: true)
+            let exact = CleanerLogic.duplicates(scan.fingerprints)
             self.comparing = true
-            let similar = await self.visualSuggestions(fingerprints, exact: exact)
+            let similar = await self.visualSuggestions(scan.fingerprints, exact: exact)
             guard !Task.isCancelled else { return }
-            self.entries = found + exact + similar
-            let bytes = Dictionary(fingerprints.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
-            self.gallery = gallery.map { item in
-                CleanerEntry(id: item.id, category: .gallery, bytes: bytes[item.id], created: item.created,
+            guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
+                self.discardCheckpoint(); self.access = .notRequested; return
+            }
+            let finished = scan.entries + exact + similar
+            let bytes = Dictionary(scan.fingerprints.filter { $0.bytes > 0 }.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
+            let known = Dictionary(scan.entries.compactMap { item in item.bytes.map { (item.id, $0) } },
+                                   uniquingKeysWith: { first, _ in first })
+            scan.gallery = scan.gallery.map { item in
+                CleanerEntry(id: item.id, category: .gallery, bytes: bytes[item.id] ?? known[item.id], created: item.created,
                     modified: item.modified, keeper: nil)
             }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
-            self.protectedIDs = protectedIDs.union(self.entries.compactMap { $0.keeper?.id })
+            scan.protectedIDs.formUnion(finished.compactMap { $0.keeper?.id })
+            scan.completedEntries = finished
+            scan.visualLimited = self.visualLimited; scan.visualSkipped = self.visualSkipped
+            // Completed checkpoints need no resource hashes or duplicate draft.
+            scan.fingerprints = []; scan.entries = []
+            self.checkpoint = scan
+            self.entries = finished; self.gallery = scan.gallery; self.protectedIDs = scan.protectedIDs
             self.hasResult = true
+            self.persistCheckpoint(force: true)
         }
+    }
+
+    private static func snapshotSignature(_ result: [PHAsset], permission: PHAuthorizationStatus) async -> String {
+        var hash = SHA256()
+        hash.update(data: Data("\(permission.rawValue):\(result.count)".utf8))
+        for index in 0..<result.count {
+            guard !Task.isCancelled else { return "" }
+            let a = result[index]
+            let data = "\(a.localIdentifier)|\(a.modificationDate?.timeIntervalSince1970 ?? -1)|\(a.isFavorite)|\(a.isHidden)|\(a.mediaType.rawValue)|\(a.mediaSubtypes.rawValue)|\(a.pixelWidth)x\(a.pixelHeight)\n"
+            hash.update(data: Data(data.utf8))
+            if index % 128 == 0 { await Task.yield() }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func scanAsset(_ asset: PHAsset, index: Int) async -> CleanerScanDelta {
+        var delta = CleanerScanDelta(index: index)
+        guard !Task.isCancelled, !asset.isHidden else { return delta }
+        if asset.mediaType == .image {
+            delta.gallery = entry(asset, .gallery, bytes: nil)
+            if asset.isFavorite { delta.protectedID = asset.localIdentifier }
+        }
+        if asset.mediaType == .image && asset.mediaSubtypes.contains(.photoScreenshot) {
+            let resources = PHAssetResource.assetResources(for: asset)
+            let value: (String, Int64)?
+            if let resource = resources.first(where: { $0.type == .photo }) {
+                value = await digest(resource)
+            } else { value = nil }
+            if !asset.isFavorite { delta.entry = entry(asset, .screenshots, bytes: value?.1) }
+            // Screenshots participate in duplicate/visual comparison too. Only
+            // complete, single-resource originals are eligible for exact matches.
+            let exact = resources.count == 1 && resources.first?.type == .photo
+            delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier,
+                digest: exact ? (value?.0 ?? "") : "", bytes: value?.1 ?? 0,
+                created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite)
+            delta.skipped = value == nil || !exact
+        } else if asset.mediaType == .image && !asset.mediaSubtypes.contains(.photoLive) {
+            let resources = PHAssetResource.assetResources(for: asset)
+            if resources.count == 1, let resource = resources.first, resource.type == .photo,
+               let (hash, bytes) = await digest(resource) {
+                delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier, digest: hash, bytes: bytes,
+                    created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite)
+            } else {
+                delta.skipped = true
+                // iCloud-optimized and edited photos may still have thumbnails.
+                // No digest and no byte size: never classify them as exact copies.
+                delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier, digest: "", bytes: 0,
+                    created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite)
+            }
+        } else if asset.mediaType == .video && !asset.isFavorite {
+            if let bytes = await videoBytes(asset) {
+                if bytes >= CleanerLogic.largeVideoBytes {
+                    delta.entry = entry(asset, .videos, bytes: bytes)
+                }
+            } else { delta.skipped = true }
+        }
+        return delta
     }
 
     private func visualSuggestions(_ photos: [CleanerFingerprint], exact: [CleanerEntry]) async -> [CleanerEntry] {
@@ -177,39 +394,34 @@ private final class PhotoCleanerModel: ObservableObject {
         let bounded = Array(eligible.prefix(CleanerLogic.visualLimit))
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: bounded.map(\.id), options: nil)
         let metadata = Dictionary(uniqueKeysWithValues: bounded.map { ($0.id, $0) })
+        visualTotal = assets.count; visualChecked = 0
         var candidates: [CleanerVisualCandidate] = []
         var observations: [String: VNFeaturePrintObservation] = [:]
-        for index in 0..<assets.count {
+        var offset = 0
+        while offset < assets.count {
             guard !Task.isCancelled else { return [] }
-            let asset = assets.object(at: index)
-            guard let photo = metadata[asset.localIdentifier],
-                  photo.modified == asset.modificationDate, !asset.isHidden,
-                  let image = await Self.localThumbnail(asset), let cg = image.cgImage else {
-                visualSkipped += 1; continue
+            let upper = min(offset + 4, assets.count)
+            let batch = (offset..<upper).map { assets.object(at: $0) }
+            let results = await withTaskGroup(of: CleanerVisualDelta?.self, returning: [CleanerVisualDelta].self) { group in
+                for asset in batch {
+                    guard let photo = metadata[asset.localIdentifier],
+                          photo.modified == asset.modificationDate, !asset.isHidden else { continue }
+                    group.addTask { await Self.makeVisualCandidate(asset, photo: photo) }
+                }
+                var found: [CleanerVisualDelta] = []
+                for await delta in group {
+                    if let delta { found.append(delta) }
+                }
+                return found
             }
-            let orientation: CGImagePropertyOrientation
-            switch image.imageOrientation {
-            case .up: orientation = .up
-            case .down: orientation = .down
-            case .left: orientation = .left
-            case .right: orientation = .right
-            case .upMirrored: orientation = .upMirrored
-            case .downMirrored: orientation = .downMirrored
-            case .leftMirrored: orientation = .leftMirrored
-            case .rightMirrored: orientation = .rightMirrored
-            @unknown default: orientation = .up
+            guard !Task.isCancelled else { return [] }
+            visualSkipped += batch.count - results.count
+            for result in results {
+                candidates.append(result.candidate)
+                observations[result.candidate.photo.id] = result.observation
             }
-            let match = await Task.detached(priority: .utility) {
-                guard let hash = CleanerVisualMatcher.hash(cg),
-                      let colors = CleanerVisualMatcher.colorGrid(cg),
-                      let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as (UInt64, [UInt8], VNFeaturePrintObservation)? }
-                return (hash, colors, feature)
-            }.value
-            guard let (hash, colors, feature) = match else { visualSkipped += 1; continue }
-            let width = max(1, asset.pixelWidth), height = max(1, asset.pixelHeight)
-            candidates.append(CleanerVisualCandidate(photo: photo, pixels: Int64(width) * Int64(height),
-                aspect: Double(width) / Double(height), hash: hash, colorGrid: colors))
-            observations[photo.id] = feature
+            offset = upper; visualChecked = upper
+            await Task.yield()
         }
         visualSkipped += max(0, bounded.count - assets.count)
         guard !Task.isCancelled else { return [] }
@@ -248,22 +460,48 @@ private final class PhotoCleanerModel: ObservableObject {
         return suggestions
     }
 
+    private static func makeVisualCandidate(_ asset: PHAsset, photo: CleanerFingerprint) async -> CleanerVisualDelta? {
+        guard !Task.isCancelled, let image = await localThumbnail(asset), let cg = image.cgImage else { return nil }
+        let orientation: CGImagePropertyOrientation
+        switch image.imageOrientation {
+        case .up: orientation = .up
+        case .down: orientation = .down
+        case .left: orientation = .left
+        case .right: orientation = .right
+        case .upMirrored: orientation = .upMirrored
+        case .downMirrored: orientation = .downMirrored
+        case .leftMirrored: orientation = .leftMirrored
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: orientation = .up
+        }
+        let width = max(1, asset.pixelWidth), height = max(1, asset.pixelHeight)
+        return await Task.detached(priority: .utility) {
+            guard let hash = CleanerVisualMatcher.hash(cg),
+                  let colors = CleanerVisualMatcher.colorGrid(cg),
+                  let feature = CleanerVisualMatcher.observation(cg, orientation: orientation) else { return nil as CleanerVisualDelta? }
+            return CleanerVisualDelta(candidate: CleanerVisualCandidate(photo: photo, pixels: Int64(width) * Int64(height),
+                aspect: Double(width) / Double(height), hash: hash, colorGrid: colors), observation: feature)
+        }.value
+    }
+
     private static func localThumbnail(_ asset: PHAsset) async -> UIImage? {
         let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .exact
-        options.isNetworkAccessAllowed = false
+        options.deliveryMode = .fastFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
         return await withCheckedContinuation { continuation in
             let once = CleanerImageResult(continuation)
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
-                contentMode: .aspectFit, options: options) { value, info in
-                if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+            let request = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
+                contentMode: .aspectFit, options: options) { value, _ in
                 once.complete(value)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                if once.complete(nil) { PHImageManager.default().cancelImageRequest(request) }
             }
         }
     }
 
-    func stop() { task?.cancel() }
+    func stop() { task?.cancel(); discardCheckpoint() }
 
     private static func entry(_ asset: PHAsset, _ category: CleanerCategory, bytes: Int64?) -> CleanerEntry {
         CleanerEntry(id: asset.localIdentifier, category: category, bytes: bytes, created: asset.creationDate,
@@ -323,6 +561,7 @@ private final class PhotoCleanerModel: ObservableObject {
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(toRemoveFinal as NSArray)
         }
+        discardCheckpoint()
         entries.removeAll { requested.contains($0.id) || $0.keeper.map { requested.contains($0.id) } == true }
         gallery.removeAll { requested.contains($0.id) }
     }
@@ -355,8 +594,11 @@ private final class PhotoCleanerModel: ObservableObject {
     #endif
 }
 
+@MainActor
 struct PhotoCleanerView: View {
-    @StateObject private var model = PhotoCleanerModel()
+    @StateObject private var model = PhotoCleanerModel.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @Environment(\.openURL) private var openURL
     @State private var category: CleanerCategory?
@@ -367,13 +609,48 @@ struct PhotoCleanerView: View {
     var body: some View {
         NavigationStack {
             List {
+                #if DEBUG && targetEnvironment(simulator)
+                if let evidence = model.realResumeEvidence {
+                    Text(verbatim: evidence).font(.system(size: 1)).lineLimit(1)
+                        .accessibilityLabel(Text(verbatim: evidence))
+                        .accessibilityIdentifier("cleaner-resume-evidence")
+                }
+                #endif
                 if model.scanning {
                     Section {
-                        ProgressView(value: Double(model.checked), total: Double(max(1, model.total)))
-                        Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" : (model.comparing ? "Comparaison visuelle…" : "Analyse en cours…"))).font(.headline)
-                        Text("\(model.checked) / \(model.total)").monospacedDigit()
-                        Button(tr("Annuler l’analyse"), role: .cancel) { model.stop() }
-                            .accessibilityIdentifier("cleaner-stop")
+                        VStack(spacing: 16) {
+                            CleanerScanningIllustration(active: scenePhase == .active && !model.awaitingPermission,
+                                reduceMotion: reduceMotion)
+                            Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" :
+                                (model.comparing ? "Comparaison visuelle…" : "Scan en cours…")))
+                                .font(.title3.bold())
+                            let done = model.comparing ? model.visualChecked : model.checked
+                            let total = model.comparing ? model.visualTotal : model.total
+                            if total > 0 {
+                                ProgressView(value: Double(done), total: Double(total))
+                                    .tint(.blue)
+                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: done)
+                                HStack {
+                                    Text("\(done.formatted()) / \(total.formatted())")
+                                        .monospacedDigit().foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("cleaner-scan-progress")
+                                    Spacer()
+                                    Text(Double(done) / Double(total), format: .percent.precision(.fractionLength(0)))
+                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                }.font(.subheadline)
+                            } else {
+                                ProgressView().tint(.blue)
+                            }
+                            if !model.awaitingPermission {
+                                Text(tr("Vous pouvez quitter l’app et reprendre le scan."))
+                                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            }
+                            Button(tr("Annuler le scan"), role: .cancel) { model.stop() }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("cleaner-stop")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
                     }
                 } else if model.access == .denied || model.permissionDelayed {
                     Section {
@@ -388,10 +665,10 @@ struct PhotoCleanerView: View {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(tr("Espace récupérable estimé")).font(.subheadline).foregroundStyle(.secondary)
-                            Text(CleanerLogic.estimatedBytes(model.entries), format: .byteCount(style: .file))
+                            Text(verbatim: cleanerSizeLabel(model.entries, locale: locale))
                                 .font(.largeTitle.bold()).monospacedDigit()
                                 .accessibilityIdentifier("cleaner-total")
-                            Text(AppLanguage.format("%lld élément(s) analysé(s)", locale: locale, Int64(model.checked)))
+                            Text(AppLanguage.format("%lld élément(s) scanné(s)", locale: locale, Int64(model.checked)))
                                 .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("cleaner-checked")
                             #if DEBUG && targetEnvironment(simulator)
                             if let evidence = model.realPhotoQAEvidence {
@@ -400,6 +677,9 @@ struct PhotoCleanerView: View {
                                     .accessibilityIdentifier("cleaner-real-pair-evidence")
                             }
                             #endif
+                            if model.entries.contains(where: { $0.bytes == nil }) {
+                                Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text(tr("Les tailles connues ne garantissent pas la place libérée immédiatement."))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }.padding(.vertical, 7)
@@ -414,7 +694,12 @@ struct PhotoCleanerView: View {
                                 HStack {
                                     Label(tr(group == .gallery && model.access == .limited ? "Photos autorisées" : group.title), systemImage: group.symbol)
                                     Spacer()
-                                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                                    if count == 0 && ((group == .duplicates && model.skipped > 0) ||
+                                                       (group == .similar && model.visualSkipped > 0)) {
+                                        Text(tr("Non vérifié")).font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                                    }
                                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
                             }.disabled(count == 0).foregroundStyle(.primary)
@@ -434,7 +719,7 @@ struct PhotoCleanerView: View {
                     if model.visualSkipped > 0 {
                         Section { Text(tr("Certaines photos n’ont pas pu être comparées visuellement.")).foregroundStyle(.secondary) }
                     }
-                    Section { Button(tr("Analyser à nouveau")) { model.start() }.accessibilityIdentifier("cleaner-rescan") }
+                    Section { Button(tr("Scanner à nouveau")) { model.start() }.accessibilityIdentifier("cleaner-rescan") }
                 } else {
                     Section {
                         VStack(alignment: .leading, spacing: 14) {
@@ -442,16 +727,22 @@ struct PhotoCleanerView: View {
                             Text(tr("Faites de la place")).font(.title2.bold())
                             Text(tr("Retrouvez vos captures, doublons exacts, photos similaires et vidéos lourdes.")).foregroundStyle(.secondary)
                             Button { model.start() } label: {
-                                Text(tr("Analyser mes photos")).font(.headline).frame(maxWidth: .infinity)
+                                Text(tr("Scanner mes photos")).font(.headline).frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("cleaner-scan")
                         }.padding(.vertical, 12)
                     } footer: {
-                        Text(tr("Analyse sur votre iPhone. Aucune suppression sans votre confirmation."))
+                        Text(tr("Scan sur votre iPhone. Aucune suppression sans votre confirmation."))
+                        Text(tr("Les aperçus iCloud peuvent nécessiter une connexion Internet."))
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .navigationTitle(Text(verbatim: tr("Nettoyer")))
+            .task { model.resumeIfAvailable() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { model.enteredBackground() }
+                if phase == .active { model.becameActive(); model.resumeIfAvailable() }
+            }
             .sheet(item: $category) { selected in
                 CleanerReviewView(category: selected, candidates: model.entries, gallery: model.gallery,
                     protectedIDs: model.protectedIDs, limited: model.access == .limited,
@@ -464,14 +755,49 @@ struct PhotoCleanerView: View {
     }
 }
 
+private func cleanerSizeLabel(_ items: [CleanerEntry], locale: Locale) -> String {
+    if !items.isEmpty && items.allSatisfy({ $0.bytes == nil }) {
+        return AppLanguage.text("Taille inconnue", locale: locale)
+    }
+    return CleanerLogic.estimatedBytes(items).formatted(.byteCount(style: .file))
+}
+
+private struct CleanerScanningIllustration: View {
+    let active: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { timeline in
+            let fraction = reduceMotion || !active ? 0.5 :
+                (sin(timeline.date.timeIntervalSinceReferenceDate * .pi / 1.3) + 1) / 2
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color.blue.opacity(0.10))
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .strokeBorder(Color.blue.opacity(0.30), lineWidth: 1)
+                    .frame(width: 86, height: 74)
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 36, weight: .regular))
+                    .foregroundStyle(.blue)
+                Capsule()
+                    .fill(Color.blue)
+                    .frame(width: 72, height: 3)
+                    .offset(y: CGFloat(fraction - 0.5) * 55)
+            }
+            .frame(width: 136, height: 116)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor
 private struct CleanerPreview: View {
     let item: CleanerEntry
     let demo: Bool
     var small = false
     var loaded: ((Bool) -> Void)? = nil
     var slate = false
-    @State private var image: UIImage?
-    @State private var failed = false
+    @StateObject private var loader = CleanerPreviewLoader()
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -481,33 +807,84 @@ private struct CleanerPreview: View {
                     Image(systemName: item.category.symbol).font(.system(size: small ? 20 : 54))
                     if !small { Text(AppLanguage.text("Photo de test", locale: locale)).font(.subheadline) }
                 }.foregroundStyle(slate ? Color.white : Color.blue).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let image {
+            } else if let image = loader.image {
                 Image(uiImage: image).resizable().scaledToFit()
-            } else if failed {
-                Label(AppLanguage.text("Aperçu indisponible", locale: locale), systemImage: "photo.badge.exclamationmark")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else { ProgressView() }
+            } else if loader.failed {
+                VStack(spacing: 8) {
+                    Label(AppLanguage.text("Aperçu indisponible", locale: locale), systemImage: "photo.badge.exclamationmark")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !small {
+                        Button(AppLanguage.text("Réessayer", locale: locale)) { loader.load(item.id, small: small) }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView().tint(.blue)
+                    if !small { Text(AppLanguage.text("Chargement de l’aperçu…", locale: locale)).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(slate ? Color(red: 0.09, green: 0.16, blue: 0.25) : Color(uiColor: .secondarySystemGroupedBackground))
         .task(id: item.id) {
-            image = nil; failed = false; loaded?(false)
+            loaded?(false)
             if demo { loaded?(true); return }
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: nil)
-            guard let asset = assets.firstObject else { failed = true; return }
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.isNetworkAccessAllowed = false
-            let target = small ? CGSize(width: 120, height: 120) : CGSize(width: 900, height: 1200)
-            let result: UIImage? = await withCheckedContinuation { continuation in
-                let once = CleanerImageResult(continuation)
-                PHImageManager.default().requestImage(for: asset, targetSize: target, contentMode: .aspectFit, options: options) { value, info in
-                    if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
-                    once.complete(value)
+            loader.load(item.id, small: small)
+        }
+        .onChange(of: loader.image != nil) { _, value in loaded?(value) }
+        .onDisappear { loader.cancel() }
+    }
+}
+
+// PhotoKit can first deliver the cached/degraded rendition of an optimized
+// iCloud photo and later its sharp rendition. Show the first available image
+// immediately, replace only with a real result, and cancel stale card requests.
+@MainActor
+private final class CleanerPreviewLoader: ObservableObject {
+    @Published private(set) var image: UIImage?
+    @Published private(set) var failed = false
+    private var request: PHImageRequestID?
+    private var generation = UUID()
+    private var timeout: Task<Void, Never>?
+
+    func cancel() {
+        generation = UUID()
+        if let request { PHImageManager.default().cancelImageRequest(request) }
+        request = nil
+        timeout?.cancel(); timeout = nil
+    }
+
+    func load(_ id: String, small: Bool) {
+        cancel()
+        image = nil; failed = false
+        let token = generation
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+              !asset.isHidden else { failed = true; return }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.resizeMode = .fast
+        // Only visible cards/grid cells ask the user's own Photos library for
+        // a rendition. No app server or bulk iCloud-original download.
+        options.isNetworkAccessAllowed = true
+        let target = small ? CGSize(width: 240, height: 240) : CGSize(width: 1200, height: 1600)
+        request = PHImageManager.default().requestImage(for: asset, targetSize: target,
+            contentMode: .aspectFit, options: options) { [weak self] value, info in
+            let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
+            let cancelled = info?[PHImageCancelledKey] as? Bool == true
+            Task { @MainActor in
+                guard let self, self.generation == token, !cancelled else { return }
+                if let value { self.image = value; self.failed = false }
+                if !degraded {
+                    self.timeout?.cancel(); self.timeout = nil
+                    self.failed = self.image == nil
                 }
             }
-            guard !Task.isCancelled else { return }
-            image = result; failed = (result == nil); loaded?(result != nil)
+        }
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self, self.generation == token else { return }
+            if self.image == nil { self.failed = true; self.cancel() }
         }
     }
 }
@@ -526,6 +903,7 @@ private struct CleanerReviewView: View {
     @State private var showSuccess = false
     @State private var binProgress = false
     @State private var review = false
+    @State private var gridMode = false
     @State private var drag = CGSize.zero
     @State private var dragAxis: DragAxis?
     @State private var transitionID: UUID?
@@ -604,7 +982,7 @@ private struct CleanerReviewView: View {
             .alert(tr("Suppression non effectuée"), isPresented: $issue) {
                 Button(tr("OK")) {}
             } message: {
-                Text(tr("La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé."))
+                Text(tr("La sélection est conservée. Vérifiez l’accès Photos ou relancez le scan si la photothèque a changé."))
             }
         }
     }
@@ -615,6 +993,10 @@ private struct CleanerReviewView: View {
                 VStack(spacing: 12) {
                     scopePicker
                     deckHeader
+                    gridControls
+                    if gridMode {
+                        gridPage
+                    } else {
                     ProgressView(value: Double(deck.index), total: Double(max(1, deck.items.count)))
                         .tint(.blue)
                     if let item = deck.current {
@@ -647,6 +1029,7 @@ private struct CleanerReviewView: View {
                          .frame(maxWidth: .infinity).padding(.vertical, 36).padding(.horizontal, 12)
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
                     }
+                    }
                 }
                 .frame(maxWidth: 620)
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 12)
@@ -655,6 +1038,58 @@ private struct CleanerReviewView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { deckFooter(width: min(620, geometry.size.width) - 32) }
         }
         .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var gridControls: some View {
+        HStack {
+                        Button {
+                            gridMode.toggle()
+                            readyID = nil; readyKeeperID = nil
+                        } label: {
+                            Label(tr(gridMode ? "Tri par glissement" : "Sélection multiple"),
+                                  systemImage: gridMode ? "rectangle.portrait.on.rectangle.portrait" : "square.grid.3x3")
+                                .font(.subheadline.weight(.semibold))
+                        }.buttonStyle(.borderless)
+                            .accessibilityIdentifier("cleaner-grid-toggle")
+                        Spacer()
+                        if gridMode {
+                            Button(tr(deck.allEligibleMarked ? "Tout désélectionner" : "Tout sélectionner")) {
+                                if deck.allEligibleMarked { _ = deck.clearMarksInScope() }
+                                else { _ = deck.markAllInScope() }
+                            }.buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                                .disabled(!deck.hasEligible)
+                                .accessibilityIdentifier("cleaner-select-all")
+                        }
+                    }
+    }
+
+    private var gridPage: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 5) {
+            ForEach(deck.items) { item in
+                let marked = deck.isMarked(item.id)
+                let eligible = deck.canMark(item.id)
+                Button {
+                    _ = deck.toggle(item.id)
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        CleanerPreview(item: item, demo: demo, small: true)
+                            .frame(height: 106)
+                            .clipShape(RoundedRectangle(cornerRadius: 9))
+                        Image(systemName: !eligible ? "lock.circle.fill" : (marked ? "checkmark.circle.fill" : "circle"))
+                            .font(.system(size: 23, weight: .semibold))
+                            .foregroundStyle(marked ? Color.red : Color.white)
+                            .background(.black.opacity(0.45), in: Circle())
+                            .padding(6)
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(marked ? Color.red : .clear, lineWidth: 2))
+                }
+                .buttonStyle(.plain)
+                .disabled(!eligible)
+                .accessibilityLabel(tr(eligible ? "À supprimer" : "Photo protégée"))
+                .accessibilityAddTraits(marked ? .isSelected : [])
+                .accessibilityIdentifier("cleaner-grid-\(item.id)")
+            }
+        }
     }
 
     private var scopePicker: some View {
@@ -706,7 +1141,7 @@ private struct CleanerReviewView: View {
                     .accessibilityIdentifier("cleaner-selected-count")
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
+                Text(verbatim: cleanerSizeLabel(deck.selected, locale: locale))
                     .font(.title2.bold()).monospacedDigit()
                     .accessibilityIdentifier("cleaner-selected-bytes")
                 Spacer(minLength: 8)
@@ -828,7 +1263,7 @@ private struct CleanerReviewView: View {
 
     private func deckFooter(width: CGFloat) -> some View {
         VStack(spacing: 9) {
-            if deck.current != nil {
+            if deck.current != nil && !gridMode {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(spacing: 8) { actionButton(.keep, width: width); actionButton(.mark, width: width) }
                 } else {
@@ -884,7 +1319,7 @@ private struct CleanerReviewView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(AppLanguage.format("%lld élément(s) sélectionné(s)", locale: locale, Int64(deck.selected.count)))
                         .font(.headline).accessibilityIdentifier("cleaner-review-count")
-                    Text(CleanerLogic.estimatedBytes(deck.selected), format: .byteCount(style: .file))
+                    Text(verbatim: cleanerSizeLabel(deck.selected, locale: locale))
                         .font(.largeTitle.bold()).monospacedDigit()
                     Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.white.opacity(0.88))
                 }
@@ -913,6 +1348,10 @@ private struct CleanerReviewView: View {
                 }
             }
             Section {
+                Text(tr("Vérifiez les éléments sélectionnés avant de supprimer."))
+                if deck.selected.contains(where: { $0.category == .similar }) {
+                    Text(tr("Photos ressemblantes, pas identiques. Comparez avant de choisir."))
+                }
                 Text(tr("Si Photos iCloud est activé, la suppression peut aussi toucher vos autres appareils."))
                 Text(tr("Les éléments restent généralement 30 jours dans Supprimées récemment."))
             }
@@ -954,7 +1393,7 @@ private struct CleanerReviewView: View {
                         Text(tr("Sélection supprimée. Photos peut la conserver dans Supprimées récemment."))
                             .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Divider()
-                        Text(CleanerLogic.estimatedBytes(items), format: .byteCount(style: .file))
+                        Text(verbatim: cleanerSizeLabel(items, locale: locale))
                             .font(.largeTitle.bold()).foregroundStyle(.blue).monospacedDigit()
                         Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
                         if items.contains(where: { $0.bytes == nil }) { Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary) }
@@ -1048,3 +1487,4 @@ private struct CleanerRoundButtonStyle: ButtonStyle {
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
+

@@ -355,8 +355,8 @@
 "Captures d’écran" = "لقطات الشاشة";
 "Doublons exacts" = "نسخ مكررة مطابقة";
 "Vidéos lourdes" = "مقاطع فيديو كبيرة";
-"Analyse en cours…" = "جارٍ التحليل…";
-"Annuler l’analyse" = "إلغاء التحليل";
+"Scan en cours…" = "جارٍ المسح…";
+"Annuler le scan" = "إلغاء المسح";
 "Accès Photos nécessaire" = "يلزم الوصول إلى الصور";
 "Vous pouvez autoriser seulement certaines photos." = "يمكنك السماح بالوصول إلى صور محددة فقط.";
 "Ouvrir les réglages" = "فتح الإعدادات";
@@ -367,11 +367,11 @@
 "Les favoris sont conservés. Une copie de chaque doublon exact est protégée." = "يتم الاحتفاظ بالمفضلة وحماية نسخة من كل تكرار مطابق.";
 "Aucun élément à trier" = "لا عناصر للفرز";
 "Certains fichiers iCloud, modifiés ou indisponibles n’ont pas pu être comparés." = "تعذرت مقارنة بعض ملفات iCloud أو الملفات المعدلة أو غير المتاحة.";
-"Analyser à nouveau" = "إعادة التحليل";
+"Scanner à nouveau" = "إعادة المسح";
 "Faites de la place" = "حرّر مساحة";
 "Retrouvez vos captures, doublons exacts et vidéos lourdes." = "اعثر على لقطات الشاشة والنسخ المطابقة والفيديوهات الكبيرة.";
-"Analyser mes photos" = "تحليل صوري";
-"Analyse sur votre iPhone. Aucune suppression sans votre confirmation." = "التحليل على iPhone. لا حذف دون تأكيدك.";
+"Scanner mes photos" = "مسح صوري";
+"Scan sur votre iPhone. Aucune suppression sans votre confirmation." = "المسح على iPhone. لا حذف دون تأكيدك.";
 "Sélection supprimée. Photos peut la conserver dans Supprimées récemment." = "تم حذف التحديد. قد تحتفظ الصور به في المحذوفة مؤخرًا.";
 "Photo de test" = "صورة اختبار";
 "Aperçu indisponible" = "المعاينة غير متاحة";
@@ -380,7 +380,7 @@
 "Abandonner la sélection ?" = "هل تريد تجاهل التحديد؟";
 "Abandonner" = "تجاهل";
 "Suppression non effectuée" = "لم يكتمل الحذف";
-"La sélection est conservée. Vérifiez l’accès Photos ou relancez l’analyse si la photothèque a changé." = "تم الاحتفاظ بتحديدك. تحقق من الوصول إلى الصور أو أعد التحليل إذا تغيرت المكتبة.";
+"La sélection est conservée. Vérifiez l’accès Photos ou relancez le scan si la photothèque a changé." = "تم الاحتفاظ بتحديدك. تحقق من الوصول إلى الصور أو أعد المسح إذا تغيرت المكتبة.";
 "À supprimer : %lld" = "للحذف: %lld";
 "Taille inconnue" = "حجم غير معروف";
 "Une copie identique sera conservée" = "سيتم الاحتفاظ بنسخة مطابقة";
@@ -407,7 +407,7 @@
 "Choisir un fichier PDF" = "اختيار ملف PDF";
 "Options de compression" = "خيارات الضغط";
 "Replier les outils" = "طي الأدوات";
-"%lld élément(s) analysé(s)" = "تم تحليل %lld عنصر";
+"%lld élément(s) scanné(s)" = "تم مسح %lld عنصر";
 
 /* Local visual similarity */
 "Photos similaires" = "صور متشابهة";
@@ -445,3 +445,29 @@
 "Photo protégée" = "صورة محمية";
 "Terminé" = "تم";
 "%lld élément(s) supprimé(s)" = "تم حذف %lld عنصر";
+"Vous pouvez quitter l’app et reprendre le scan." = "يمكنك مغادرة التطبيق واستئناف المسح.";
+"Accès aux photos" = "الوصول إلى الصور";
+"Pour un QR Code contenant un lien, la destination doit rester disponible." = "إذا كان رمز QR يحتوي على رابط، فيجب أن تظل وجهته متاحة.";
+"Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple." = "تُحفظ رموز QR على iPhone. وتعتمد مزامنة iCloud على إعدادات حساب Apple.";
+"Politique de confidentialité" = "سياسة الخصوصية";
+"Compte iCloud" = "حساب iCloud";
+"Compte disponible" = "الحساب متاح";
+"Aucun compte iCloud" = "لا يوجد حساب iCloud";
+"Accès iCloud restreint" = "الوصول إلى iCloud مقيّد";
+"État iCloud non vérifiable" = "يتعذّر التحقق من حالة iCloud";
+"La disponibilité du compte ne garantit pas la synchronisation. Les QR codes restent enregistrés localement. Les réglages iCloud sont gérés par iOS." = "لا يعني توفر الحساب ضمان المزامنة. تبقى رموز QR محفوظة محليًا. يدير iOS إعدادات iCloud.";
+"Dans les réglages de l’iPhone, ouvrez votre compte Apple puis iCloud pour gérer la synchronisation." = "في إعدادات iPhone، افتح حساب Apple ثم iCloud لإدارة المزامنة.";
+"Accès complet" = "وصول كامل";
+"Accès refusé" = "الوصول مرفوض";
+"Accès non demandé" = "لم يُطلب الوصول";
+"Écrire au support" = "مراسلة الدعم";
+"Adresse copiée" = "تم نسخ العنوان";
+"Site Yaro Consulting" = "موقع Yaro Consulting";
+"Impossible d’ouvrir ce lien." = "يتعذّر فتح هذا الرابط.";
+"Chargement de l’aperçu…" = "جارٍ تحميل المعاينة…";
+"Non vérifié" = "غير متحقق";
+"Tri par glissement" = "الفرز بالسحب";
+"Sélection multiple" = "تحديد متعدد";
+"Tout désélectionner" = "إلغاء تحديد الكل";
+"Tout sélectionner" = "تحديد الكل";
+"Les aperçus iCloud peuvent nécessiter une connexion Internet." = "قد تحتاج معاينات iCloud إلى اتصال بالإنترنت.";

@@ -5,6 +5,9 @@ final class PhotoCleanerTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr", fixture]
+        if fixture == "--cleaner-real-simulator" || fixture == "--cleaner-real-slow" {
+            app.launchArguments.append("--cleaner-qa-fresh")
+        }
         app.launch()
         return app
     }
@@ -274,4 +277,74 @@ final class PhotoCleanerTests: XCTestCase {
         let realComparison = XCTAttachment(screenshot: app.screenshot())
         realComparison.name = "Actual PhotoKit visual pair"; realComparison.lifetime = .keepAlways; add(realComparison)
     }
+    func testRealScanSurvivesBackgroundAndRelaunch() {
+        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
+        let monitor = addUIInterruptionMonitor(withDescription: "Synthetic Photos library permission") { alert in
+            guard alert.label.contains("Photo") || alert.label.contains("photo") else { return false }
+            let full = alert.buttons.matching(allowed).firstMatch
+            guard full.exists else { return false }
+            full.tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        let app = app("--cleaner-real-slow")
+        open(app)
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 3) {
+            let full = alert.buttons.matching(allowed).firstMatch
+            XCTAssertTrue(full.exists, alert.debugDescription)
+            full.tap()
+        }
+        let progress = app.staticTexts["cleaner-scan-progress"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"label BEGINSWITH %@", "4 /"), object:progress)], timeout: 60), .completed, app.debugDescription)
+        let scanProof = XCTAttachment(screenshot: app.screenshot())
+        scanProof.name = "Native scan in progress"; scanProof.lifetime = .keepAlways; add(scanProof)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(progress.label.hasPrefix("0 /"), "Background must not clear scan progress")
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--cleaner-qa-fresh" }
+        app.launch()
+        let tab = app.tabBars.buttons["Nettoyer"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
+        tab.tap()
+        let evidence = app.staticTexts["cleaner-resume-evidence"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 35), app.debugDescription)
+        let restored = evidence.label.split(separator: ":").last.flatMap { Int($0) } ?? 0
+        XCTAssertGreaterThanOrEqual(restored, 4)
+        XCTAssertTrue(app.buttons["cleaner-category-duplicates"].waitForExistence(timeout: 120), app.debugDescription)
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Real scan resumed after app termination"; proof.lifetime = .keepAlways; add(proof)
+    }
+
+    func testBulkGridMarkClearAndUndo() {
+        let app = app("--cleaner-fixture")
+        open(app); deck(app)
+        app.buttons["cleaner-grid-toggle"].tap()
+        let all = app.buttons["cleaner-select-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 10), app.debugDescription)
+        all.tap()
+        let count = app.staticTexts["cleaner-selected-count"]
+        XCTAssertTrue(count.label.hasSuffix("3"), app.debugDescription)
+        app.buttons["cleaner-undo"].tap()
+        XCTAssertTrue(count.label.hasSuffix("0"))
+        app.buttons["cleaner-grid-qa-shot-1"].tap()
+        XCTAssertTrue(count.label.hasSuffix("1"))
+        all.tap()
+        XCTAssertTrue(count.label.hasSuffix("3"))
+        app.buttons["cleaner-scope-gallery"].tap()
+        XCTAssertFalse(app.buttons["cleaner-grid-qa-keeper"].isEnabled)
+        XCTAssertFalse(app.buttons["cleaner-grid-qa-similar-keeper"].isEnabled)
+        all.tap()
+        XCTAssertTrue(count.label.hasSuffix("6"), app.debugDescription)
+        app.buttons["cleaner-review"].tap()
+        XCTAssertTrue(app.staticTexts["cleaner-review-count"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Bulk review before native deletion"; proof.lifetime = .keepAlways; add(proof)
+        // No real deletion request: current library is a debug fixture.
+    }
+
 }
+

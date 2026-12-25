@@ -1436,3 +1436,72 @@ final class StudioLibraryProtectionTests: XCTestCase {
         capture("Activation refusee verrou reste desactive")
     }
 }
+
+
+final class SettingsTests: XCTestCase {
+    private func launchSettings() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr"]
+        app.launch()
+        let tab = app.tabBars.buttons["Réglages"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
+        tab.tap()
+        XCTAssertTrue(app.navigationBars["Réglages"].waitForExistence(timeout: 10), app.debugDescription)
+        return app
+    }
+
+    private func row(_ app: XCUIApplication, _ key: String) -> XCUIElement {
+        let element = app.descendants(matching: .any)[key].firstMatch
+        for _ in 0..<4 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.waitForExistence(timeout: 8), "Missing \(key): \(app.debugDescription)")
+        XCTAssertTrue(element.isHittable, "Not tappable: \(key)")
+        return element
+    }
+
+    func testSettingsCloudAndPhotoPermissionsNavigation() {
+        let app = launchSettings()
+        row(app, "settings.icloud").tap()
+        XCTAssertTrue(app.navigationBars["Sauvegarde iCloud"].waitForExistence(timeout: 8))
+        // An unsigned simulator must not pretend to have a verified sync.
+        let status = app.staticTexts["settings.icloud.status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(status.label, "État iCloud non vérifiable")
+        XCTAssertTrue(app.buttons["settings.icloud.system"].isEnabled)
+        app.buttons["settings.icloud.refresh"].tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        app.navigationBars["Sauvegarde iCloud"].buttons.firstMatch.tap()
+        row(app, "settings.photos").tap()
+        XCTAssertTrue(app.navigationBars["Accès aux photos"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["settings.photos.status"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings.photos.system"].isEnabled)
+    }
+
+    func testSettingsContactAndActualVersion() {
+        let app = launchSettings()
+        row(app, "settings.contact").tap()
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 8))
+        let email = app.staticTexts["settings.contact.address"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        XCTAssertEqual(email.label, "contact@yaroconsulting.fr")
+        XCTAssertTrue(app.buttons["settings.contact.mail"].isEnabled)
+        XCTAssertTrue(app.buttons["settings.contact.site"].isEnabled)
+        app.buttons["settings.contact.copy"].tap()
+        XCTAssertTrue(app.buttons["settings.contact.copy"].label.contains("Adresse copiée"))
+        app.navigationBars["Contact"].buttons.firstMatch.tap()
+        XCTAssertTrue(row(app, "settings.review").isEnabled)
+        XCTAssertTrue(row(app, "settings.otherapps").isEnabled)
+        let version = row(app, "settings.version")
+        XCTAssertTrue(version.label.contains("2.2 ("), version.label)
+        XCTAssertFalse(version.label.contains("1.0"))
+    }
+
+    func testSettingsPrivacyInformationOpens() {
+        let app = launchSettings()
+        row(app, "settings.privacy").tap()
+        XCTAssertTrue(app.navigationBars["Confidentialité"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Vos QR codes sont enregistrés sur l’iPhone. La synchronisation iCloud dépend des réglages de votre compte Apple."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings.privacy.policy"].exists)
+    }
+}

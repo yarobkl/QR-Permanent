@@ -50,6 +50,7 @@ struct CreateView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(Text(verbatim: AppLanguage.text("Nouveau Code", locale: locale)))
+            .navigationBarTitleDisplayMode(.inline)
             .onChange(of: payload) { _, _ in draftID = UUID() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -263,3 +264,4 @@ private struct QRPreviewCard: View {
             .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
     }
 }
+

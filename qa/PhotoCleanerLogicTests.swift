@@ -81,6 +81,19 @@ struct PhotoCleanerLogicTests {
         check(session.selected.map(\.id) == ["a"], "remove from review across filters")
         session.switchScope(.screenshots)
         check(session.current == nil, "unmark cannot silently re-add after scope switch")
+        var bulk = CleanerSession(candidates: [s] + duplicate, gallery: [s, genericDuplicate, keeper, ordinary], protectedIDs: ["ordinary"], scope: .gallery)
+        check(bulk.markAllInScope() && bulk.selected.count == 2, "bulk excludes favorite and keeper")
+        check(!bulk.toggle("b") && !bulk.isMarked("b"), "protected keeper cannot be toggled")
+        bulk.switchScope(.screenshots)
+        check(bulk.allEligibleMarked && bulk.clearMarksInScope() && bulk.selected.map(\.id) == ["a"], "clear only active filter")
+        check(bulk.undo() && bulk.selected.count == 2, "single undo restores previous batch")
+        check(bulk.undo() && bulk.selected.isEmpty, "single undo clears bulk")
+        let sameID = CleanerEntry(id: "a", category: .screenshots, bytes: 42, created: d, modified: d, keeper: nil)
+        var overlap = CleanerSession(candidates: [sameID] + duplicate, gallery: [sameID,keeper], protectedIDs: [], scope: .screenshots)
+        check(overlap.markAllInScope() && overlap.selected.first?.keeper?.id == "b", "bulk retains duplicate keeper constraint across categories")
+        let many = (0..<15376).map { CleanerEntry(id: "item-\($0)", category: .gallery, bytes: nil, created: d, modified: d, keeper: nil) }
+        var huge = CleanerSession(candidates: [], gallery: many, protectedIDs: ["item-1"], scope: .gallery)
+        check(huge.markAllInScope() && huge.selected.count == 15375 && huge.undo() && huge.selected.isEmpty, "15k bulk selection and single undo")
         let gridCount = CleanerLogic.visualGridSide * CleanerLogic.visualGridSide * 3
         func visual(_ photo: CleanerFingerprint, _ pixels: Int64 = 100, _ hash: UInt64 = 42, aspect: Double = 1, colors: [UInt8]? = nil) -> CleanerVisualCandidate {
             CleanerVisualCandidate(photo: photo, pixels: pixels, aspect: aspect, hash: hash,
@@ -92,6 +105,11 @@ struct PhotoCleanerLogicTests {
         let similar = CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in 0.05 }
         check(similar.count == 1 && similar.first?.id == "unique" && similar.first?.keeper?.id == "other", "similar keeper uses resolution")
         check(similar.first?.category == .similar, "similar not exact")
+        let cloudA = CleanerFingerprint(id: "cloud-A", digest: "", bytes: 0, created: d, modified: d, favorite: false)
+        let cloudB = CleanerFingerprint(id: "cloud-B", digest: "", bytes: 0, created: newer, modified: newer, favorite: false)
+        check(CleanerLogic.duplicates([cloudA,cloudB]).isEmpty, "unknown originals never exact")
+        let cloudSimilar = CleanerLogic.similar([visual(cloudA,100),visual(cloudB,200)], exact: []) { _,_ in 0.05 }
+        check(cloudSimilar.count == 1 && cloudSimilar.first?.bytes == nil, "thumbnail similarity without exact size")
         check(CleanerLogic.similar([candidate,anchor], exact: []) { _,_ in 0.50 }.isEmpty, "visual false positive rejected")
         check(CleanerLogic.similar([candidate,visual(other,200,42,colors: [UInt8](repeating: 220, count: gridCount))], exact: []) { _,_ in 0 }.isEmpty, "different colors rejected even with perfect Vision score")
         var nearColors = [UInt8](repeating: 100, count: gridCount)
@@ -148,3 +166,4 @@ struct PhotoCleanerLogicTests {
         print("CLEANER_LOGIC_OK \(count) checks")
     }
 }
+

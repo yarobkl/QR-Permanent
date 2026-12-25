@@ -1,19 +1,19 @@
-name: QR Permanent 2.2 premium QA
+name: QR Permanent 2.2 scan resume QA
 on:
   push:
-    branches: [qa/qr-2.2-premium]
+    branches: [qa/qr-2.2-scan-resume]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   checks:
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [motion, real-photos, compression, editor, protection]
+        suite: [motion, real-photos, bulk-settings, compression, editor, protection]
     steps:
       - uses: actions/checkout@v5
       - name: Pin and validate catalogs
@@ -97,6 +97,17 @@ jobs:
           fi
           xcrun simctl addmedia "$CLEANER_DEVICE" "$RUNNER_TEMP/cleaner-media/one.png" "$RUNNER_TEMP/cleaner-media/two.png" "$RUNNER_TEMP/cleaner-media/third.png" "$RUNNER_TEMP/cleaner-media/visual-a.png" "$RUNNER_TEMP/cleaner-media/visual-b.png" "$RUNNER_TEMP/cleaner-media/unrelated.png"
           xcrun simctl privacy "$CLEANER_DEVICE" grant photos com.yaroconsulting.qrpermanent
+      - name: Record actual native launch animation
+        if: matrix.suite == 'motion'
+        run: |
+          set -euo pipefail
+          xcrun simctl terminate "$CLEANER_DEVICE" com.yaroconsulting.qrpermanent || true
+          xcrun simctl io "$CLEANER_DEVICE" recordVideo --codec=h264 "$RUNNER_TEMP/cleaner-opening.mp4" > "$RUNNER_TEMP/cleaner-opening-record.log" 2>&1 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
+          sleep 1
+          xcrun simctl launch "$CLEANER_DEVICE" com.yaroconsulting.qrpermanent
+          sleep 5
       - name: Record actual native swipe motion
         if: matrix.suite == 'motion'
         run: |
@@ -117,7 +128,8 @@ jobs:
           set -euo pipefail
           case "$SUITE" in
             motion) only=(PhotoCleanerTests LanguageTests ExternalPDFSignatureTests) ;;
-            real-photos) only=(PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary) ;;
+            real-photos) only=(PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary PhotoCleanerTests/testRealScanSurvivesBackgroundAndRelaunch) ;;
+            bulk-settings) only=(PhotoCleanerTests/testBulkGridMarkClearAndUndo SettingsTests) ;;
             compression) only=(PDFFormTests/testCompressionWritesReadableScanAtEightyPercentAndPreservesOriginal
                                PDFFormTests/testProtectedFormShowsMissedTargetAndRetainsTextWidgetAndAnnotation
                                PDFFormTests/testSelectiveCompressionKeepsLinkAndFilledField) ;;
@@ -126,7 +138,7 @@ jobs:
             *) exit 2 ;;
           esac
           args=(); for t in "${only[@]}"; do args+=("-only-testing:QRPermanentUITests/$t"); done
-          if [[ "$SUITE" == motion ]]; then args+=("-skip-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo" "-skip-testing:QRPermanentUITests/PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary"); fi
+          if [[ "$SUITE" == motion ]]; then args+=("-skip-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo" "-skip-testing:QRPermanentUITests/PhotoCleanerTests/testRealPhotoKitScanUsesAuthorizedSimulatorLibrary" "-skip-testing:QRPermanentUITests/PhotoCleanerTests/testRealScanSurvivesBackgroundAndRelaunch" "-skip-testing:QRPermanentUITests/PhotoCleanerTests/testBulkGridMarkClearAndUndo"); fi
           xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent \
             -destination "platform=iOS Simulator,id=$CLEANER_DEVICE" \
             -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO \
@@ -146,12 +158,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qr-22-premium-${{ matrix.suite }}-proof
+          name: qr-22-scan-resume-${{ matrix.suite }}-proof
           path: |
             ${{ runner.temp }}/Motion.xcresult
             ${{ runner.temp }}/cleaner-motion-summary.json
             ${{ runner.temp }}/cleaner-motion-tests.log
             ${{ runner.temp }}/cleaner-motion-record.log
+            ${{ runner.temp }}/cleaner-opening.mp4
+            ${{ runner.temp }}/cleaner-opening-record.log
             ${{ runner.temp }}/cleaner-motion-screenshots
             ${{ runner.temp }}/cleaner-motion.mp4
             ${{ runner.temp }}/Cleaner.xcresult
@@ -174,3 +188,4 @@ jobs:
           set -euo pipefail
           xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent \
             -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+
