@@ -687,11 +687,11 @@ private final class PhotoCleanerModel: ObservableObject {
         }
     }
 
-    private nonisolated static func smallLocalOriginalThumbnail(_ asset: PHAsset) async -> UIImage? {
+    fileprivate nonisolated static func smallLocalOriginalThumbnail(_ asset: PHAsset, side: Int = 256) async -> UIImage? {
         return await withCheckedContinuation { continuation in
             let once = CleanerImageResult(continuation)
             let queue = DispatchQueue.global(qos: .utility)
-            let deadline = DispatchTime.now() + 3.0
+            let deadline = DispatchTime.now() + (side > 512 ? 12.0 : 3.0)
             queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
             queue.async {
                 let options = PHImageRequestOptions()
@@ -701,12 +701,12 @@ private final class PhotoCleanerModel: ObservableObject {
                 let manager = PHImageManager.default()
                 let request = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
                     guard info?[PHImageCancelledKey] as? Bool != true, info?[PHImageErrorKey] == nil,
-                          let data, data.count <= 4_000_000,
+                          let data, data.count <= (side > 512 ? 24_000_000 : 4_000_000),
                           let source = CGImageSourceCreateWithData(data as CFData, nil),
                           let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                             kCGImageSourceCreateThumbnailFromImageAlways: true,
                             kCGImageSourceCreateThumbnailWithTransform: true,
-                            kCGImageSourceThumbnailMaxPixelSize: 256
+                            kCGImageSourceThumbnailMaxPixelSize: side
                           ] as CFDictionary),
                           cg.width >= 64, cg.height >= 64 else { once.complete(nil); return }
                     once.complete(UIImage(cgImage: cg))
@@ -1718,7 +1718,7 @@ private struct CleanerReviewView: View {
                     Text(AppLanguage.format("%lld élément(s) sélectionné(s)", locale: locale, Int64(deck.selected.count)))
                         .font(.headline).accessibilityIdentifier("cleaner-review-count")
                     Text(verbatim: cleanerSizeLabel(deck.selected, locale: locale))
-                        .font(.largeTitle.bold()).monospacedDigit()
+                        .font(.largeTitle.bold()).monospacedDigit().accessibilityIdentifier("cleaner-review-size")
                     Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.white.opacity(0.88))
                 }
                 .foregroundStyle(.white)
@@ -1802,7 +1802,7 @@ private struct CleanerReviewView: View {
                             .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
                         Divider()
                         Text(verbatim: cleanerSizeLabel(items, locale: locale))
-                            .font(.largeTitle.bold()).foregroundStyle(.blue).monospacedDigit()
+                            .font(.largeTitle.bold()).foregroundStyle(.blue).monospacedDigit().accessibilityIdentifier("cleaner-success-size")
                         Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
                         if items.contains(where: { $0.bytes == nil }) { Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(items.filter { $0.bytes == nil }.count))).font(.caption).foregroundStyle(.secondary) }
                     } else {
@@ -2070,7 +2070,13 @@ private final class CleanerSmartModel: ObservableObject {
                 guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
                     self.result = nil; try? FileManager.default.removeItem(at: Self.url); return
                 }
-                let upper = min(scan.checked + (network || !requested.isEmpty ? 3 : 12), assets.count)
+                // Keep OCR requests serial on the simulator, whose Vision models are CPU-only.
+                #if targetEnvironment(simulator)
+                let batchSize = requested.isEmpty ? (network ? 3 : 12) : 1
+                #else
+                let batchSize = network || !requested.isEmpty ? 3 : 12
+                #endif
+                let upper = min(scan.checked + batchSize, assets.count)
                 let batch = Array(assets[scan.checked..<upper])
                 let deltas = await withTaskGroup(of: CleanerSmartDelta.self) { group in
                     for asset in batch {
@@ -2104,9 +2110,32 @@ private final class CleanerSmartModel: ObservableObject {
         if !requested.isEmpty {
             // Videos are classified by their Photos poster frame, not their entire duration.
             var picture = await PhotoCleanerModel.localThumbnail(asset, allowNetwork: false, side: 1600)
-            if picture == nil { picture = await PhotoCleanerModel.localThumbnail(asset, allowNetwork: true, side: 1600) }
-            guard let cg = picture?.cgImage, !Task.isCancelled else { delta.unreadable = true; return delta }
-            let classified = await CleanerSmartClassifier.classify(image: cg, requested: requested)
+            if picture == nil && asset.mediaType == .image {
+                picture = await PhotoCleanerModel.smallLocalOriginalThumbnail(asset, side: 1600)
+            }
+            if picture == nil && network { picture = await PhotoCleanerModel.localThumbnail(asset, allowNetwork: true, side: 1600) }
+            guard let image = picture, let cg = image.cgImage, !Task.isCancelled else {
+                #if DEBUG && targetEnvironment(simulator)
+                CleanerStageQA.record("smart-preview-unavailable")
+                #endif
+                delta.unreadable = true; return delta
+            }
+            let orientation: CGImagePropertyOrientation
+            switch image.imageOrientation {
+            case .up: orientation = .up
+            case .down: orientation = .down
+            case .left: orientation = .left
+            case .right: orientation = .right
+            case .upMirrored: orientation = .upMirrored
+            case .downMirrored: orientation = .downMirrored
+            case .leftMirrored: orientation = .leftMirrored
+            case .rightMirrored: orientation = .rightMirrored
+            @unknown default: orientation = .up
+            }
+            let classified = await CleanerSmartClassifier.classify(image: cg, requested: requested, orientation: orientation)
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("smart-classification: \(cg.width)x\(cg.height) ocr=\(classified.ocrSucceeded) verified=\(classified.scanSucceeded) matches=\(classified.categories.count)")
+            #endif
             labels = classified.categories.intersection(requested)
             delta.unreadable = !classified.scanSucceeded
             delta.usedAI = classified.usedAppleIntelligence
@@ -2140,6 +2169,9 @@ private struct CleanerSmartView: View {
                         ForEach(CleanerSmartScope.allCases) { scope in Text(tr(scope.title)).tag(scope) }
                     }.pickerStyle(.segmented).accessibilityIdentifier("smart-scope")
                     Toggle(tr("Tous les éléments"), isOn: $model.all).accessibilityIdentifier("smart-all")
+                    Toggle(tr("Inclure les éléments iCloud"), isOn: $model.allowNetwork).accessibilityIdentifier("smart-icloud-sizes")
+                    Text(tr("Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi."))
+                        .font(.caption).foregroundStyle(.secondary)
                     if !model.scanning {
                         Button { editFilters = false; model.start() } label: { Text(tr("Scanner")).font(.headline).frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.all && model.filters.isEmpty)
@@ -2161,9 +2193,6 @@ private struct CleanerSmartView: View {
                                 .accessibilityIdentifier("smart-filter-\(filter.rawValue)")
                         }
                     }
-                    Toggle(tr("Mesurer aussi dans iCloud"), isOn: $model.allowNetwork).accessibilityIdentifier("smart-icloud-sizes")
-                    Text(tr("Cela peut télécharger les originaux de votre sélection. Utilisez de préférence le Wi-Fi."))
-                        .font(.caption).foregroundStyle(.secondary)
                 } header: { Text(tr("Choisissez ce que vous recherchez.")) } footer: {
                     Text(tr("Vision et Apple Intelligence si disponible. Les mots de passe et textes reconnus ne sont pas conservés."))
                     Text(tr("Pour les vidéos, seule l’image d’aperçu est classée."))

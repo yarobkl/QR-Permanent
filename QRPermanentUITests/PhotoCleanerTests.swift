@@ -362,6 +362,15 @@ final class PhotoCleanerTests: XCTestCase {
         // No real deletion request: current library is a debug fixture.
     }
 
+    private func assertPositiveKnownSize(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), file: file, line: line)
+        let label = element.label
+        XCTAssertFalse(label.lowercased().contains("inconnue"), label, file: file, line: line)
+        XCTAssertFalse(label.lowercased().contains("unknown"), label, file: file, line: line)
+        XCTAssertFalse(label.contains("≥"), label, file: file, line: line)
+        let digits = label.compactMap(\.wholeNumberValue)
+        XCTAssertTrue(digits.contains(where: { $0 > 0 }), "Expected a positive measured size; got \(label)", file: file, line: line)
+    }
     func testSmartNativeVideoWeightsAndSemanticFilter() {
         let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
         let monitor = addUIInterruptionMonitor(withDescription: "Synthetic library permission") { alert in
@@ -385,7 +394,8 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(count.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertGreaterThan(Int(count.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0)
         let size = app.staticTexts["smart-result-size"]
-        XCTAssertTrue(size.exists); XCTAssertFalse(size.label.contains("inconnue"), app.debugDescription)
+        assertPositiveKnownSize(size)
+        let expectedVideoSize = size.label
         let videoProof = XCTAttachment(screenshot: app.screenshot()); videoProof.name = "Native video resource size"; videoProof.lifetime = .keepAlways; add(videoProof)
         app.buttons["smart-review"].tap()
         XCTAssertTrue(app.buttons["cleaner-select-all"].waitForExistence(timeout: 15), app.debugDescription)
@@ -393,6 +403,9 @@ final class PhotoCleanerTests: XCTestCase {
         app.buttons["cleaner-review"].tap()
         XCTAssertTrue(app.staticTexts["cleaner-review-count"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
+        let reviewSize = app.staticTexts["cleaner-review-size"]
+        assertPositiveKnownSize(reviewSize)
+        XCTAssertEqual(reviewSize.label, expectedVideoSize, "The selected video size should match the scan total")
         let reviewProof = XCTAttachment(screenshot: app.screenshot()); reviewProof.name = "Native filtered bulk review with size"; reviewProof.lifetime = .keepAlways; add(reviewProof)
         // No real deletion even in the synthetic library during this test.
         app.buttons["Retour"].tap()
@@ -405,9 +418,9 @@ final class PhotoCleanerTests: XCTestCase {
         let scan = app.buttons["smart-scan"]
         XCTAssertTrue(scan.isEnabled); scan.tap()
         let progress = app.staticTexts["smart-result-count"]
-        XCTAssertTrue(progress.waitForExistence(timeout: 180), app.debugDescription)
-        XCTAssertGreaterThan(Int(progress.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0, "The imported real receipt should be recognized by Vision")
-        XCTAssertFalse(app.staticTexts["smart-result-size"].label.contains("inconnue"))
+        XCTAssertTrue(progress.waitForExistence(timeout: 360), app.debugDescription)
+        XCTAssertGreaterThan(Int(progress.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0, "The imported real receipt should be recognized by Vision. \(app.debugDescription)")
+        assertPositiveKnownSize(app.staticTexts["smart-result-size"])
         let receiptProof = XCTAttachment(screenshot: app.screenshot()); receiptProof.name = "Native semantic receipt result"; receiptProof.lifetime = .keepAlways; add(receiptProof)
     }
 

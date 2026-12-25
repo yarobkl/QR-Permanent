@@ -418,12 +418,24 @@ extension CleanerSmartClassifier {
         }
         let result: CleanerSmartVisionResult = await withCheckedContinuation { continuation in
             let once = CleanerSmartDeadline(continuation, fallback: unavailable)
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) {
+            // The serial queue may still be initializing a Vision model. A separate
+            // cap bounds queue waiting; each actual image also gets its own deadline.
+            #if targetEnvironment(simulator)
+            let processingTimeout = 45.0
+            let queueTimeout = 90.0
+            #else
+            let processingTimeout = 20.0
+            let queueTimeout = 65.0
+            #endif
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + queueTimeout) {
                 once.finishFallback()
             }
             cleanerSmartVisionQueue.async {
                 defer { visionGate.release() }
                 guard once.pending else { return }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + processingTimeout) {
+                    once.finishFallback()
+                }
                 // OCR text is confined to this closure's stack/lifetime.
                 var recognized = ""
                 var ocrOK = !needsOCR
@@ -434,7 +446,14 @@ extension CleanerSmartClassifier {
                     request.recognitionLevel = .accurate
                     request.usesLanguageCorrection = true
                     request.automaticallyDetectsLanguage = true
-                    #if targetEnvironment(simulator) || os(macOS)
+                    #if targetEnvironment(simulator)
+                    // Explicit languages avoid the simulator's additional language-ID model initialization.
+                    request.automaticallyDetectsLanguage = false
+                    let supportedLanguages = (try? request.supportedRecognitionLanguages()) ?? []
+                    let preferredLanguages = ["fr-FR", "en-US", "es-ES", "pt-BR", "ar-SA"].filter { supportedLanguages.contains($0) }
+                    if !preferredLanguages.isEmpty { request.recognitionLanguages = Array(preferredLanguages.prefix(2)) }
+                    request.usesCPUOnly = true
+                    #elseif os(macOS)
                     request.usesCPUOnly = true
                     #endif
                     do {

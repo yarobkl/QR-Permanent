@@ -512,3 +512,5 @@
 "Vidéos" = "الفيديوهات";
 "Vision et Apple Intelligence si disponible. Les mots de passe et textes reconnus ne sont pas conservés." = "Vision وApple Intelligence عند توفرها. لا يتم حفظ النصوص أو كلمات المرور المعروفة.";
 "Écriture manuscrite" = "الكتابة اليدوية";
+"Inclure les éléments iCloud" = "تضمين عناصر iCloud";
+"Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "قد يؤدي ذلك إلى تنزيل المعاينات والملفات الأصلية من iCloud. يوصى باستخدام Wi-Fi.";
