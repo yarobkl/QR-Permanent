@@ -516,3 +516,12 @@
 "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "Isso pode baixar prévias e originais do iCloud. Prefira Wi-Fi.";
 "Modifier le texte" = "Editar texto";
 "Glissez le bloc pour le déplacer." = "Arraste o bloco de texto para movê-lo.";
+
+
+/* Photo verification coverage */
+"Vérification partielle" = "Verificação parcial";
+"Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties." = "Comparação visual por lotes de fotos locais. Correspondências entre lotes não são garantidas.";
+"Poursuivre la vérification locale" = "Continuar verificação local";
+"Vérification des fichiers" = "Verificação de arquivos";
+"Mettre en pause" = "Pausar";
+"%lld élément(s) recensé(s)" = "%lld item(ns) identificado(s)";

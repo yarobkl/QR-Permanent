@@ -27,6 +27,19 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(app.buttons["cleaner-mark"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format:"enabled == true"), object:app.buttons["cleaner-mark"])], timeout: 35), .completed, app.debugDescription)
     }
+    func testPartialCoverageNeverDisplaysFalseZero() {
+        let app = self.app("--cleaner-fixture-partial-coverage")
+        open(app)
+        let exact = app.buttons["cleaner-category-duplicates"]
+        let videos = app.buttons["cleaner-category-videos"]
+        let similar = app.buttons["cleaner-category-similar"]
+        XCTAssertTrue(exact.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(exact.value as? String, "Vérification partielle")
+        XCTAssertEqual(videos.value as? String, "Non vérifié")
+        XCTAssertEqual(similar.value as? String, "Vérification partielle")
+        XCTAssertTrue(app.buttons["cleaner-continue-verification"].exists)
+    }
+
     func testExistingTabsAndCleanerEntry() {
         let app = app("--cleaner-fixture")
         for tab in ["Nouveau Code","Mes Codes","Studio PDF","Stockage","Réglages"] {
@@ -478,6 +491,7 @@ final class PhotoCleanerTests: XCTestCase {
     }
 
 }
+
 
 
 

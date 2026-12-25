@@ -516,3 +516,12 @@
 "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi.";
 "Modifier le texte" = "Modifier le texte";
 "Glissez le bloc pour le déplacer." = "Glissez le bloc pour le déplacer.";
+
+
+/* Photo verification coverage */
+"Vérification partielle" = "Vérification partielle";
+"Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties." = "Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties.";
+"Poursuivre la vérification locale" = "Poursuivre la vérification locale";
+"Vérification des fichiers" = "Vérification des fichiers";
+"Mettre en pause" = "Mettre en pause";
+"%lld élément(s) recensé(s)" = "%lld élément(s) recensé(s)";

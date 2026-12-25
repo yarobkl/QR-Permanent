@@ -516,3 +516,12 @@
 "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "This may download previews and originals from iCloud. Wi-Fi is recommended.";
 "Modifier le texte" = "Edit text";
 "Glissez le bloc pour le déplacer." = "Drag the text block to move it.";
+
+
+/* Photo verification coverage */
+"Vérification partielle" = "Partial verification";
+"Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties." = "Visual comparison in batches of local photos. Matches between batches are not guaranteed.";
+"Poursuivre la vérification locale" = "Continue local verification";
+"Vérification des fichiers" = "File verification";
+"Mettre en pause" = "Pause";
+"%lld élément(s) recensé(s)" = "%lld item(s) listed";

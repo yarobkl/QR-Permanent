@@ -108,6 +108,42 @@ struct PhotoCleanerLogicTests {
         check(unresolvedReview.markAllInScope() && unresolvedReview.selected.first?.bytes == nil, "unresolved originals are still honestly unknown")
         unresolvedReview.updateSizes(["size": 64])
         check(unresolvedReview.selected.first?.bytes == 64 && CleanerLogic.estimatedBytes(unresolvedReview.selected) == 64, "pre-delete retry updates exact review and completion snapshot")
+        var coverage = CleanerCoverage()
+        coverage.exactExpected = ["image-1", "image-2"]
+        coverage.exactVerified = ["image-1"]
+        coverage.videoExpected = ["video"]
+        coverage.visualExpected = ["image-1", "image-2"]
+        coverage.visualVerified = ["image-1"]
+        coverage.visualAttempted = ["image-1"]
+        check(coverage.status(.duplicates) == .partial, "zero exact suggestions cannot imply verification on partial originals")
+        check(coverage.status(.videos) == .unverified, "unknown video has its own unverified status")
+        coverage.videoVerified.insert("video")
+        check(coverage.status(.videos) == .verified, "missing photo bytes never invalidate video coverage")
+        check(coverage.status(.similar) == .partial, "visual limit cannot be displayed as zero verified")
+        check(coverage.retryOriginalIDs(limit: 1) == ["image-2"], "retry only unresolved originals")
+        coverage.originalRetried.insert("image-2")
+        check(coverage.hasMoreWork, "remaining visual window can resume even after original retry")
+        coverage.visualAttempted.insert("image-2"); coverage.visualVerified.insert("image-2"); coverage.visualWindows = 2
+        check(!coverage.hasMoreWork && coverage.status(.similar) == .partial, "separate windows never claim exhaustive cross-window matches")
+        let persistedCoverage = try! JSONDecoder().decode(CleanerCoverage.self, from: JSONEncoder().encode(coverage))
+        check(persistedCoverage == coverage, "checkpoint persists coverage and retry history")
+        coverage.remove(["image-2"])
+        check(coverage.status(.duplicates) == .verified && !coverage.originalRetried.contains("image-2"), "removed original removed from coverage")
+        var massiveCoverage = CleanerCoverage()
+        massiveCoverage.exactExpected = Set((0..<15_247).map { "asset-\($0)" })
+        massiveCoverage.exactVerified = Set((0..<15_000).map { "asset-\($0)" })
+        let firstRetry = massiveCoverage.retryOriginalIDs(limit: 48)
+        massiveCoverage.originalRetried.formUnion(firstRetry)
+        let secondRetry = massiveCoverage.retryOriginalIDs(limit: 48)
+        check(firstRetry.count == 48 && secondRetry.count == 48 && Set(firstRetry).isDisjoint(with: secondRetry), "15k library advances without repeating the prior originals")
+        let beforeProgress = massiveCoverage
+        massiveCoverage.originalRetried.formUnion(secondRetry)
+        check(CleanerCoverage.shouldContinue(previous: beforeProgress, current: massiveCoverage, elapsed: 40, active: true, thermalOK: true, cancelled: false), "foreground auto-advances to next distinct window")
+        check(!CleanerCoverage.shouldContinue(previous: massiveCoverage, current: massiveCoverage, elapsed: 40, active: true, thermalOK: true, cancelled: false), "unchanged coverage stops to avoid infinite retry")
+        check(!CleanerCoverage.shouldContinue(previous: beforeProgress, current: massiveCoverage, elapsed: 480, active: true, thermalOK: true, cancelled: false), "foreground comparison pauses at session budget")
+        check(!CleanerCoverage.shouldContinue(previous: beforeProgress, current: massiveCoverage, elapsed: 40, active: false, thermalOK: true, cancelled: false), "background pauses comparison")
+        check(!CleanerCoverage.shouldContinue(previous: beforeProgress, current: massiveCoverage, elapsed: 40, active: true, thermalOK: false, cancelled: false), "thermal warning pauses comparison")
+        check(!CleanerCoverage.shouldContinue(previous: beforeProgress, current: massiveCoverage, elapsed: 40, active: true, thermalOK: true, cancelled: true), "explicit pause stops auto-advancement")
         let many = (0..<15376).map { CleanerEntry(id: "item-\($0)", category: .gallery, bytes: nil, created: d, modified: d, keeper: nil) }
         var huge = CleanerSession(candidates: [], gallery: many, protectedIDs: ["item-1"], scope: .gallery)
         check(huge.markAllInScope() && huge.selected.count == 15375 && huge.undo() && huge.selected.isEmpty, "15k bulk selection and single undo")
@@ -183,5 +219,6 @@ struct PhotoCleanerLogicTests {
         print("CLEANER_LOGIC_OK \(count) checks")
     }
 }
+
 
 

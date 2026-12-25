@@ -199,6 +199,70 @@ enum CleanerVisualMatcher {
 }
 #endif
 
+// Coverage describes what was actually checked, separately from the number
+// of removal suggestions. Identifiers are already local PhotoKit identifiers.
+struct CleanerCoverage: Codable, Equatable, Sendable {
+    var exactExpected = Set<String>()
+    var exactVerified = Set<String>()
+    var videoExpected = Set<String>()
+    var videoVerified = Set<String>()
+    var visualExpected = Set<String>()
+    var visualVerified = Set<String>()
+    var visualAttempted = Set<String>()
+    var originalRetried = Set<String>()
+    var visualWindows = 0
+
+    enum State: Equatable { case verified, partial, unverified }
+
+    func status(_ category: CleanerCategory) -> State {
+        let expected: Set<String>, verified: Set<String>
+        switch category {
+        case .duplicates: expected = exactExpected; verified = exactVerified
+        case .videos: expected = videoExpected; verified = videoVerified
+        case .similar:
+            expected = visualExpected; verified = visualVerified
+            // A collection compared in separate windows does not guarantee
+            // matches across every window, even if all thumbnails were read.
+            if visualWindows > 1 && !verified.isEmpty { return .partial }
+        default: return .verified
+        }
+        let count = verified.intersection(expected).count
+        if count == expected.count { return .verified }
+        return count == 0 ? .unverified : .partial
+    }
+
+    var hasMoreWork: Bool {
+        !exactExpected.subtracting(exactVerified).subtracting(originalRetried).isEmpty ||
+        !videoExpected.subtracting(videoVerified).subtracting(originalRetried).isEmpty ||
+        !visualExpected.subtracting(visualAttempted).isEmpty
+    }
+
+    // One foreground request advances successive bounded windows for up to
+    // eight minutes. No-progress windows, cancellation and poor device thermal
+    // conditions stop immediately; completed checkpoint work is never repeated.
+    static let foregroundSessionLimit: TimeInterval = 480
+    static func shouldContinue(previous: CleanerCoverage?, current: CleanerCoverage,
+                               elapsed: TimeInterval, active: Bool, thermalOK: Bool, cancelled: Bool) -> Bool {
+        guard current.hasMoreWork, active, thermalOK, !cancelled,
+              elapsed < foregroundSessionLimit else { return false }
+        if let previous { return previous != current }
+        return true
+    }
+
+    func retryOriginalIDs(limit: Int) -> [String] {
+        let videos = videoExpected.subtracting(videoVerified).subtracting(originalRetried).sorted()
+        let photos = exactExpected.subtracting(exactVerified).subtracting(originalRetried).sorted()
+        return Array((videos + photos).prefix(max(0, limit)))
+    }
+
+    mutating func remove(_ ids: Set<String>) {
+        exactExpected.subtract(ids); exactVerified.subtract(ids)
+        videoExpected.subtract(ids); videoVerified.subtract(ids)
+        visualExpected.subtract(ids); visualVerified.subtract(ids)
+        visualAttempted.subtract(ids); originalRetried.subtract(ids)
+    }
+}
+
 enum CleanerLogic {
     // Reuse a measured size only for the same asset revision. Existing valid
     // measurements survive; a failed retry cannot erase or turn them into zero.
@@ -456,5 +520,6 @@ struct CleanerSession {
         if decisions[id] == .mark { decisions[id] = .keep; markedIDs.remove(id) }
     }
 }
+
 
 

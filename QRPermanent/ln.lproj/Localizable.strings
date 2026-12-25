@@ -516,3 +516,12 @@
 "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "Ekoki kozwa bililingi ya liboso mpe bafichiers ya ebandeli na iCloud. Salelá Wi-Fi soki ekoki.";
 "Modifier le texte" = "Bongisá makomi";
 "Glissez le bloc pour le déplacer." = "Bendá eteni ya makomi mpo na kotindika yango.";
+
+
+/* Photo verification coverage */
+"Vérification partielle" = "Botali ndambo";
+"Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties." = "Bilili ya telefone etalelami na biteni. Boyokani kati na biteni nyonso endimisami te.";
+"Poursuivre la vérification locale" = "Kokoba botali na telefone";
+"Vérification des fichiers" = "Botali bafishi";
+"Mettre en pause" = "Kopemisa";
+"%lld élément(s) recensé(s)" = "Biloko %lld etángami";

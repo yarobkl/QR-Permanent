@@ -516,3 +516,12 @@
 "Cela peut télécharger les aperçus et les originaux depuis iCloud. Utilisez de préférence le Wi-Fi." = "قد يؤدي ذلك إلى تنزيل المعاينات والملفات الأصلية من iCloud. يوصى باستخدام Wi-Fi.";
 "Modifier le texte" = "تعديل النص";
 "Glissez le bloc pour le déplacer." = "اسحب كتلة النص لنقلها.";
+
+
+/* Photo verification coverage */
+"Vérification partielle" = "تحقق جزئي";
+"Comparaison visuelle par lots de photos locales. Les correspondances entre lots ne sont pas garanties." = "تُقارَن الصور المحلية بصريًا على دفعات. لا يمكن ضمان التطابق بين الدفعات.";
+"Poursuivre la vérification locale" = "متابعة التحقق المحلي";
+"Vérification des fichiers" = "التحقق من الملفات";
+"Mettre en pause" = "إيقاف مؤقت";
+"%lld élément(s) recensé(s)" = "تم حصر %lld عنصر";
