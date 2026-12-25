@@ -278,6 +278,21 @@ enum CleanerLogic {
         }
     }
 
+    // Metadata discovery is independent of original-byte reads. Pick each
+    // unmeasured revision once per pass so unavailable originals cannot stall
+    // the entire gallery or silently become zero-byte files.
+    static func pendingSizeEntries(_ entries: [CleanerEntry], attempted: Set<String>, limit: Int) -> [CleanerEntry] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var result: [CleanerEntry] = []
+        for item in entries where (item.bytes ?? 0) <= 0 && !attempted.contains(item.id) {
+            guard seen.insert(item.id).inserted else { continue }
+            result.append(item)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
     static let largeVideoBytes: Int64 = 50_000_000
 
     // Only identical, complete resource hashes are classified as duplicates.

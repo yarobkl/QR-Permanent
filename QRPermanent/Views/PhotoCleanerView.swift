@@ -2230,6 +2230,8 @@ private struct CleanerSmartSaved: Codable {
     var complete = false
     var favorites = Set<String>()
     var usedAI = false
+    // Optional for compatibility with existing saved scans.
+    var sizeAttempted: Set<String>? = nil
 }
 
 private struct CleanerSmartDelta: Sendable {
@@ -2251,9 +2253,12 @@ private final class CleanerSmartModel: ObservableObject {
     @Published var denied = false
     @Published var awaitingPermission = false
     @Published var preparationFailed = false
+    @Published var measuringSizes = false
     @Published var limited = false
     @Published var changed = false
     private var task: Task<Void, Never>?
+    private var sizeTask: Task<Void, Never>?
+    private var sizeToken: UUID?
     private var lastSave = Date.distantPast
     private static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("QRPhotoScan", isDirectory: true)
@@ -2278,6 +2283,7 @@ private final class CleanerSmartModel: ObservableObject {
             guard let asset = assets[hit.id], !asset.isHidden, asset.modificationDate == hit.item.modified else { return false }
             return true
         }
+        saved.sizeAttempted?.formIntersection(Set(saved.hits.map(\.id)))
         saved.favorites.formIntersection(Set(assets.keys)); saved.favorites.formUnion(assets.values.filter(\.isFavorite).map(\.localIdentifier))
         changed = saved.hits.count != previousCount
         scope = saved.scope; all = saved.all; filters = saved.filters; allowNetwork = saved.allowNetwork; result = saved
@@ -2286,11 +2292,11 @@ private final class CleanerSmartModel: ObservableObject {
     func checkAccess() {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status != .authorized && status != .limited && !scanning {
-            result = nil; try? FileManager.default.removeItem(at: Self.url)
+            stopSizes(); result = nil; try? FileManager.default.removeItem(at: Self.url)
         }
         if status == .authorized || status == .limited {
             let isLimited = status == .limited
-            if limited != isLimited && !scanning { result = nil; limited = isLimited; restore() }
+            if limited != isLimited && !scanning { stopSizes(); result = nil; limited = isLimited; restore() }
             limited = isLimited
         }
     }
@@ -2305,15 +2311,92 @@ private final class CleanerSmartModel: ObservableObject {
         } catch { /* Existing protected checkpoint remains valid. */ }
     }
 
-    func stop() { task?.cancel(); persist(force: true) }
+    func stop() { task?.cancel(); stopSizes() }
+
+    func stopSizes() {
+        sizeToken = nil
+        sizeTask?.cancel(); sizeTask = nil
+        measuringSizes = false
+        persist(force: true)
+    }
+
+    var hasPendingSizes: Bool {
+        guard let result else { return false }
+        let attempted = result.sizeAttempted ?? []
+        return result.hits.contains { ($0.item.bytes ?? 0) <= 0 && !attempted.contains($0.id) }
+    }
+
+    func reuseSizes(from entries: [CleanerEntry]) {
+        guard var saved = result else { return }
+        let merged = CleanerLogic.fillingMissingSizes(saved.hits.map(\.item), from: entries)
+        guard zip(saved.hits, merged).contains(where: { $0.0.item.bytes != $0.1.bytes }) else { return }
+        for index in saved.hits.indices { saved.hits[index].item = merged[index] }
+        result = saved; persist()
+    }
+
+    // Keep result cards and selection available while measuring originals.
+    // Local-only is the default; explicit iCloud opt-in belongs to this scan.
+    // A turn is bounded and checkpointed, so it remains resumable after closing.
+    func startSizes(retryUnknown: Bool = false) {
+        guard !scanning, !measuringSizes, var saved = result, !saved.hits.isEmpty else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-qa-initial-unknown-size") { return }
+        #endif
+        if retryUnknown { saved.sizeAttempted = []; result = saved }
+        guard hasPendingSizes else { return }
+        let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard authorization == .authorized || authorization == .limited else { return }
+        let network = saved.allowNetwork
+        let token = UUID(); sizeToken = token; measuringSizes = true
+        sizeTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.sizeToken == token {
+                    self.sizeToken = nil; self.sizeTask = nil; self.measuringSizes = false
+                    self.persist(force: true)
+                }
+            }
+            let started = Date()
+            while !Task.isCancelled, self.sizeToken == token,
+                  Date().timeIntervalSince(started) < 480,
+                  ProcessInfo.processInfo.thermalState != .serious,
+                  ProcessInfo.processInfo.thermalState != .critical,
+                  let current = self.result {
+                guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == authorization else { return }
+                let pending = CleanerLogic.pendingSizeEntries(current.hits.map(\.item),
+                    attempted: current.sizeAttempted ?? [], limit: network ? 4 : 12)
+                guard !pending.isEmpty else { return }
+                let sizes = await PhotoCleanerModel.measuredSizes(pending, allowNetwork: network)
+                guard !Task.isCancelled, self.sizeToken == token,
+                      PHPhotoLibrary.authorizationStatus(for: .readWrite) == authorization,
+                      var latest = self.result else { return }
+                let attempted = Set(pending.map(\.id))
+                latest.sizeAttempted = (latest.sizeAttempted ?? []).union(attempted)
+                for index in latest.hits.indices {
+                    if let size = sizes[latest.hits[index].id], size > 0 {
+                        latest.hits[index].item = latest.hits[index].item.withBytes(size)
+                    }
+                }
+                self.result = latest
+                self.persist()
+                #if DEBUG && targetEnvironment(simulator)
+                CleanerStageQA.record("smart-progressive-sizes:known=\(latest.hits.filter { ($0.item.bytes ?? 0) > 0 }.count) total=\(latest.hits.count) bytes=\(CleanerLogic.estimatedBytes(latest.hits.map(\.item)))")
+                #endif
+                await Task.yield()
+            }
+        }
+    }
+
     func remove(_ ids: Set<String>) {
-        result?.hits.removeAll { ids.contains($0.id) }; persist(force: true)
+        result?.hits.removeAll { ids.contains($0.id) }
+        result?.sizeAttempted?.subtract(ids)
+        persist(force: true)
     }
     func applySizes(_ sizes: [String: Int64]) {
         guard !sizes.isEmpty else { return }
         guard var saved = result else { return }
         saved.hits = saved.hits.map { hit in
-            var copy = hit; if let size = sizes[hit.id] { copy.item = hit.item.withBytes(size) }; return copy
+            var copy = hit; if let size = sizes[hit.id], size > 0 { copy.item = hit.item.withBytes(size) }; return copy
         }
         result = saved
         persist(force: true)
@@ -2321,12 +2404,18 @@ private final class CleanerSmartModel: ObservableObject {
 
     func start(resume: Bool = false) {
         guard !scanning, all || !filters.isEmpty else { return }
+        stopSizes()
         let chosenScope = scope, chosenAll = all, chosenFilters = filters, network = allowNetwork
+        let previousMeasurements = result?.hits.map(\.item) ?? []
         let prior = resume ? result : nil
         scanning = true; denied = false; preparationFailed = false; changed = false
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.scanning = false; self.awaitingPermission = false; self.task = nil; self.persist(force: true) }
+            defer {
+                self.scanning = false; self.awaitingPermission = false; self.task = nil
+                self.persist(force: true)
+                if !Task.isCancelled, self.result?.complete == true { self.startSizes() }
+            }
             var permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             #if DEBUG && targetEnvironment(simulator)
             CleanerStageQA.record("smart-start-permission:\(permission.rawValue)")
@@ -2371,6 +2460,27 @@ private final class CleanerSmartModel: ObservableObject {
             // Fast metadata-only path for all screenshots/videos. OCR is called
             // only when the user has selected semantic categories.
             let requested = chosenAll ? Set<CleanerSmartCategory>() : chosenFilters
+            // A plain gallery / captures / videos scan never awaits PhotoKit
+            // original reads. Publish metadata in large inexpensive batches.
+            if requested.isEmpty {
+                while scan.checked < assets.count {
+                    guard !Task.isCancelled else { return }
+                    guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
+                        self.result = nil; try? FileManager.default.removeItem(at: Self.url); return
+                    }
+                    let upper = min(scan.checked + 512, assets.count)
+                    for asset in assets[scan.checked..<upper] {
+                        guard !asset.isHidden else { continue }
+                        let category: CleanerCategory = chosenScope == .screenshots || asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshots : (asset.mediaType == .video ? .videos : .gallery)
+                        if asset.isFavorite { scan.favorites.insert(asset.localIdentifier) }
+                        scan.hits.append(CleanerSmartHit(item: PhotoCleanerModel.entry(asset, category, bytes: nil), labels: []))
+                    }
+                    scan.checked = upper
+                    self.result = scan; self.persist(); await Task.yield()
+                }
+            }
+            // Semantic classification still requires thumbnails, but never
+            // waits for original bytes before showing its matching results.
             while scan.checked < assets.count {
                 guard !Task.isCancelled else { return }
                 guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
@@ -2378,9 +2488,9 @@ private final class CleanerSmartModel: ObservableObject {
                 }
                 // Keep OCR requests serial on the simulator, whose Vision models are CPU-only.
                 #if targetEnvironment(simulator)
-                let batchSize = requested.isEmpty ? (network ? 3 : 12) : 1
+                let batchSize = 1
                 #else
-                let batchSize = network || !requested.isEmpty ? 3 : 12
+                let batchSize = 3
                 #endif
                 let upper = min(scan.checked + batchSize, assets.count)
                 let batch = Array(assets[scan.checked..<upper])
@@ -2403,7 +2513,12 @@ private final class CleanerSmartModel: ObservableObject {
                 self.result = scan; self.persist(); await Task.yield()
             }
             scan.hits.sort { ($0.item.created ?? .distantPast) > ($1.item.created ?? .distantPast) }
+            let remeasured = CleanerLogic.fillingMissingSizes(scan.hits.map(\.item), from: previousMeasurements)
+            for index in scan.hits.indices { scan.hits[index].item = remeasured[index] }
             scan.complete = true; self.result = scan; self.persist(force: true)
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("smart-progressive-count:total=\(scan.hits.count) known=\(scan.hits.filter { ($0.item.bytes ?? 0) > 0 }.count)")
+            #endif
         }
     }
 
@@ -2469,14 +2584,8 @@ private final class CleanerSmartModel: ObservableObject {
             delta.usedAI = classified.usedAppleIntelligence
             guard !labels.isEmpty else { return delta }
         }
-        #if DEBUG && targetEnvironment(simulator)
-        let forceInitialUnknown = ProcessInfo.processInfo.arguments.contains("--cleaner-qa-initial-unknown-size")
-        #else
-        let forceInitialUnknown = false
-        #endif
-        let bytes = forceInitialUnknown ? nil : await PhotoCleanerModel.assetBytes(asset, allowNetwork: network)
         let category: CleanerCategory = scope == .screenshots || asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshots : (asset.mediaType == .video ? .videos : .gallery)
-        delta.hit = CleanerSmartHit(item: PhotoCleanerModel.entry(asset, category, bytes: bytes), labels: labels)
+        delta.hit = CleanerSmartHit(item: PhotoCleanerModel.entry(asset, category, bytes: nil), labels: labels)
         return delta
     }
 }
@@ -2565,14 +2674,31 @@ private struct CleanerSmartView: View {
                                     .accessibilityIdentifier("smart-result-size")
                                 Text(tr(result.scope.title)).font(.caption).foregroundStyle(.secondary)
                                 Text("\(result.checked) / \(result.total)").font(.caption).foregroundStyle(.secondary)
-                                if result.hits.contains(where: { $0.item.bytes == nil }) { Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(result.hits.filter { $0.item.bytes == nil }.count))).font(.caption).foregroundStyle(.secondary) }
+                                if model.measuringSizes {
+                                    HStack {
+                                        ProgressView()
+                                        Text(tr("Mesure des tailles…")).font(.caption)
+                                        Spacer()
+                                        Text("\(result.hits.filter { ($0.item.bytes ?? 0) > 0 }.count) / \(result.hits.count)")
+                                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                        Button(tr("Annuler")) { model.stopSizes() }
+                                    }.accessibilityIdentifier("smart-size-progress")
+                                } else if result.hits.contains(where: { $0.item.bytes == nil }) {
+                                    Button(tr("Mesurer les tailles manquantes")) {
+                                        model.startSizes(retryUnknown: !model.hasPendingSizes)
+                                    }.accessibilityIdentifier("smart-resume-sizes")
+                                }
+                                if result.hits.contains(where: { $0.item.bytes == nil }) {
+                                    Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(result.hits.filter { $0.item.bytes == nil }.count)))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 if result.unreadable > 0 { Text(tr("Certains éléments ou catégories n’ont pas pu être vérifiés.")).font(.caption).foregroundStyle(.secondary) }
                                 if model.changed { Text(tr("Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire.")).font(.caption).foregroundStyle(.secondary) }
                                 if !result.complete { Button(tr("Reprendre le scan")) { editFilters = false; model.start(resume: true) } }
                                 Button(tr(editFilters ? "Masquer les filtres" : "Modifier les filtres")) { editFilters.toggle() }.accessibilityIdentifier("smart-edit-filters")
                             }
                             if !result.hits.isEmpty {
-                                Button { review = true } label: {
+                                Button { model.stopSizes(); review = true } label: {
                                     Label(tr("Vérifier la sélection"), systemImage: "square.grid.3x3").frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("smart-review")
                             }
@@ -2593,11 +2719,28 @@ private struct CleanerSmartView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(Text(verbatim: tr("Tri intelligent"))).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Fermer")) { dismiss() }.disabled(model.scanning) } }
-            .interactiveDismissDisabled(model.scanning)
-            .task { model.restore() }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Fermer")) { model.stop(); dismiss() } } }
+            .task {
+                model.restore()
+                model.reuseSizes(from: parent.gallery + parent.entries)
+                if model.result?.complete == true { model.startSizes() }
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--cleaner-progressive-proof") {
+                    if let saved = model.result, saved.complete {
+                        CleanerStageQA.record("smart-progressive-restored:total=\(saved.hits.count) known=\(saved.hits.filter { ($0.item.bytes ?? 0) > 0 }.count)")
+                    } else {
+                        model.scope = .gallery; model.all = true
+                        model.allowNetwork = false; model.start()
+                    }
+                }
+                #endif
+            }
+            .onDisappear { model.stop() }
+            .onChange(of: model.scanning) { _, active in
+                if !active { model.reuseSizes(from: parent.gallery + parent.entries) }
+            }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { model.persist(force: true) }
+                if phase == .background { model.stop() }
                 if phase == .active { model.checkAccess() }
             }
             .sheet(isPresented: $review) {
@@ -2618,3 +2761,13 @@ private struct CleanerSmartView: View {
 }
 
 
+
+
+#if DEBUG && targetEnvironment(simulator)
+// Native simulator-only entry into the real smart-scan screen; no mocked
+// PhotoKit results, no production permission override, no deletion.
+@MainActor
+struct CleanerProgressiveProofView: View {
+    var body: some View { CleanerSmartView(parent: PhotoCleanerModel.shared) }
+}
+#endif

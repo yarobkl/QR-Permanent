@@ -42,9 +42,21 @@ private struct AppLanguageRoot: View {
     }
     @State private var startedAt: Date?
 
+    @ViewBuilder private var rootContent: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-progressive-proof") {
+            CleanerProgressiveProofView()
+        } else {
+            RootTabView()
+        }
+        #else
+        RootTabView()
+        #endif
+    }
+
     var body: some View {
         let language = AppLanguage.resolve(selectedLanguage, preferredLanguages: Locale.preferredLanguages)
-        RootTabView()
+        rootContent
             .environment(\.locale, Locale(identifier: language.rawValue))
             .environment(\.layoutDirection, language.isRightToLeft ? .rightToLeft : .leftToRight)
             .overlay {

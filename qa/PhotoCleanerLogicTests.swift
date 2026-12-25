@@ -100,6 +100,24 @@ struct PhotoCleanerLogicTests {
         check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeOther]).first?.bytes == nil, "different asset cannot fill missing bytes")
         check(CleanerLogic.fillingMissingSizes([sizeKnown], from: [sizeUnknown]).first?.bytes == 42, "unknown cannot erase measured bytes")
         check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeKnown.withBytes(0)]).first?.bytes == nil, "zero is not a measured original")
+        // A 3,799-item screenshot gallery (as reported by the user) and the
+        // full 15,247-item library must become selectable with nil sizes.
+        for total in [3799, 15247] {
+            let entries = (0..<total).map { index in
+                CleanerEntry(id: "fixture-\(index)", category: .screenshots, bytes: nil, created: d, modified: d, keeper: nil)
+            }
+            let firstBatch = CleanerLogic.pendingSizeEntries(entries, attempted: [], limit: 12)
+            check(entries.count == total && firstBatch.count == 12 && firstBatch.allSatisfy { $0.bytes == nil }, "metadata-first gallery \(total)")
+            let tried = Set(firstBatch.map(\.id))
+            let secondBatch = CleanerLogic.pendingSizeEntries(entries, attempted: tried, limit: 12)
+            check(secondBatch.count == 12 && tried.isDisjoint(with: secondBatch.map(\.id)), "resume skips attempted originals \(total)")
+            let measured = entries[0].withBytes(46_183)
+            let mixed = CleanerLogic.fillingMissingSizes(entries, from: [measured])
+            check(mixed[0].bytes == 46_183 && mixed[1].bytes == nil && CleanerLogic.estimatedBytes(mixed) == 46_183, "progressive exact subtotal \(total)")
+            check(CleanerLogic.pendingSizeEntries(mixed, attempted: [], limit: 1).first?.id == entries[1].id, "known original excluded from measurement \(total)")
+            check(CleanerLogic.pendingSizeEntries(entries, attempted: Set(entries.map(\.id)), limit: 12).isEmpty, "no automatic retry loop \(total)")
+        }
+        check(CleanerLogic.pendingSizeEntries([sizeUnknown, sizeUnknown], attempted: [], limit: 9).count == 1, "deduplicated measurement batch")
         var sizedReview = CleanerSession(candidates: [sizeUnknown], gallery: [sizeKnown], protectedIDs: [], scope: .screenshots)
         check(sizedReview.markAllInScope() && sizedReview.selected.first?.bytes == 42, "review keeps known gallery bytes for matching candidate")
         sizedReview.updateSizes(["size": 0])

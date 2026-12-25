@@ -455,6 +455,18 @@ final class PhotoCleanerTests: XCTestCase {
         let digits = label.compactMap(\.wholeNumberValue)
         XCTAssertTrue(digits.contains(where: { $0 > 0 }), "Expected a positive measured size; got \(label)", file: file, line: line)
     }
+    // Metadata count may be available immediately; wait for the real
+    // progressive measurement rather than assuming it completed with discovery.
+    private func waitForSmartKnownSize(_ element: XCUIElement, timeout: TimeInterval = 180, file: StaticString = #filePath, line: UInt = #line) {
+        let measured = NSPredicate { object, _ in
+            guard let element = object as? XCUIElement, element.exists else { return false }
+            let label = element.label
+            return !label.lowercased().contains("inconnue") && !label.contains("≥")
+                && label.compactMap(\.wholeNumberValue).contains(where: { $0 > 0 })
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: measured, object: element)], timeout: timeout), .completed, file: file, line: line)
+        assertPositiveKnownSize(element, file: file, line: line)
+    }
     func testSmartNativeVideoWeightsAndSemanticFilter() {
         let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
         let monitor = addUIInterruptionMonitor(withDescription: "Synthetic library permission") { alert in
@@ -478,7 +490,8 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(count.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertGreaterThan(Int(count.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0)
         let size = app.staticTexts["smart-result-size"]
-        assertPositiveKnownSize(size)
+        XCTAssertTrue(app.buttons["smart-review"].isEnabled, "Gallery selection must be available independently of original sizes")
+        waitForSmartKnownSize(size)
         let expectedVideoSize = size.label
         let videoProof = XCTAttachment(screenshot: app.screenshot()); videoProof.name = "Native video resource size"; videoProof.lifetime = .keepAlways; add(videoProof)
         app.buttons["smart-review"].tap()
@@ -504,7 +517,7 @@ final class PhotoCleanerTests: XCTestCase {
         let progress = app.staticTexts["smart-result-count"]
         XCTAssertTrue(progress.waitForExistence(timeout: 360), app.debugDescription)
         XCTAssertGreaterThan(Int(progress.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0, "The imported real receipt should be recognized by Vision. \(app.debugDescription)")
-        assertPositiveKnownSize(app.staticTexts["smart-result-size"])
+        waitForSmartKnownSize(app.staticTexts["smart-result-size"])
         let receiptProof = XCTAttachment(screenshot: app.screenshot()); receiptProof.name = "Native semantic receipt result"; receiptProof.lifetime = .keepAlways; add(receiptProof)
     }
 
