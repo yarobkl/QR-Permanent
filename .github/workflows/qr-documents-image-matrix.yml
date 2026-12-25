@@ -1,0 +1,22 @@
+name: QR document image acceptance matrix (read-only QA)
+on:
+  push:
+    branches: [qa/qr-documents-image-matrix]
+permissions:
+  contents: read
+jobs:
+  vision:
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run document and receipt image matrix with native Vision
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 QRPermanent/Models/PhotoSmartClassifier.swift qa/DocumentImageMatrix.swift -o "$RUNNER_TEMP/document-matrix"
+          "$RUNNER_TEMP/document-matrix" | tee "$RUNNER_TEMP/document-matrix.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: document-matrix-result
+          path: ${{ runner.temp }}/document-matrix.log
