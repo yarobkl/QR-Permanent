@@ -37,7 +37,9 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertEqual(exact.value as? String, "Vérification partielle")
         XCTAssertEqual(videos.value as? String, "Non vérifié")
         XCTAssertEqual(similar.value as? String, "Vérification partielle")
-        XCTAssertTrue(app.buttons["cleaner-continue-verification"].exists)
+        let resume = app.buttons["cleaner-continue-verification"]
+        for _ in 0..<4 where !resume.isHittable { app.swipeUp() }
+        XCTAssertTrue(resume.waitForExistence(timeout: 10) && resume.isHittable, app.debugDescription)
     }
 
     func testExistingTabsAndCleanerEntry() {
@@ -398,9 +400,10 @@ final class PhotoCleanerTests: XCTestCase {
     // No real deletion: validates the measured photo size before confirmation.
     func testSmartNativeUnknownPhotoSizeIsMeasuredInReview() {
         let app = XCUIApplication()
+        continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr",
                                "--cleaner-real-simulator", "--cleaner-qa-fresh", "--cleaner-qa-initial-unknown-size",
-                               "--cleaner-qa-force-resource-size"]
+                               "--cleaner-qa-force-resource-size", "--cleaner-qa-stable-scan"]
         app.launch()
         let tab = app.tabBars.buttons["Stockage"]
         XCTAssertTrue(tab.waitForExistence(timeout: 25), app.debugDescription); tab.tap()

@@ -1441,14 +1441,14 @@ final class StudioDirectSaveTests: XCTestCase {
     // Synthetic one-page document, real native PDF annotations and copy/export path.
     func testReeditMoveAndDeleteValidatedText() throws {
         let app = openFixture("--qr-pdf-fixture-verify-text-reedit")
-        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
-        let counter = app.buttons["studio-page-index"]
+        var canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        var counter = app.buttons["studio-page-index"]
         let input = app.textViews["studio-form-manual-text"]
         let confirm = app.buttons["studio-form-manual-confirm"].firstMatch
         let modify = app.buttons["studio-text-edit"]
         let remove = app.buttons["studio-text-delete"]
         let selection = app.descendants(matching: .any)["studio-text-selection"].firstMatch
-        let save = app.buttons["studio-pdf-save"]
+        var save = app.buttons["studio-pdf-save"]
         func count(_ n: Int) {
             let check = NSPredicate { _, _ in
                 (counter.value as? String ?? "").contains("text=\(n) ·")
@@ -1510,8 +1510,18 @@ final class StudioDirectSaveTests: XCTestCase {
         XCTAssertTrue(reopen.waitForExistence(timeout: 8))
         reopen.tap()
         XCTAssertTrue(app.navigationBars["Remplir et signer"].waitForExistence(timeout: 12))
+        // SwiftUI retains the earlier editor beneath the preview. Resolve
+        // controls on the newest full-screen editor, not duplicate IDs behind it.
+        let counters = app.buttons.matching(identifier: "studio-page-index").allElementsBoundByIndex
+        counter = try XCTUnwrap(counters.last)
+        canvas = try XCTUnwrap(app.descendants(matching: .any).matching(identifier: "studio-form-page").allElementsBoundByIndex.last)
+        save = try XCTUnwrap(app.buttons.matching(identifier: "studio-pdf-save").allElementsBoundByIndex.last)
         count(1)
-        XCTAssertFalse(modify.exists, "The reopened editor starts with no selection")
+        XCTAssertTrue((counter.value as? String ?? "").hasSuffix("selected=-"), "The reopened editor starts with no selection")
+        func reopenedSelected() -> Bool {
+            let value = counter.value as? String ?? ""
+            return value.contains("text=1 ·") && !value.hasSuffix("selected=-")
+        }
 
         // Re-select the persisted annotation on the reopened PDF. Its canvas
         // may be taller without the contextual toolbar, so account for layout.
@@ -1520,10 +1530,10 @@ final class StudioDirectSaveTests: XCTestCase {
         let x = (movedFrame.minX + movedFrame.width * 0.18 - oldCanvas.minX) / oldCanvas.width
         let y = (movedFrame.midY - oldCanvas.minY) / oldCanvas.height
         for offset in [CGFloat(0), -0.035, 0.035, -0.075, 0.075, -0.12, 0.12] {
-            if modify.isHittable { break }
+            if reopenedSelected() { break }
             let point = canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: min(0.95, max(0.05, y + offset))))
             point.tap()
-            if modify.waitForExistence(timeout: 2), modify.isHittable { break }
+            if reopenedSelected() { break }
             if input.exists {
                 let cancel = app.buttons["studio-form-manual-cancel"].firstMatch
                 if cancel.isHittable { cancel.tap() }
@@ -1531,15 +1541,18 @@ final class StudioDirectSaveTests: XCTestCase {
                 waitUntilEditorCloses()
             }
         }
-        XCTAssertTrue(modify.isHittable, "Le bloc natif dans la copie rouverte doit rester sélectionnable")
-        modify.tap()
+        XCTAssertTrue(reopenedSelected(), "Le bloc natif dans la copie rouverte doit rester sélectionnable")
+        let reopenedModify = try XCTUnwrap(app.buttons.matching(identifier: "studio-text-edit").allElementsBoundByIndex.last)
+        XCTAssertTrue(reopenedModify.isHittable)
+        reopenedModify.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 8))
         XCTAssertEqual(input.value as? String, "Camille Test II", "La copie doit conserver le texte modifié")
         let cancel = app.buttons["studio-form-manual-cancel"].firstMatch
         if cancel.isHittable { cancel.tap() } else { app.buttons["Annuler"].firstMatch.tap() }
         waitUntilEditorCloses()
-        XCTAssertTrue(remove.waitForExistence(timeout: 8))
-        remove.tap()
+        let reopenedRemove = try XCTUnwrap(app.buttons.matching(identifier: "studio-text-delete").allElementsBoundByIndex.last)
+        XCTAssertTrue(reopenedRemove.waitForExistence(timeout: 8) && reopenedRemove.isHittable)
+        reopenedRemove.tap()
         count(0)
         capture("PDF-texte-supprime-apres-reouverture")
         XCTAssertTrue(save.isHittable)
@@ -1547,7 +1560,7 @@ final class StudioDirectSaveTests: XCTestCase {
         // The second output check compares the actual previous PDF with a new
         // copy that no longer contains that annotation.
         let secondPreview = NSPredicate { _, _ in
-            app.navigationBars["PDF modifié"].firstMatch.isHittable && !save.isHittable
+            app.navigationBars.matching(identifier: "PDF modifié").allElementsBoundByIndex.last?.isHittable == true && !save.isHittable
         }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: secondPreview, object: app)], timeout: 15),
                        .completed, app.debugDescription)

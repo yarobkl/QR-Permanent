@@ -2249,6 +2249,8 @@ private final class CleanerSmartModel: ObservableObject {
     @Published var result: CleanerSmartSaved?
     @Published var scanning = false
     @Published var denied = false
+    @Published var awaitingPermission = false
+    @Published var preparationFailed = false
     @Published var limited = false
     @Published var changed = false
     private var task: Task<Void, Never>?
@@ -2321,23 +2323,40 @@ private final class CleanerSmartModel: ObservableObject {
         guard !scanning, all || !filters.isEmpty else { return }
         let chosenScope = scope, chosenAll = all, chosenFilters = filters, network = allowNetwork
         let prior = resume ? result : nil
-        scanning = true; denied = false; changed = false
+        scanning = true; denied = false; preparationFailed = false; changed = false
         task = Task { [weak self] in
             guard let self else { return }
-            defer { self.scanning = false; self.task = nil; self.persist(force: true) }
+            defer { self.scanning = false; self.awaitingPermission = false; self.task = nil; self.persist(force: true) }
             var permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            if permission == .notDetermined { permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("smart-start-permission:\(permission.rawValue)")
+            #endif
+            if permission == .notDetermined {
+                self.awaitingPermission = true
+                // Photos may update its authorization without resuming the async
+                // authorization callback. Poll the real state and bound the wait.
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in }
+                for _ in 0..<180 {
+                    guard !Task.isCancelled else { return }
+                    permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+                    if permission != .notDetermined { break }
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                self.awaitingPermission = false
+            }
             guard !Task.isCancelled else { return }
             guard permission == .authorized || permission == .limited else { self.denied = true; return }
             self.limited = permission == .limited
-            let fetched = PHAsset.fetchAssets(with: nil)
-            var assets: [PHAsset] = []; assets.reserveCapacity(fetched.count)
-            for i in 0..<fetched.count {
-                guard !Task.isCancelled else { return }
-                let a = fetched.object(at: i); if chosenScope.includes(a) { assets.append(a) }
-                if i % 128 == 0 { await Task.yield() }
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("smart-authorized-fetch")
+            #endif
+            guard let assets = await Self.snapshotAssets(scope: chosenScope), !Task.isCancelled else {
+                if !Task.isCancelled { self.preparationFailed = true }
+                return
             }
-            assets.sort { $0.localIdentifier < $1.localIdentifier }
+            #if DEBUG && targetEnvironment(simulator)
+            CleanerStageQA.record("smart-assets:\(assets.count)")
+            #endif
             var hasher = SHA256()
             for (index, asset) in assets.enumerated() {
                 guard !Task.isCancelled else { return }
@@ -2385,6 +2404,28 @@ private final class CleanerSmartModel: ObservableObject {
             }
             scan.hits.sort { ($0.item.created ?? .distantPast) > ($1.item.created ?? .distantPast) }
             scan.complete = true; self.result = scan; self.persist(force: true)
+        }
+    }
+
+    // PHAsset metadata enumeration may block the Photos daemon; never hold
+    // SwiftUI's main actor or spin forever if that daemon is unavailable.
+    private nonisolated static func snapshotAssets(scope: CleanerSmartScope) async -> [PHAsset]? {
+        await withCheckedContinuation { continuation in
+            let once = CleanerTimedResult<[PHAsset]>(continuation)
+            let queue = DispatchQueue.global(qos: .utility)
+            queue.asyncAfter(deadline: .now() + 45) { _ = once.complete(nil) }
+            queue.async {
+                let fetched = PHAsset.fetchAssets(with: nil)
+                var assets: [PHAsset] = []
+                assets.reserveCapacity(fetched.count)
+                for index in 0..<fetched.count {
+                    guard once.isPending else { return }
+                    let asset = fetched.object(at: index)
+                    if scope.includes(asset) { assets.append(asset) }
+                }
+                assets.sort { $0.localIdentifier < $1.localIdentifier }
+                _ = once.complete(assets)
+            }
         }
     }
 
@@ -2448,6 +2489,12 @@ private struct CleanerSmartView: View {
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var scanReduceMotion: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-qa-stable-scan") { return true }
+        #endif
+        return reduceMotion
+    }
     @State private var review = false
     @State private var editFilters = false
     private func tr(_ key: String) -> String { AppLanguage.text(key, locale: locale) }
@@ -2493,8 +2540,8 @@ private struct CleanerSmartView: View {
                 if model.scanning {
                     Section {
                         VStack(spacing: 12) {
-                            CleanerScanningIllustration(active: scenePhase == .active, reduceMotion: reduceMotion)
-                            Text(tr("Scan en cours…")).font(.headline)
+                            CleanerScanningIllustration(active: scenePhase == .active && !model.awaitingPermission, reduceMotion: scanReduceMotion)
+                            Text(tr(model.awaitingPermission ? "Accès Photos nécessaire" : "Scan en cours…")).font(.headline)
                             if let result = model.result, result.total > 0 {
                                 ProgressView(value: Double(result.checked), total: Double(result.total))
                                 Text("\(result.checked) / \(result.total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -2506,6 +2553,7 @@ private struct CleanerSmartView: View {
                 } else {
                     Section {
                         if model.denied { Label(tr("Accès Photos nécessaire"), systemImage: "lock").foregroundStyle(.secondary) }
+                        if model.preparationFailed { Label(tr("Certains éléments ou catégories n’ont pas pu être vérifiés."), systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
                         if model.limited { Label(tr("Accès limité aux photos autorisées"), systemImage: "lock").foregroundStyle(.secondary) }
                     }
                     if let result = model.result {

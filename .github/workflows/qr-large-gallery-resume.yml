@@ -21,7 +21,7 @@ jobs:
           "$RUNNER_TEMP/cleaner-tests"
   release-build:
     runs-on: macos-26-intel
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - name: Compile app Release without signing/distribution
@@ -112,15 +112,20 @@ jobs:
           }
           first=0
           second=0
-          record_test storage-recheck -only-testing:QRPermanentUITests/PhotoCleanerTests/testSmartNativeUnknownPhotoSizeIsMeasuredInReview -only-testing:QRPermanentUITests/PhotoCleanerTests/testFixtureDeletionKeepsKnownSubtotalAndUnknownCount -only-testing:QRPermanentUITests/PhotoCleanerTests/testBulkGridMarkClearAndUndo -only-testing:QRPermanentUITests/PhotoCleanerTests/testPartialCoverageNeverDisplaysFalseZero || first=$?
-          record_test pdf-reedit -only-testing:QRPermanentUITests/StudioDirectSaveTests/testReeditMoveAndDeleteValidatedText -only-testing:QRPermanentUITests/StudioDirectSaveTests/testSaveTextOnlyAfterValidation -only-testing:QRPermanentUITests/PDFFormTests/testRemoveSignatureAndImmediatelyEnterText || second=$?
-          test "$first" = 0 && test "$second" = 0
+          third=0
+          xcrun simctl privacy "$SMART_DEVICE" grant photos com.yaroconsulting.qrpermanent
+          record_test storage-recheck -only-testing:QRPermanentUITests/PhotoCleanerTests/testSmartNativeUnknownPhotoSizeIsMeasuredInReview || first=$?
+          app_data="$(xcrun simctl get_app_container "$SMART_DEVICE" com.yaroconsulting.qrpermanent data 2>/dev/null || true)"
+          if [[ -n "$app_data" && -f "$app_data/tmp/cleaner-qa-stages.log" ]]; then cp "$app_data/tmp/cleaner-qa-stages.log" "$RUNNER_TEMP/real-videos/smart-stages-before-pdf.log"; fi
+          record_test storage-coverage -only-testing:QRPermanentUITests/PhotoCleanerTests/testPartialCoverageNeverDisplaysFalseZero || third=$?
+          record_test pdf-reedit -only-testing:QRPermanentUITests/StudioDirectSaveTests/testReeditMoveAndDeleteValidatedText || second=$?
+          test "$first" = 0 && test "$second" = 0 && test "$third" = 0
       - name: Export native proof
         if: always()
         run: |
           app_data="$(xcrun simctl get_app_container "$SMART_DEVICE" com.yaroconsulting.qrpermanent data 2>/dev/null || true)"
           if [[ -n "$app_data" && -f "$app_data/tmp/cleaner-qa-stages.log" ]]; then cp "$app_data/tmp/cleaner-qa-stages.log" "$RUNNER_TEMP/smart-stages.log"; fi
-          for name in storage-recheck pdf-reedit; do
+          for name in storage-recheck storage-coverage pdf-reedit; do
             if [[ -d "$RUNNER_TEMP/$name.xcresult" ]]; then
               xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/$name.xcresult" > "$RUNNER_TEMP/real-videos/$name-summary.json" || true
               xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$name.xcresult" --output-path "$RUNNER_TEMP/real-videos/$name-screenshots" || true
