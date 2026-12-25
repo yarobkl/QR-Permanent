@@ -469,6 +469,61 @@ final class PDFFormTests: XCTestCase {
         XCTAssertTrue(app.images["studio-exported-image-preview"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    func testRemoveSignatureAndImmediatelyEnterText() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "--qr-pdf-form-fixture", "--qr-pdf-gallery",
+                               "--qr-pdf-fixture-verify-manual-tools", "--qr-pdf-fixture-verify-text-only"]
+        app.launch()
+        let studio = app.tabBars.buttons["Studio PDF"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 12))
+        studio.tap()
+        let fill = app.buttons["studio-fill-sign"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 12))
+        fill.tap()
+        let toggle = app.buttons["studio-form-tools-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        // The quick action has a unique identifier; the segmented option is still the native picker.
+        app.buttons["Signature"].firstMatch.tap()
+        let use = app.buttons["Utiliser ma signature"]
+        XCTAssertTrue(use.waitForExistence(timeout: 10))
+        use.tap()
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        let counter = app.buttons["studio-page-index"]
+        func count(_ value: String) {
+            let predicate = NSPredicate { _, _ in (counter.value as? String ?? "").contains(value) }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: counter)], timeout: 10), .completed, app.debugDescription)
+        }
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.66)).tap()
+        count("text=0 · ink=1")
+        let delete = app.buttons["studio-signature-delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["studio-signature-switch-text"].isHittable)
+        capture("Signature-acciones-directes")
+        delete.tap()
+        count("text=0 · ink=0")
+        let hint = app.staticTexts["studio-placement-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 8))
+        XCTAssertTrue(hint.label.contains("ajouter du texte"))
+        XCTAssertFalse(delete.exists)
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.24)).tap()
+        let input = app.textViews["studio-form-manual-text"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        input.typeText("Camille Test")
+        let done = app.buttons["studio-form-manual-done"].firstMatch
+        if done.isHittable { done.tap() }
+        else { app.buttons["studio-form-manual-confirm"].firstMatch.tap() }
+        count("text=1 · ink=0")
+        capture("Signature-supprimee-texte-ajoute")
+        let save = app.buttons["studio-pdf-save"]
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15), app.debugDescription)
+        capture("Signature-supprimee-copie-verifiee")
+    }
+
     func testOnlyThreeManualToolsAndReopenPDFCopy() {
         continueAfterFailure = false
         let app = XCUIApplication()

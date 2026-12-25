@@ -2867,6 +2867,9 @@ private struct StudioSignatureView: View {
                         }
                         .layoutPriority(1)
                         if !manualTextEditing {
+                            if tool == .signature || (placed?.type == "Ink" && placed?.page != nil) {
+                                signatureQuickActions
+                            }
                             if !toolsExpanded { placementHint }
                             if toolsExpanded || yaroBetaEnabled || expandedForLegacyFixture {
                                 formToolbar
@@ -3016,7 +3019,11 @@ private struct StudioSignatureView: View {
                                         Button("Aligner à droite") { style(placed, alignment: .right) }
                                     }
                                 }
-                                Button("Supprimer", systemImage: "trash", role: .destructive) { remove(placed) }
+                                Button("Supprimer", systemImage: "trash", role: .destructive) {
+                                    let wasSignature = placed.type == "Ink"
+                                    remove(placed)
+                                    if wasSignature { activateTextTool() }
+                                }
                             }
                             if let output {
                                 Button("Voir la copie", systemImage: "eye") {
@@ -3192,6 +3199,46 @@ private struct StudioSignatureView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .accessibilityIdentifier("studio-placement-hint")
+    }
+
+    // Direct contextual actions: never hide deletion in the ellipsis menu.
+    private var signatureQuickActions: some View {
+        HStack(spacing: 12) {
+            if let signature = placed, signature.type == "Ink",
+               signature.page != nil, placements.contains(where: { $0 === signature }) {
+                Button(role: .destructive) {
+                    remove(signature)
+                    activateTextTool()
+                } label: {
+                    Label("Supprimer", systemImage: "trash")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .accessibilityIdentifier("studio-signature-delete")
+            }
+            Button {
+                activateTextTool()
+            } label: {
+                Label("Texte", systemImage: "textformat")
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("studio-signature-switch-text")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(.regularMaterial)
+    }
+
+    private func activateTextTool() {
+        // Leave the actual ink annotation intact unless the user pressed Supprimer.
+        // Selection is UI-only; undo remains available for a removed signature.
+        placed = nil
+        baseSignatureSize = nil
+        signatureScale = 1
+        tool = .text
+        toolsExpanded = false
     }
 
     private var formToolbar: some View {
