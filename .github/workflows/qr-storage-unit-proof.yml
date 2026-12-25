@@ -1,0 +1,15 @@
+name: QR storage unit proof
+on:
+  push:
+    branches: [qa/qr-storage-units-proof]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          swiftc -swift-version 5 QRPermanent/Models/PhotoCleanerLogic.swift qa/QRStorageWeightProof.swift -o "$RUNNER_TEMP/weight-proof"
+          "$RUNNER_TEMP/weight-proof"
