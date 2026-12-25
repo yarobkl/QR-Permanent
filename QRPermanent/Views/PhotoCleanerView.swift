@@ -495,6 +495,7 @@ private final class PhotoCleanerModel: ObservableObject {
                 return matchesFixture(first) && matchesFixture(second)
             }
             realPhotoQAEvidence = "near-fixture:\(foundFixture ? "yes" : "no")|all-color-gates:\(valid ? "yes" : "no")"
+            print("[PHOTO-VISION-QA] eligible=\(bounded.count) candidates=\(finalCandidates.count) skipped=\(visualSkipped) suggestions=\(suggestions.count) fixture=\(foundFixture)")
         }
         #endif
         return suggestions
@@ -526,16 +527,26 @@ private final class PhotoCleanerModel: ObservableObject {
 
     private static func localThumbnail(_ asset: PHAsset) async -> UIImage? {
         let options = PHImageRequestOptions()
-        options.deliveryMode = .fastFormat
-        options.resizeMode = .fast
+        // Fast-format PhotoKit may initially return nil or a degraded thumbnail
+        // while the actual 256px thumbnail is being prepared. Vision needs the
+        // final image (or a real low-res fallback), not the first nil callback.
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .exact
         options.isNetworkAccessAllowed = true
         return await withCheckedContinuation { continuation in
             let once = CleanerImageResult(continuation)
             let request = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
-                contentMode: .aspectFit, options: options) { value, _ in
-                once.complete(value)
+                contentMode: .aspectFit, options: options) { value, info in
+                if info?[PHImageCancelledKey] as? Bool == true || info?[PHImageErrorKey] != nil {
+                    once.complete(nil)
+                    return
+                }
+                if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+                if let value, value.cgImage != nil { once.complete(value) }
+                // A nil interim callback is not a final failure; the bounded
+                // timeout below remains the single cancellation path.
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
                 if once.complete(nil) { PHImageManager.default().cancelImageRequest(request) }
             }
         }
