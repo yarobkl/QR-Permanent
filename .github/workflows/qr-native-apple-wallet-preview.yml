@@ -1,0 +1,178 @@
+name: Native Apple Wallet signed pass visual proof
+on:
+  push:
+    branches: [qa/qr-native-apple-wallet-preview]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - name: Fetch and verify live signed synthetic passes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/WalletProof.app" "$RUNNER_TEMP/wallet-visual-proof"
+          python3 - "$RUNNER_TEMP/WalletProof.app" "$RUNNER_TEMP/wallet-visual-proof" <<'PY'
+          import hashlib, io, json, pathlib, sys, urllib.request, uuid, zipfile
+          app, out = map(pathlib.Path,sys.argv[1:])
+          samples = [
+              ('link','Lien','example.com','https://example.com/qr'),
+              ('wifi','Wi-Fi','Demo WiFi','WIFI:T:WPA;S:Demo WiFi;P:synthetic-only;;'),
+              ('businessCard','Carte pro','Contact Demo','BEGIN:VCARD\nVERSION:3.0\nFN:Contact Demo\nEND:VCARD')
+          ]
+          for category, label, title, payload in samples:
+              barcode = dict(format='PKBarcodeFormatQR',message=payload,messageEncoding='utf-8')
+              request=dict(passType='qrCode',serialNumber=str(uuid.uuid4()),finish='blue',title=title,category=category,categoryLabel=label,barcode=barcode)
+              req=urllib.request.Request('https://qr-permanent-wallet.vercel.app/api/wallet/pass',
+                  data=json.dumps(request).encode(),headers={'Content-Type':'application/json','User-Agent':'QR-Permanent-Native-Visual-QA'})
+              with urllib.request.urlopen(req,timeout=30) as resp:
+                  assert resp.status==200 and resp.headers.get_content_type()=='application/vnd.apple.pkpass'
+                  package=resp.read()
+              (app/(category+'.pkpass')).write_bytes(package)
+              with zipfile.ZipFile(io.BytesIO(package)) as z:
+                  doc=json.loads(z.read('pass.json')); manifest=json.loads(z.read('manifest.json'))
+                  assert doc['barcodes']==[barcode] and doc['serialNumber']==request['serialNumber']
+                  assert doc['generic']==doc['posterGeneric']
+                  assert doc['generic']['headerFields'][0]['value']==title
+                  assert doc['generic']['primaryFields'][0]['value']==title
+                  assert all(hashlib.sha1(z.read(k)).hexdigest()==v for k,v in manifest.items())
+                  for resource in ('artwork@3x.png','thumbnail@3x.png','primaryLogo@3x.png'):
+                      (out/(category+'-'+resource)).write_bytes(z.read(resource))
+                  (out/(category+'-summary.json')).write_text(json.dumps({'category':category,'label':label,'title':title,'generic':True,'posterGeneric':True,'barcodeFormat':barcode['format'],'signedArchiveReceived':True,'manifestVerified':True},ensure_ascii=False,indent=2))
+              print(category+': signed production archive verified')
+          PY
+      - name: Compile isolated native PassKit harness
+        run: |
+          set -euo pipefail
+          cat >"$RUNNER_TEMP/main.swift" <<'SWIFT'
+          import UIKit
+          import PassKit
+          import Foundation
+
+          final class PreviewController: UIViewController {
+              private var attempted = false
+              private let label = UILabel()
+              private func record(_ status: String) {
+                  guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+                  try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                  try? status.write(to: directory.appendingPathComponent("qa-status.txt"), atomically: true, encoding: .utf8)
+              }
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  view.backgroundColor = .systemBackground
+                  label.text = "Native Wallet preview test"
+                  label.numberOfLines = 0
+                  label.textAlignment = .center
+                  label.translatesAutoresizingMaskIntoConstraints = false
+                  view.addSubview(label)
+                  NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                     label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                     label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor,constant:20),
+                     label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor,constant:-20)])
+              }
+              override func viewDidAppear(_ animated: Bool) {
+                  super.viewDidAppear(animated)
+                  guard !attempted else { return }
+                  attempted = true
+                  let category = ProcessInfo.processInfo.arguments.dropFirst().first ?? "link"
+                  do {
+                      guard let url=Bundle.main.url(forResource:category,withExtension:"pkpass") else { throw NSError(domain:"Test",code:1) }
+                      let pass = try PKPass(data: Data(contentsOf:url))
+                      guard let controller = PKAddPassesViewController(pass:pass) else {
+                          let status="native-controller-nil: "+category+" canAdd="+String(PKAddPassesViewController.canAddPasses())
+                          label.text=status
+                          record(status)
+                          return
+                      }
+                      controller.modalPresentationStyle = .pageSheet
+                      present(controller, animated:false) { [weak self] in
+                          self?.record("native-controller-presented: "+category+" canAdd="+String(PKAddPassesViewController.canAddPasses()))
+                      }
+                  } catch {
+                      let err = error as NSError
+                      let status="native-pass-init-error: "+category+" "+err.domain+" "+String(err.code)
+                      label.text=status
+                      record(status)
+                  }
+              }
+          }
+
+          final class AppDelegate: UIResponder, UIApplicationDelegate {
+              var window: UIWindow?
+              func application(_ application: UIApplication,didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey:Any]?) -> Bool {
+                  let window=UIWindow(frame:UIScreen.main.bounds)
+                  self.window=window
+                  window.rootViewController=PreviewController()
+                  window.makeKeyAndVisible()
+                  return true
+              }
+          }
+
+          UIApplicationMain(CommandLine.argc,CommandLine.unsafeArgv,nil,NSStringFromClass(AppDelegate.self))
+          SWIFT
+          cat >"$RUNNER_TEMP/WalletProof.app/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>WalletProof</string>
+          <key>CFBundleIdentifier</key><string>com.yaro.qa.walletproof</string>
+          <key>CFBundleName</key><string>Wallet Proof</string>
+          <key>CFBundleDisplayName</key><string>Wallet Proof</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleShortVersionString</key><string>1.0</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>MinimumOSVersion</key><string>17.0</string>
+          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>UILaunchScreen</key><dict/>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
+          </dict></plist>
+          PLIST
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          arch="$(uname -m)"
+          xcrun swiftc -sdk "$sdk" -target "$arch-apple-ios17.0-simulator" -framework UIKit -framework PassKit "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/WalletProof.app/WalletProof"
+          codesign --force --sign - "$RUNNER_TEMP/WalletProof.app"
+      - name: Capture actual iOS native add-pass controller
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/devices.json"
+          device="$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json,sys
+          devices=json.load(open(sys.argv[1]))['devices']
+          for runtime in sorted(devices,reverse=True):
+              for item in devices[runtime]:
+                  if 'iOS-' in runtime and item['isAvailable'] and item['name']=='iPhone 17':
+                      print(item['udid']);raise SystemExit(0)
+          raise SystemExit('iPhone 17 simulator unavailable')
+          PY
+          )"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/WalletProof.app"
+          xcrun simctl status_bar "$device" override --time "9:41" || true
+          container="$(xcrun simctl get_app_container "$device" com.yaro.qa.walletproof data)"
+          for category in link wifi businessCard; do
+            xcrun simctl terminate "$device" com.yaro.qa.walletproof || true
+            rm -f "$container/Documents/qa-status.txt"
+            xcrun simctl launch "$device" com.yaro.qa.walletproof "$category"
+            for attempt in $(seq 1 25); do
+              [[ -f "$container/Documents/qa-status.txt" ]] && break
+              sleep 1
+            done
+            sleep 3
+            if [[ -f "$container/Documents/qa-status.txt" ]]; then
+              cp "$container/Documents/qa-status.txt" "$RUNNER_TEMP/wallet-visual-proof/$category-native-status.txt"
+              cat "$container/Documents/qa-status.txt"
+              echo
+            else
+              echo "No native controller status" | tee "$RUNNER_TEMP/wallet-visual-proof/$category-native-status.txt"
+            fi
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/wallet-visual-proof/$category-native.png"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-native-apple-wallet-proof
+          path: ${{ runner.temp }}/wallet-visual-proof
+          if-no-files-found: warn
+          retention-days: 7
