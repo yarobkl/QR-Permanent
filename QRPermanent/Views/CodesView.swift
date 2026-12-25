@@ -136,19 +136,19 @@ struct CodesView: View {
         Group {
             if expanded {
                 GeometryReader { geo in
-                    cardContent(code, expanded: true, back: back, qrSide: min(84, geo.size.width * 0.275))
+                    cardContent(code, expanded: true, back: back, qrSide: min(136, geo.size.width * 0.38, geo.size.height * 0.57))
                         .padding(14)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                         .clipped()
                 }
-                .aspectRatio(85.60 / 53.98, contentMode: .fit)
-                .frame(maxWidth: 310)
+                .aspectRatio(85.60 / 56.0, contentMode: .fit)
+                .frame(maxWidth: 356)
             } else {
                 cardContent(code, expanded: false, back: false, qrSide: 0)
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
                     .padding(.bottom, 22)
-                    .frame(maxWidth: 310, alignment: .topLeading)
+                    .frame(maxWidth: 356, alignment: .topLeading)
             }
         }
         .foregroundStyle(.white)
@@ -213,6 +213,7 @@ struct CodesView: View {
         Button { fullScreenCode = code } label: {
             Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right")
         }.disabled(code.payload.isEmpty)
+        .accessibilityIdentifier("wallet-open-fullscreen")
     }
 
     private func finishColors(_ code: QRCodeItem) -> [Color] {
@@ -344,11 +345,12 @@ private struct WalletFullScreen: View {
                 if let image = try? QRCodeGenerator().makeImage(payload: code.payload,
                     foregroundColor: UIColor.black, symbolName: nil, size: 1200) {
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-                        .padding(24).background(.white, in: RoundedRectangle(cornerRadius: 16))
+                        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 16))
                         .accessibilityLabel(Text("QR code de \(code.title)"))
+                        .accessibilityIdentifier("wallet-qr-fullscreen")
                 }
                 Text("Présentez ce code au scanner").foregroundStyle(.secondary)
-            }.padding(24)
+            }.padding(16)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
         }
         .onAppear { brighten() }

@@ -154,6 +154,46 @@ final class LanguageTests: XCTestCase {
 
 
 final class QRDocumentComposerTests: XCTestCase {
+    func testLargeQRWalletAndFullScreenPresentation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let networkName = "Demo WiFi"
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-qrPermanent.uiLanguage", "fr", "-walletStacked", "YES"]
+        app.launch()
+        let network = app.textFields["Nom du réseau"]
+        XCTAssertTrue(network.waitForExistence(timeout: 12), app.debugDescription)
+        if !network.isHittable { app.swipeUp() }
+        network.tap()
+        network.typeText(networkName)
+        let save = app.buttons["Enregistrer le QR Code"]
+        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        let confirmation = app.alerts["QR Code enregistré"].buttons["OK"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 12))
+        confirmation.tap()
+        app.tabBars.buttons["Mes Codes"].tap()
+        let card = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", networkName + ",")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 12), app.debugDescription)
+        let full = app.buttons["wallet-open-fullscreen"]
+        if !full.exists { card.tap() }
+        for _ in 0..<3 where !full.isHittable { app.swipeUp() }
+        XCTAssertTrue(full.isHittable, app.debugDescription)
+        capture("Wallet-carte-QR-agrandi")
+        Thread.sleep(forTimeInterval: 2)
+        full.tap()
+        let qr = app.images["wallet-qr-fullscreen"]
+        XCTAssertTrue(qr.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(qr.frame.width, app.frame.width * 0.76)
+        XCTAssertTrue(app.staticTexts["Présentez ce code au scanner"].exists)
+        capture("Wallet-QR-plein-ecran")
+        Thread.sleep(forTimeInterval: 3)
+        app.buttons["Fermer"].tap()
+        XCTAssertTrue(full.waitForExistence(timeout: 8))
+        capture("Wallet-retour-carte")
+    }
+
     func testSavedWiFiQRSurvivesRelaunchAndDecodesOriginalPayload() {
         continueAfterFailure = false
         let app = XCUIApplication()
