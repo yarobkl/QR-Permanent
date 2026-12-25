@@ -1438,6 +1438,122 @@ final class StudioDirectSaveTests: XCTestCase {
         capture("PDF-texte-seul-enregistre")
     }
 
+    // Synthetic one-page document, real native PDF annotations and copy/export path.
+    func testReeditMoveAndDeleteValidatedText() throws {
+        let app = openFixture("--qr-pdf-fixture-verify-text-reedit")
+        let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch
+        let counter = app.buttons["studio-page-index"]
+        let input = app.textViews["studio-form-manual-text"]
+        let confirm = app.buttons["studio-form-manual-confirm"].firstMatch
+        let modify = app.buttons["studio-text-edit"]
+        let remove = app.buttons["studio-text-delete"]
+        let selection = app.descendants(matching: .any)["studio-text-selection"].firstMatch
+        let save = app.buttons["studio-pdf-save"]
+        func count(_ n: Int) {
+            let check = NSPredicate { _, _ in
+                (counter.value as? String ?? "").contains("text=\(n) ·")
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: check, object: counter)], timeout: 12),
+                           .completed, app.debugDescription)
+        }
+        func waitUntilEditorCloses() {
+            let gone = NSPredicate(format: "exists == false")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: input)], timeout: 8),
+                           .completed, app.debugDescription)
+        }
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.24)).tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        input.typeText("Camille Test")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        waitUntilEditorCloses()
+        count(1)
+        XCTAssertTrue(modify.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(selection.waitForExistence(timeout: 10), app.debugDescription)
+
+        // Tap the same validated annotation: select it instead of creating a blank
+        // text field or hiding the drag handle behind a keyboard.
+        selection.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5)).tap()
+        XCTAssertTrue(modify.isHittable && remove.isHittable)
+        XCTAssertFalse(input.exists)
+        capture("PDF-texte-valide-selection")
+
+        let initialValue = try XCTUnwrap(counter.value as? String)
+        let start = selection.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
+        start.press(forDuration: 0.10, thenDragTo: start.withOffset(CGVector(dx: 44, dy: 68)))
+        let moved = NSPredicate { _, _ in
+            let current = counter.value as? String ?? ""
+            return current.contains("text=1") && current != initialValue
+                && !current.hasSuffix("selected=-")
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: counter)], timeout: 10),
+                       .completed, "Un glissement doit déplacer le même bloc: \(String(describing: counter.value))")
+        capture("PDF-texte-deplace")
+        modify.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(input.value as? String, "Camille Test", "Modifier doit retrouver la saisie existante")
+        input.typeText(" II")
+        XCTAssertEqual(input.value as? String, "Camille Test II")
+        confirm.tap()
+        waitUntilEditorCloses()
+        count(1)
+        XCTAssertTrue(selection.waitForExistence(timeout: 10))
+        capture("PDF-texte-reedite")
+        let movedFrame = selection.frame
+        let oldCanvas = canvas.frame
+        XCTAssertTrue(oldCanvas.width > 0 && oldCanvas.height > 0)
+        // Save with no date or signature. Export checks the actual reopened bytes,
+        // exactly one edited text and changed PDF bounds, preserved source content.
+        save.tap()
+        XCTAssertTrue(app.navigationBars["PDF modifié"].waitForExistence(timeout: 15), app.debugDescription)
+        let reopen = app.buttons["studio-reader-fill-sign"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 8))
+        reopen.tap()
+        XCTAssertTrue(app.navigationBars["Remplir et signer"].waitForExistence(timeout: 12))
+        count(1)
+        XCTAssertFalse(modify.exists, "The reopened editor starts with no selection")
+
+        // Re-select the persisted annotation on the reopened PDF. Its canvas
+        // may be taller without the contextual toolbar, so account for layout.
+        let newCanvas = canvas.frame
+        XCTAssertTrue(newCanvas.width > 0 && newCanvas.height > 0)
+        let x = (movedFrame.minX + movedFrame.width * 0.18 - oldCanvas.minX) / oldCanvas.width
+        let y = (movedFrame.midY - oldCanvas.minY) / oldCanvas.height
+        for offset in [CGFloat(0), -0.035, 0.035, -0.075, 0.075, -0.12, 0.12] {
+            if modify.isHittable { break }
+            let point = canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: min(0.95, max(0.05, y + offset))))
+            point.tap()
+            if modify.waitForExistence(timeout: 2), modify.isHittable { break }
+            if input.exists {
+                let cancel = app.buttons["studio-form-manual-cancel"].firstMatch
+                if cancel.isHittable { cancel.tap() }
+                else { app.buttons["Annuler"].firstMatch.tap() }
+                waitUntilEditorCloses()
+            }
+        }
+        XCTAssertTrue(modify.isHittable, "Le bloc natif dans la copie rouverte doit rester sélectionnable")
+        modify.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, "Camille Test II", "La copie doit conserver le texte modifié")
+        let cancel = app.buttons["studio-form-manual-cancel"].firstMatch
+        if cancel.isHittable { cancel.tap() } else { app.buttons["Annuler"].firstMatch.tap() }
+        waitUntilEditorCloses()
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        remove.tap()
+        count(0)
+        capture("PDF-texte-supprime-apres-reouverture")
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        // The second output check compares the actual previous PDF with a new
+        // copy that no longer contains that annotation.
+        let secondPreview = NSPredicate { _, _ in
+            app.navigationBars["PDF modifié"].firstMatch.isHittable && !save.isHittable
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: secondPreview, object: app)], timeout: 15),
+                       .completed, app.debugDescription)
+        capture("PDF-copie-reeditee-enregistree")
+    }
+
     func testSaveWhileTypingCommitsTextBeforeWriting() {
         let app = openFixture("--qr-pdf-fixture-verify-text-only")
         let canvas = app.descendants(matching: .any)["studio-form-page"].firstMatch

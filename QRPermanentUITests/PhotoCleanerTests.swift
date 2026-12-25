@@ -362,6 +362,59 @@ final class PhotoCleanerTests: XCTestCase {
         // No real deletion request: current library is a debug fixture.
     }
 
+    func testFixtureDeletionKeepsKnownSubtotalAndUnknownCount() {
+        let app = self.app("--cleaner-fixture")
+        open(app); deck(app)
+        app.buttons["cleaner-grid-toggle"].tap()
+        app.buttons["cleaner-select-all"].tap()
+        app.buttons["cleaner-review"].tap()
+        let reviewSize = app.staticTexts["cleaner-review-size"]
+        XCTAssertTrue(reviewSize.waitForExistence(timeout: 10))
+        XCTAssertTrue(reviewSize.label.contains("≥"), reviewSize.label)
+        XCTAssertTrue(app.staticTexts["cleaner-review-unknown"].exists)
+        let before = reviewSize.label
+        app.buttons["cleaner-confirm"].tap()
+        let after = app.staticTexts["cleaner-success-size"]
+        XCTAssertTrue(after.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(before, after.label)
+        XCTAssertFalse(after.label.lowercased().contains("inconnue"))
+    }
+
+    // Uses the imported synthetic PhotoKit originals, injects only a missing
+    // initial estimate, and forces the public resource stream during retry.
+    // No real deletion: validates the measured photo size before confirmation.
+    func testSmartNativeUnknownPhotoSizeIsMeasuredInReview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr",
+                               "--cleaner-real-simulator", "--cleaner-qa-fresh", "--cleaner-qa-initial-unknown-size",
+                               "--cleaner-qa-force-resource-size"]
+        app.launch()
+        let tab = app.tabBars.buttons["Stockage"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 25), app.debugDescription); tab.tap()
+        let smart = app.buttons["cleaner-smart"]
+        XCTAssertTrue(smart.waitForExistence(timeout: 15)); smart.tap()
+        let scope = app.segmentedControls["smart-scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 10)); scope.buttons["Toute la galerie"].tap()
+        app.buttons["smart-filter-receipts"].tap()
+        app.buttons["smart-scan"].tap()
+        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 5) { let full = alert.buttons.matching(allowed).firstMatch; XCTAssertTrue(full.exists); full.tap() }
+        let count = app.staticTexts["smart-result-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 360), app.debugDescription)
+        XCTAssertGreaterThan(Int(count.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0)
+        XCTAssertTrue(app.staticTexts["smart-result-size"].label.lowercased().contains("inconnue"))
+        app.buttons["smart-review"].tap()
+        XCTAssertTrue(app.buttons["cleaner-select-all"].waitForExistence(timeout: 15))
+        app.buttons["cleaner-select-all"].tap()
+        app.buttons["cleaner-review"].tap()
+        let confirm = app.buttons["cleaner-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)], timeout: 60), .completed, app.debugDescription)
+        assertPositiveKnownSize(app.staticTexts["cleaner-review-size"])
+        XCTAssertFalse(app.staticTexts["cleaner-review-unknown"].exists)
+    }
+
     private func assertPositiveKnownSize(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), file: file, line: line)
         let label = element.label
@@ -425,5 +478,6 @@ final class PhotoCleanerTests: XCTestCase {
     }
 
 }
+
 
 

@@ -91,6 +91,23 @@ struct PhotoCleanerLogicTests {
         let sameID = CleanerEntry(id: "a", category: .screenshots, bytes: 42, created: d, modified: d, keeper: nil)
         var overlap = CleanerSession(candidates: [sameID] + duplicate, gallery: [sameID,keeper], protectedIDs: [], scope: .screenshots)
         check(overlap.markAllInScope() && overlap.selected.first?.keeper?.id == "b", "bulk retains duplicate keeper constraint across categories")
+        let sizeUnknown = CleanerEntry(id: "size", category: .screenshots, bytes: nil, created: d, modified: d, keeper: nil)
+        let sizeKnown = CleanerEntry(id: "size", category: .gallery, bytes: 42, created: d, modified: d, keeper: nil)
+        let sizeStale = CleanerEntry(id: "size", category: .gallery, bytes: 99, created: d, modified: newer, keeper: nil)
+        let sizeOther = CleanerEntry(id: "other-size", category: .gallery, bytes: 500, created: d, modified: d, keeper: nil)
+        check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeKnown]).first?.bytes == 42, "same asset revision fills missing size")
+        check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeStale]).first?.bytes == nil, "changed photo revision cannot reuse prior bytes")
+        check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeOther]).first?.bytes == nil, "different asset cannot fill missing bytes")
+        check(CleanerLogic.fillingMissingSizes([sizeKnown], from: [sizeUnknown]).first?.bytes == 42, "unknown cannot erase measured bytes")
+        check(CleanerLogic.fillingMissingSizes([sizeUnknown], from: [sizeKnown.withBytes(0)]).first?.bytes == nil, "zero is not a measured original")
+        var sizedReview = CleanerSession(candidates: [sizeUnknown], gallery: [sizeKnown], protectedIDs: [], scope: .screenshots)
+        check(sizedReview.markAllInScope() && sizedReview.selected.first?.bytes == 42, "review keeps known gallery bytes for matching candidate")
+        sizedReview.updateSizes(["size": 0])
+        check(sizedReview.selected.first?.bytes == 42, "failed measurement leaves previous review size intact")
+        var unresolvedReview = CleanerSession(candidates: [sizeUnknown], gallery: [sizeUnknown], protectedIDs: [], scope: .screenshots)
+        check(unresolvedReview.markAllInScope() && unresolvedReview.selected.first?.bytes == nil, "unresolved originals are still honestly unknown")
+        unresolvedReview.updateSizes(["size": 64])
+        check(unresolvedReview.selected.first?.bytes == 64 && CleanerLogic.estimatedBytes(unresolvedReview.selected) == 64, "pre-delete retry updates exact review and completion snapshot")
         let many = (0..<15376).map { CleanerEntry(id: "item-\($0)", category: .gallery, bytes: nil, created: d, modified: d, keeper: nil) }
         var huge = CleanerSession(candidates: [], gallery: many, protectedIDs: ["item-1"], scope: .gallery)
         check(huge.markAllInScope() && huge.selected.count == 15375 && huge.undo() && huge.selected.isEmpty, "15k bulk selection and single undo")
@@ -166,4 +183,5 @@ struct PhotoCleanerLogicTests {
         print("CLEANER_LOGIC_OK \(count) checks")
     }
 }
+
 

@@ -2701,6 +2701,7 @@ private struct StudioSignatureView: View {
             && !args.contains("--qr-pdf-fixture-verify-manual-tools")
             && !args.contains("--qr-pdf-fixture-verify-text-only")
             && !args.contains("--qr-pdf-fixture-verify-no-edits")
+            && !args.contains("--qr-pdf-fixture-verify-text-reedit")
             && (args.contains("--qr-pdf-form-fixture") || args.contains("--qr-external-pdf-fixture"))
         #else
         return false
@@ -2793,6 +2794,7 @@ private struct StudioSignatureView: View {
     @State private var manualAnnotations: [PDFAnnotation] = []
     #if DEBUG && targetEnvironment(simulator)
     @State private var demoSignature: PKDrawing?
+    @State private var qaInitialTextBounds: CGRect?
     #endif
 
     @Environment(\.locale) private var locale
@@ -2867,10 +2869,12 @@ private struct StudioSignatureView: View {
                         }
                         .layoutPriority(1)
                         if !manualTextEditing {
-                            if tool == .signature || (placed?.type == "Ink" && placed?.page != nil) {
+                            if let text = selectedText {
+                                textQuickActions(text)
+                            } else if tool == .signature || (placed?.type == "Ink" && placed?.page != nil) {
                                 signatureQuickActions
                             }
-                            if !toolsExpanded { placementHint }
+                            if !toolsExpanded && selectedText == nil { placementHint }
                             if toolsExpanded || yaroBetaEnabled || expandedForLegacyFixture {
                                 formToolbar
                                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -2899,14 +2903,21 @@ private struct StudioSignatureView: View {
                                     .background(.regularMaterial)
                             }
                         } else {
-                            HStack {
-                                Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
-                                Button("Valider le texte", systemImage: "checkmark") {
-                                    manualTextCommand = StudioManualTextCommand(save: true)
+                            VStack(spacing: 4) {
+                                HStack {
+                                    Button("Annuler") { manualTextCommand = StudioManualTextCommand(save: false) }
+                                    Button("Valider le texte", systemImage: "checkmark") {
+                                        manualTextCommand = StudioManualTextCommand(save: true)
+                                    }
+                                    .accessibilityIdentifier("studio-form-manual-confirm")
                                 }
-                                .accessibilityIdentifier("studio-form-manual-confirm")
+                                .buttonStyle(.bordered)
+                                if let fieldValidation {
+                                    Text(verbatim: fieldValidation)
+                                        .font(.caption).foregroundStyle(.red)
+                                        .accessibilityIdentifier("studio-inline-validation")
+                                }
                             }
-                            .buttonStyle(.bordered)
                             .padding(4)
                             .background(.regularMaterial)
                         }
@@ -2939,7 +2950,8 @@ private struct StudioSignatureView: View {
                     }
                     do { try openPDFData(bytes, title: "Test de reprise.pdf") }
                     catch { self.error = studioError(error, locale: locale) }
-                } else if document == nil && fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
+                } else if document == nil && fillMode && recent == nil && startingPDF == nil && startingPDFData == nil
+                    && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture") {
                     makeFormFixture()
                 }
                 #endif
@@ -3177,6 +3189,12 @@ private struct StudioSignatureView: View {
             let inkCount = marks.filter { $0.type == "Ink" && $0.paths?.isEmpty == false }.count
             return "\(value) · text=\(textCount) · ink=\(inkCount)"
         }
+        if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-verify-text-reedit") {
+            let count = document.page(at: currentPage)?.annotations.filter { $0.type == "FreeText" }.count ?? 0
+            let b = selectedText?.bounds
+            let bounds = b.map { [Int($0.minX.rounded()), Int($0.minY.rounded()), Int($0.width.rounded()), Int($0.height.rounded())].map(String.init).joined(separator: ",") } ?? "-"
+            return "\(value) · text=\(count) · selected=\(bounds)"
+        }
         #endif
         return value
     }
@@ -3199,6 +3217,46 @@ private struct StudioSignatureView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .accessibilityIdentifier("studio-placement-hint")
+    }
+
+    private var selectedText: PDFAnnotation? {
+        guard let annotation = placed, StudioSignaturePDFView.isEditableText(annotation),
+              annotation.page != nil, manualAnnotations.contains(where: { $0 === annotation }) else { return nil }
+        return annotation
+    }
+
+    // Validation inserts editable PDF annotations, not flattened marks. Keep movement
+    // separate from text-entry focus and expose edit/delete without a hidden menu.
+    private func textQuickActions(_ annotation: PDFAnnotation) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Button {
+                    if tool != .text { tool = .text }
+                    toolsExpanded = false
+                    manualTextCommand = StudioManualTextCommand(save: false, edit: annotation)
+                } label: {
+                    Label("Modifier le texte", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("studio-text-edit")
+                Button(role: .destructive) {
+                    remove(annotation)
+                } label: {
+                    Label("Supprimer", systemImage: "trash")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .accessibilityIdentifier("studio-text-delete")
+            }
+            Text("Glissez le bloc pour le déplacer.")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("studio-text-move-hint")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(.regularMaterial)
     }
 
     // Direct contextual actions: never hide deletion in the ellipsis menu.
@@ -3279,6 +3337,7 @@ private struct StudioSignatureView: View {
                 ForEach(availableFillTools, id: \.self) { option in Text(option.title).tag(option) }
             }.pickerStyle(.segmented)
             .onChange(of: tool) { _, selected in
+                if selected != .text && placed?.type == "FreeText" { placed = nil }
                 if selected == .text || (selected == .signature && !drawing.strokes.isEmpty) {
                     if !yaroBetaEnabled { toolsExpanded = false }
                 }
@@ -4016,11 +4075,13 @@ private struct StudioSignatureView: View {
             savedDraftText = priorText
             restoredText = priorText
             recoverDraftAnnotations(existing, in: imported)
+            if fillMode { recoverEditableText(in: imported) }
             persistDraftPosition()
         } else {
             draft = nil
             savedDraftText = nil
             restoredText = nil
+            if fillMode { recoverEditableText(in: imported) }
             let debugFixture = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--qr-") }
             if fillMode && (!debugFixture || ProcessInfo.processInfo.arguments.contains("--qr-resume-draft-fixture")
                             || ProcessInfo.processInfo.arguments.contains("--qr-external-actions")) {
@@ -4030,6 +4091,9 @@ private struct StudioSignatureView: View {
                 draft = record
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        qaInitialTextBounds = nil
+        #endif
         yaroSelectedLanguage = nil
         yaroInput = ""
         focusedGuide = nil
@@ -4076,7 +4140,20 @@ private struct StudioSignatureView: View {
             guard let match = annotation.flatMap({ matches($0) ? $0 : nil })
                 ?? annotations.first(where: matches) else { continue }
             if item.type == "Ink" && !placements.contains(where: { $0 === match }) { placements.append(match) }
-            else if item.type == "FreeText" && !manualAnnotations.contains(where: { $0 === match }) { manualAnnotations.append(match) }
+            else if StudioSignaturePDFView.isEditableText(match),
+                    !manualAnnotations.contains(where: { $0 === match }) { manualAnnotations.append(match) }
+        }
+    }
+
+    // A saved/exported copy keeps its native FreeText annotations, but does not
+    // carry StudioDrafts ownership metadata. Rehydrate only editable annotations.
+    // PDF page contents, scanned pixels and imported signatures are never adopted.
+    private func recoverEditableText(in pdf: PDFDocument) {
+        for index in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: index) else { continue }
+            for note in page.annotations where StudioSignaturePDFView.isEditableText(note) {
+                if !manualAnnotations.contains(where: { $0 === note }) { manualAnnotations.append(note) }
+            }
         }
     }
 
@@ -4155,7 +4232,11 @@ private struct StudioSignatureView: View {
             return false
         }
         if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let annotation { remove(annotation) }
+            if let annotation {
+                guard StudioSignaturePDFView.isEditableText(annotation),
+                      manualAnnotations.contains(where: { $0 === annotation }) else { return false }
+                remove(annotation)
+            }
             return true
         }
         let font = annotation?.font ?? UIFont.systemFont(ofSize: 13)
@@ -4168,6 +4249,9 @@ private struct StudioSignatureView: View {
             return false
         }
         if let annotation {
+            guard StudioSignaturePDFView.isEditableText(annotation),
+                  manualAnnotations.contains(where: { $0 === annotation }) else { return false }
+            select(annotation)
             let previous = annotation.contents
             guard previous != value else { return true }
             annotation.contents = value
@@ -4178,6 +4262,13 @@ private struct StudioSignatureView: View {
             note.font = font
             note.fontColor = .black
             note.color = .clear
+            note.shouldDisplay = true
+            note.shouldPrint = true
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--qr-pdf-fixture-verify-text-reedit"), qaInitialTextBounds == nil {
+                qaInitialTextBounds = note.bounds
+            }
+            #endif
             add(note, to: page, signature: false)
         }
         return true
@@ -4707,7 +4798,31 @@ private struct StudioSignatureView: View {
             if fillMode && ProcessInfo.processInfo.arguments.contains("--qr-pdf-form-fixture")
                 && !ProcessInfo.processInfo.arguments.contains("--qr-yaro-verify") {
                 let args = ProcessInfo.processInfo.arguments
-                if args.contains("--qr-pdf-fixture-verify-text-only") {
+                if args.contains("--qr-pdf-fixture-verify-text-reedit") {
+                    #if targetEnvironment(simulator)
+                    guard let sourceBytes, let before = PDFDocument(data: sourceBytes),
+                          let priorPage = before.page(at: 0), let afterPage = reopened.page(at: 0),
+                          priorPage.string == afterPage.string, before.pageCount == reopened.pageCount,
+                          !afterPage.annotations.contains(where: { $0.type == "Ink" }),
+                          let widget = afterPage.annotations.first(where: { $0.fieldName == "Nom de démonstration" }),
+                          (widget.widgetStringValue?.isEmpty ?? true)
+                    else { throw CocoaError(.fileWriteUnknown) }
+                    if let startingPDF {
+                        guard try Data(contentsOf: startingPDF) == sourceBytes else { throw CocoaError(.fileWriteUnknown) }
+                    }
+                    let prior = priorPage.annotations.filter { $0.type == "FreeText" }
+                    let after = afterPage.annotations.filter { $0.type == "FreeText" }
+                    if prior.isEmpty {
+                        guard let originalBounds = qaInitialTextBounds, after.count == 1,
+                              after[0].contents == "Camille Test II",
+                              abs(after[0].bounds.minX - originalBounds.minX) + abs(after[0].bounds.minY - originalBounds.minY) > 8
+                        else { throw CocoaError(.fileWriteUnknown) }
+                    } else {
+                        guard prior.count == 1, prior[0].contents == "Camille Test II", after.isEmpty
+                        else { throw CocoaError(.fileWriteUnknown) }
+                    }
+                    #endif
+                } else if args.contains("--qr-pdf-fixture-verify-text-only") {
                     let marks = (0..<reopened.pageCount).flatMap { reopened.page(at: $0)?.annotations ?? [] }
                     let texts = marks.filter { $0.type == "FreeText" }
                     guard texts.count == 1, texts[0].contents == "Camille Test",
@@ -4889,6 +5004,7 @@ private struct StudioManualTextCommand {
     let id = UUID()
     let save: Bool
     var export = false
+    var edit: PDFAnnotation? = nil
 }
 
 private struct StudioSignaturePDFView: UIViewRepresentable {
@@ -4917,6 +5033,12 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
     let onTextCommit: (String, PDFAnnotation?, PDFPage, CGRect) -> Bool
     let canAddText: Bool
     let onOtherTap: (PDFView, PDFPage, CGPoint) -> Void
+
+    static func isEditableText(_ annotation: PDFAnnotation) -> Bool {
+        let bounds = annotation.bounds.standardized
+        return annotation.type == "FreeText" && !annotation.isReadOnly && annotation.shouldDisplay
+            && !bounds.isNull && !bounds.isInfinite && bounds.width > 6 && bounds.height > 4
+    }
 
     static func textBounds(at tap: CGPoint, in view: PDFView, page: PDFPage,
                            width: CGFloat, height: CGFloat) -> CGRect {
@@ -5038,7 +5160,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             handledManualCommand = command.id
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.handledManualCommand == command.id else { return }
-                if command.save {
+                if let annotation = command.edit {
+                    guard let view = self.view else { return }
+                    self.editText(annotation, in: view)
+                } else if command.save {
                     let accepted = self.commitPendingText()
                     if accepted && command.export { self.parent.onSavePDF() }
                 } else { self.cancelText() }
@@ -5109,6 +5234,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             guard let annotation = dragging ?? parent.selected, let page = annotation.page,
                   editor == nil else {
                 outline.isHidden = true
+                outline.isAccessibilityElement = false
                 handle.isHidden = true
                 return
             }
@@ -5121,11 +5247,17 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             }
             guard frame.intersects(view.bounds) else {
                 outline.isHidden = true
+                outline.isAccessibilityElement = false
                 handle.isHidden = true
                 return
             }
             outline.frame = frame
             outline.isHidden = false
+            let isText = StudioSignaturePDFView.isEditableText(annotation)
+            outline.isAccessibilityElement = isText
+            outline.accessibilityIdentifier = isText ? "studio-text-selection" : nil
+            outline.accessibilityLabel = isText ? NSLocalizedString("Modifier le texte", comment: "") : nil
+            outline.accessibilityTraits = isText ? [.selected] : []
             handle.center = CGPoint(x: frame.maxX, y: frame.maxY)
             handle.isHidden = false
             view.bringSubviewToFront(outline)
@@ -5134,10 +5266,41 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
 
         private func hit(_ point: CGPoint, in view: PDFView) -> PDFAnnotation? {
             guard let page = view.page(for: point, nearest: false) else { return nil }
-            return (parent.placements + parent.editableText).reversed().first { annotation in
-                annotation.page === page &&
-                view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -4, dy: -4).contains(point)
+            let pageIndex = parent.document.index(for: page)
+            guard pageIndex != NSNotFound else { return nil }
+            let candidates = (parent.placements + parent.editableText).reversed().filter { annotation in
+                guard let owner = annotation.page, parent.document.index(for: owner) == pageIndex else { return false }
+                return view.convert(annotation.bounds, from: page).standardized.insetBy(dx: -4, dy: -4).contains(point)
             }
+            // A wide text annotation often overlaps a neighbouring entry on
+            // forms. Prefer a hit near the actual text instead of its empty tail.
+            if let text = candidates.first(where: { note in
+                guard StudioSignaturePDFView.isEditableText(note), let value = note.contents, !value.isEmpty else { return false }
+                let box = note.bounds.standardized
+                let font = note.font ?? .systemFont(ofSize: 13)
+                let measured = (value as NSString).boundingRect(
+                    with: CGSize(width: max(1, box.width - 6), height: .greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: font], context: nil)
+                let width = min(box.width, max(8, ceil(measured.width) + 8))
+                let x: CGFloat
+                switch note.alignment {
+                case .right: x = box.maxX - width
+                case .center: x = box.midX - width / 2
+                default: x = box.minX
+                }
+                let textRect = CGRect(x: x, y: box.minY, width: width, height: box.height)
+                return view.convert(textRect, from: page).standardized.insetBy(dx: -4, dy: -4).contains(point)
+            }) { return text }
+            return candidates.first(where: { $0 === parent.selected }) ?? candidates.first
+        }
+
+        private func editText(_ annotation: PDFAnnotation, in view: PDFView) {
+            guard editor == nil, StudioSignaturePDFView.isEditableText(annotation),
+                  parent.editableText.contains(where: { $0 === annotation }),
+                  let page = annotation.page, parent.document.index(for: page) != NSNotFound else { return }
+            parent.onSelect(annotation)
+            openText(annotation.contents ?? "", annotation: annotation, page: page, bounds: annotation.bounds, in: view)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -5160,6 +5323,10 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             let minimum = max(0.1, view.scaleFactorForSizeToFit)
             let target = view.scaleFactor > minimum * 1.3 ? minimum : min(view.maxScaleFactor, minimum * 2)
             let point = gesture.location(in: view)
+            if let text = hit(point, in: view), StudioSignaturePDFView.isEditableText(text) {
+                editText(text, in: view)
+                return
+            }
             let page = view.page(for: point, nearest: true)
             let pagePoint = page.map { view.convert(point, to: $0) }
             view.scaleFactor = target
@@ -5230,10 +5397,9 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
                 return
             }
             if let annotation = hit(p, in: view) {
+                // A single tap selects; drag now stays available. Editing requires
+                // the direct Modifier button or a double tap on this block.
                 parent.onSelect(annotation)
-                if parent.canAddText, annotation.type == "FreeText" {
-                    openText(annotation.contents ?? "", annotation: annotation, page: page, bounds: annotation.bounds, in: view)
-                }
                 return
             }
             if parent.canAddText {
@@ -5264,6 +5430,7 @@ private struct StudioSignaturePDFView: UIViewRepresentable {
             inlineField = isField
             let textView = UITextView()
             textView.text = value
+            textView.selectedRange = NSRange(location: (value as NSString).length, length: 0)
             textView.delegate = self
             textView.accessibilityLabel = NSLocalizedString("Texte à ajouter", comment: "")
             textView.accessibilityIdentifier = "studio-form-manual-text"

@@ -763,8 +763,15 @@ private final class PhotoCleanerModel: ObservableObject {
         // Request local originals directly. This handles screenshots whose
         // earlier hashing failed without inventing a compressed preview size.
         if resources.count == 1, asset.mediaType == .image, resources.first?.type == .photo {
-            if let size = await imageDataBytes(asset, allowNetwork: false) { return size }
-            if !allowNetwork { return nil }
+            #if DEBUG && targetEnvironment(simulator)
+            let skipRendition = ProcessInfo.processInfo.arguments.contains("--cleaner-qa-force-resource-size")
+            #else
+            let skipRendition = false
+            #endif
+            if !skipRendition, let size = await imageDataBytes(asset, allowNetwork: false) { return size }
+            // The original rendition can be unavailable even when the underlying
+            // resource is local. Always try the public resource stream before
+            // calling the size unknown; the same opt-in controls network access.
         }
         var total: Int64 = 0
         for resource in resources {
@@ -788,8 +795,9 @@ private final class PhotoCleanerModel: ObservableObject {
                 options.isNetworkAccessAllowed = allowNetwork
                 let manager = PHImageManager.default()
                 let request = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
+                    if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
                     guard info?[PHImageCancelledKey] as? Bool != true, info?[PHImageErrorKey] == nil,
-                          info?[PHImageResultIsDegradedKey] as? Bool != true, let data, !data.isEmpty else { _ = once.complete(nil); return }
+                          let data, !data.isEmpty else { _ = once.complete(nil); return }
                     _ = once.complete(Int64(data.count))
                 }
                 queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
@@ -1305,6 +1313,8 @@ private struct CleanerReviewView: View {
     @State private var measuring = false
     @State private var measureICloud = false
     @State private var measurementTask: Task<Void, Never>?
+    @State private var measurementID: UUID?
+    @State private var automaticallyTried = Set<String>()
 
     init(category: CleanerCategory, candidates: [CleanerEntry], gallery: [CleanerEntry],
          protectedIDs: Set<String>, limited: Bool, demo: Bool, restrictedScope: Bool = false,
@@ -1368,7 +1378,10 @@ private struct CleanerReviewView: View {
             }
             .sensoryFeedback(.selection, trigger: deck.index)
             .interactiveDismissDisabled(busy || transitioning || !deck.selected.isEmpty)
-            .onDisappear { measurementTask?.cancel() }
+            .onDisappear { cancelMeasurement() }
+            .onChange(of: review) { _, isReviewing in
+                if !isReviewing { cancelMeasurement() }
+            }
             .confirmationDialog(tr("Mesurer aussi les fichiers iCloud ?"), isPresented: $measureICloud, titleVisibility: .visible) {
                 Button(tr("Mesurer avec iCloud")) { measureSelection(allowNetwork: true) }
                 Button(tr("Annuler"), role: .cancel) {}
@@ -1674,7 +1687,10 @@ private struct CleanerReviewView: View {
                 Text(tr("À gauche : garder · À droite : supprimer"))
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            Button { review = true } label: {
+            Button {
+                measureSelection(allowNetwork: false, automatically: true)
+                review = true
+            } label: {
                 Text(tr("Vérifier la sélection"))
                     .font(.headline).frame(maxWidth: .infinity)
             }
@@ -1727,9 +1743,10 @@ private struct CleanerReviewView: View {
                 .background(Color(red: 0.03, green: 0.36, blue: 0.88), in: RoundedRectangle(cornerRadius: 18))
                 if deck.selected.contains(where: { $0.bytes == nil }) {
                     Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(deck.selected.filter { $0.bytes == nil }.count)))
+                        .accessibilityIdentifier("cleaner-review-unknown")
                         .font(.caption).foregroundStyle(.secondary)
                     if measuring {
-                        HStack { ProgressView(); Text(tr("Mesure des tailles…")); Spacer(); Button(tr("Annuler")) { measurementTask?.cancel(); measuring = false } }
+                        HStack { ProgressView(); Text(tr("Mesure des tailles…")); Spacer(); Button(tr("Annuler")) { cancelMeasurement() } }
                     } else if !demo {
                         Button(tr("Mesurer les tailles manquantes")) { measureSelection(allowNetwork: false) }
                         Button(tr("Mesurer avec iCloud")) { measureICloud = true }
@@ -1768,7 +1785,8 @@ private struct CleanerReviewView: View {
                 Button(role: .destructive) {
                     let selected = deck.selected
                     guard !busy, !selected.isEmpty else { return }
-                    measurementTask?.cancel(); measuring = false
+                    guard !measuring else { return }
+                    cancelMeasurement()
                     busy = true
                     Task {
                         defer { busy = false }
@@ -1843,14 +1861,31 @@ private struct CleanerReviewView: View {
         }
     }
 
-    private func measureSelection(allowNetwork: Bool) {
-        guard !measuring else { return }
-        let selected = deck.selected
+    private func cancelMeasurement() {
+        measurementID = nil
+        measurementTask?.cancel()
+        measurementTask = nil
+        measuring = false
+    }
+
+    private func measureSelection(allowNetwork: Bool, automatically: Bool = false) {
+        guard !demo, !measuring, !busy else { return }
+        var selected = deck.selected.filter { $0.bytes == nil }
+        if automatically {
+            // Recover a small selection promptly; bulk selections can request
+            // the remaining measurements explicitly rather than blocking review.
+            selected = Array(selected.filter { !automaticallyTried.contains($0.id) }.prefix(12))
+            automaticallyTried.formUnion(selected.map(\.id))
+        }
+        guard !selected.isEmpty else { return }
+        let id = UUID()
+        measurementID = id
         measuring = true
         measurementTask = Task { @MainActor in
             let values = await PhotoCleanerModel.measuredSizes(selected, allowNetwork: allowNetwork)
-            guard !Task.isCancelled else { return }
-            deck.updateSizes(values); onMeasured(values); measuring = false
+            guard !Task.isCancelled, measurementID == id else { return }
+            deck.updateSizes(values); onMeasured(values)
+            measurementID = nil; measurementTask = nil; measuring = false
         }
     }
 
@@ -2141,7 +2176,12 @@ private final class CleanerSmartModel: ObservableObject {
             delta.usedAI = classified.usedAppleIntelligence
             guard !labels.isEmpty else { return delta }
         }
-        let bytes = await PhotoCleanerModel.assetBytes(asset, allowNetwork: network)
+        #if DEBUG && targetEnvironment(simulator)
+        let forceInitialUnknown = ProcessInfo.processInfo.arguments.contains("--cleaner-qa-initial-unknown-size")
+        #else
+        let forceInitialUnknown = false
+        #endif
+        let bytes = forceInitialUnknown ? nil : await PhotoCleanerModel.assetBytes(asset, allowNetwork: network)
         let category: CleanerCategory = scope == .screenshots || asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshots : (asset.mediaType == .video ? .videos : .gallery)
         delta.hit = CleanerSmartHit(item: PhotoCleanerModel.entry(asset, category, bytes: bytes), labels: labels)
         return delta
@@ -2262,10 +2302,12 @@ private struct CleanerSmartView: View {
             }
             .sheet(isPresented: $review) {
                 if let result = model.result {
-                    let ids = Set(result.hits.map(\.id))
-                    let sizes = Dictionary(result.hits.compactMap { hit in hit.item.bytes.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
-                    let candidates = parent.entries.filter { ids.contains($0.id) }.map { item in sizes[item.id].map { item.withBytes($0) } ?? item }
-                    CleanerReviewView(category: .gallery, candidates: candidates, gallery: result.hits.map(\.item),
+                    let revisions = Set(result.hits.map { CleanerReference(id: $0.id, modified: $0.item.modified) })
+                    let gallery = CleanerLogic.fillingMissingSizes(result.hits.map(\.item), from: parent.gallery + parent.entries)
+                    let candidates = CleanerLogic.fillingMissingSizes(parent.entries.filter {
+                        revisions.contains(CleanerReference(id: $0.id, modified: $0.modified))
+                    }, from: gallery)
+                    CleanerReviewView(category: .gallery, candidates: candidates, gallery: gallery,
                         protectedIDs: parent.protectedIDs.union(result.favorites), limited: model.limited, demo: false, restrictedScope: true,
                         onMeasured: { values in model.applySizes(values); parent.applyMeasuredSizes(values) },
                         delete: { items in try await parent.remove(items); model.remove(Set(items.map(\.id))) }, finished: { review = false })
@@ -2274,3 +2316,4 @@ private struct CleanerSmartView: View {
         }
     }
 }
+

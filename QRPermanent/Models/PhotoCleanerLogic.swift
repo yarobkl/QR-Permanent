@@ -200,6 +200,20 @@ enum CleanerVisualMatcher {
 #endif
 
 enum CleanerLogic {
+    // Reuse a measured size only for the same asset revision. Existing valid
+    // measurements survive; a failed retry cannot erase or turn them into zero.
+    static func fillingMissingSizes(_ entries: [CleanerEntry], from measured: [CleanerEntry]) -> [CleanerEntry] {
+        let known = Dictionary(measured.compactMap { item -> (CleanerReference, Int64)? in
+            guard let size = item.bytes, size > 0 else { return nil }
+            return (CleanerReference(id: item.id, modified: item.modified), size)
+        }, uniquingKeysWith: { first, _ in first })
+        return entries.map { item in
+            if let bytes = item.bytes, bytes > 0 { return item }
+            let reference = CleanerReference(id: item.id, modified: item.modified)
+            return item.withBytes(known[reference])
+        }
+    }
+
     static let largeVideoBytes: Int64 = 50_000_000
 
     // Only identical, complete resource hashes are classified as duplicates.
@@ -331,12 +345,17 @@ struct CleanerSession {
     private(set) var index = 0
 
     init(candidates: [CleanerEntry], gallery: [CleanerEntry], protectedIDs: Set<String>, scope: CleanerCategory) {
-        let canonical = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
+        let measuredCandidates = CleanerLogic.fillingMissingSizes(candidates, from: candidates + gallery)
+        let canonical = Dictionary(measuredCandidates.map { ($0.id, $0) }, uniquingKeysWith: { first, second in
             first.keeper != nil ? first : (second.keeper != nil ? second : first)
         })
         var seen = Set<String>()
-        let resolvedGallery = gallery.filter { seen.insert($0.id).inserted }.map { canonical[$0.id] ?? $0 }
-        var groups = Dictionary(grouping: candidates, by: \.category)
+        let resolvedGallery = CleanerLogic.fillingMissingSizes(gallery, from: measuredCandidates)
+            .filter { seen.insert($0.id).inserted }.map { item in
+                guard let preferred = canonical[item.id], preferred.modified == item.modified else { return item }
+                return preferred
+            }
+        var groups = Dictionary(grouping: measuredCandidates, by: \.category)
         groups[.gallery] = resolvedGallery
         self.scopes = groups
         self.protectedIDs = protectedIDs.union(candidates.compactMap { $0.keeper?.id })
@@ -437,4 +456,5 @@ struct CleanerSession {
         if decisions[id] == .mark { decisions[id] = .keep; markedIDs.remove(id) }
     }
 }
+
 
