@@ -1,0 +1,55 @@
+name: QR Permanent Stockage final native QA
+on:
+  push:
+    branches: [qa/qr-storage-label]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage-native:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate translations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 qa/validate_localization.py
+          grep -Fx '"Nettoyer" = "Stockage";' QRPermanent/fr.lproj/Localizable.strings
+      - name: Boot iPhone 17
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(x["udid"] for r,items in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS-" in r for x in items if x["isAvailable"] and x["name"]=="iPhone 17"))')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Compile real QR Permanent
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" \
+            CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Verify the renamed native tab
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Storage.xcresult" \
+            -only-testing:QRPermanentUITests/PhotoCleanerTests/testExistingTabsAndCleanerEntry \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/storage-tests.log"
+      - name: Export screenshots and result
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/Storage.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Storage.xcresult" > "$RUNNER_TEMP/storage-summary.json" || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Storage.xcresult" --output-path "$RUNNER_TEMP/storage-screenshots" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-native-storage-proof
+          path: |
+            ${{ runner.temp }}/storage-tests.log
+            ${{ runner.temp }}/storage-summary.json
+            ${{ runner.temp }}/storage-screenshots

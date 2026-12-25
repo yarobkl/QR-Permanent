@@ -12,7 +12,7 @@ final class PhotoCleanerTests: XCTestCase {
         return app
     }
     private func open(_ app: XCUIApplication) {
-        let tab = app.tabBars.buttons["Nettoyer"]
+        let tab = app.tabBars.buttons["Stockage"]
         XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
         tab.tap()
         let scan = app.buttons["cleaner-scan"]
@@ -29,7 +29,7 @@ final class PhotoCleanerTests: XCTestCase {
     }
     func testExistingTabsAndCleanerEntry() {
         let app = app("--cleaner-fixture")
-        for tab in ["Nouveau Code","Mes Codes","Studio PDF","Nettoyer","Réglages"] {
+        for tab in ["Nouveau Code","Mes Codes","Studio PDF","Stockage","Réglages"] {
             XCTAssertTrue(app.tabBars.buttons[tab].waitForExistence(timeout: 10), "missing \(tab): \(app.debugDescription)")
         }
         open(app)
@@ -319,7 +319,7 @@ final class PhotoCleanerTests: XCTestCase {
         app.terminate()
         app.launchArguments.removeAll { $0 == "--cleaner-qa-fresh" }
         app.launch()
-        let tab = app.tabBars.buttons["Nettoyer"]
+        let tab = app.tabBars.buttons["Stockage"]
         XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
         tab.tap()
         let evidence = app.staticTexts["cleaner-resume-evidence"]
