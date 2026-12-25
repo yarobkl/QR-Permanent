@@ -35,6 +35,10 @@ struct CleanerEntry: Equatable, Identifiable, Codable, Sendable {
     let created: Date?
     let modified: Date?
     let keeper: CleanerReference?
+
+    func withBytes(_ bytes: Int64?) -> CleanerEntry {
+        CleanerEntry(id: id, category: category, bytes: bytes, created: created, modified: modified, keeper: keeper)
+    }
 }
 
 struct CleanerFingerprint: Codable, Sendable {
@@ -315,10 +319,12 @@ struct CleanerSession {
         let scope: CleanerCategory
         let changes: [Change]
     }
-    private let scopes: [CleanerCategory: [CleanerEntry]]
+    private var scopes: [CleanerCategory: [CleanerEntry]]
     private let protectedIDs: Set<String>
-    private let canonical: [String: CleanerEntry]
+    private var canonical: [String: CleanerEntry]
     private let orderedIDs: [String]
+    private let ranks: [String: Int]
+    private var markedIDs = Set<String>()
     private var decisions: [String: CleanerDeck.Decision] = [:]
     private var history: [Batch] = []
     private(set) var scope: CleanerCategory
@@ -336,7 +342,9 @@ struct CleanerSession {
         self.protectedIDs = protectedIDs.union(candidates.compactMap { $0.keeper?.id })
         self.canonical = canonical.merging(Dictionary(resolvedGallery.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })) { first, _ in first }
         seen.removeAll()
-        self.orderedIDs = (candidates + resolvedGallery).map(\.id).filter { seen.insert($0).inserted }
+        let ordered = (candidates + resolvedGallery).map(\.id).filter { seen.insert($0).inserted }
+        self.orderedIDs = ordered
+        self.ranks = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($0.element, $0.offset) })
         self.scope = scope
         refreshIndex()
     }
@@ -344,7 +352,17 @@ struct CleanerSession {
     var items: [CleanerEntry] { scopes[scope] ?? [] }
     var current: CleanerEntry? { items.indices.contains(index) ? items[index] : nil }
     var next: CleanerEntry? { items.dropFirst(min(index + 1, items.count)).first { decisions[$0.id] == nil } }
-    var selected: [CleanerEntry] { orderedIDs.compactMap { decisions[$0] == .mark ? canonical[$0] : nil } }
+    var selected: [CleanerEntry] { markedIDs.sorted { (ranks[$0] ?? 0) < (ranks[$1] ?? 0) }.compactMap { canonical[$0] } }
+    var selectedCount: Int { markedIDs.count }
+    mutating func updateSizes(_ sizes: [String: Int64]) {
+        guard !sizes.isEmpty else { return }
+        for (id, bytes) in sizes where bytes > 0 {
+            if let item = canonical[id] { canonical[id] = item.withBytes(bytes) }
+        }
+        for scope in CleanerCategory.allCases {
+            if let items = scopes[scope] { scopes[scope] = items.map { item in sizes[item.id].flatMap { $0 > 0 ? item.withBytes($0) : nil } ?? item } }
+        }
+    }
     private mutating func refreshIndex() {
         let scoped = items
         index = scoped.firstIndex { decisions[$0.id] == nil } ?? scoped.count
@@ -371,6 +389,7 @@ struct CleanerSession {
                   decisions[id] != decision else { continue }
             changed.append(Change(id: id, previous: decisions[id]))
             decisions[id] = decision
+            if decision == .mark { markedIDs.insert(id) } else { markedIDs.remove(id) }
         }
         guard !changed.isEmpty else { return false }
         history.append(Batch(scope: scope, changes: changed))
@@ -406,12 +425,16 @@ struct CleanerSession {
     mutating func undo() -> Bool {
         guard let last = history.popLast() else { return false }
         scope = last.scope
-        for change in last.changes { decisions[change.id] = change.previous }
+        for change in last.changes {
+            decisions[change.id] = change.previous
+            if change.previous == .mark { markedIDs.insert(change.id) } else { markedIDs.remove(change.id) }
+        }
         refreshIndex()
         return true
     }
 
     mutating func unmark(_ id: String) {
-        if decisions[id] == .mark { decisions[id] = .keep }
+        if decisions[id] == .mark { decisions[id] = .keep; markedIDs.remove(id) }
     }
 }
+

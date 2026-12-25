@@ -30,6 +30,20 @@ private final class CleanerDigestAccumulator: @unchecked Sendable {
     }
 }
 
+private final class CleanerSizeAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Int64 = 0
+    func append(_ chunk: Data) {
+        lock.lock(); defer { lock.unlock() }
+        let (next, overflow) = bytes.addingReportingOverflow(Int64(chunk.count))
+        bytes = overflow ? Int64.max : next
+    }
+    func finish() -> Int64? {
+        lock.lock(); defer { lock.unlock() }
+        return bytes > 0 ? bytes : nil
+    }
+}
+
 private enum CleanerError: Error { case changed, unavailable, simulated }
 
 // Vision's first model initialization may be slow. One dedicated serial worker
@@ -412,7 +426,7 @@ private final class PhotoCleanerModel: ObservableObject {
             let known = Dictionary(scan.entries.compactMap { item in item.bytes.map { (item.id, $0) } },
                                    uniquingKeysWith: { first, _ in first })
             scan.gallery = scan.gallery.map { item in
-                CleanerEntry(id: item.id, category: .gallery, bytes: bytes[item.id] ?? known[item.id], created: item.created,
+                CleanerEntry(id: item.id, category: .gallery, bytes: bytes[item.id] ?? known[item.id] ?? item.bytes, created: item.created,
                     modified: item.modified, keeper: nil)
             }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
             scan.protectedIDs.formUnion(finished.compactMap { $0.keeper?.id })
@@ -450,15 +464,17 @@ private final class PhotoCleanerModel: ObservableObject {
         if asset.mediaType == .image && asset.mediaSubtypes.contains(.photoScreenshot) {
             let resources = PHAssetResource.assetResources(for: asset)
             let value: (String, Int64)?
-            if let resource = resources.first(where: { $0.type == .photo }) {
+            if let resource = resources.first(where: { $0.type == .photo }), resources.count == 1 {
                 value = await digest(resource)
             } else { value = nil }
-            if !asset.isFavorite { delta.entry = entry(asset, .screenshots, bytes: value?.1) }
+            var bytes = value?.1
+            if bytes == nil { bytes = await assetBytes(asset, allowNetwork: false) }
+            if !asset.isFavorite { delta.entry = entry(asset, .screenshots, bytes: bytes) }
             // Screenshots participate in duplicate/visual comparison too. Only
             // complete, single-resource originals are eligible for exact matches.
             let exact = resources.count == 1 && resources.first?.type == .photo
             delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier,
-                digest: exact ? (value?.0 ?? "") : "", bytes: value?.1 ?? 0,
+                digest: exact ? (value?.0 ?? "") : "", bytes: bytes ?? 0,
                 created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite)
             delta.skipped = value == nil || !exact
         } else if asset.mediaType == .image && !asset.mediaSubtypes.contains(.photoLive) {
@@ -471,15 +487,18 @@ private final class PhotoCleanerModel: ObservableObject {
                 delta.skipped = true
                 // iCloud-optimized and edited photos may still have thumbnails.
                 // No digest and no byte size: never classify them as exact copies.
-                delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier, digest: "", bytes: 0,
+                let bytes = await assetBytes(asset, allowNetwork: false)
+                delta.fingerprint = CleanerFingerprint(id: asset.localIdentifier, digest: "", bytes: bytes ?? 0,
                     created: asset.creationDate, modified: asset.modificationDate, favorite: asset.isFavorite)
             }
-        } else if asset.mediaType == .video && !asset.isFavorite {
-            if let bytes = await videoBytes(asset) {
-                if bytes >= CleanerLogic.largeVideoBytes {
-                    delta.entry = entry(asset, .videos, bytes: bytes)
-                }
-            } else { delta.skipped = true }
+        } else if asset.mediaType == .image && asset.mediaSubtypes.contains(.photoLive) {
+            delta.gallery = entry(asset, .gallery, bytes: await assetBytes(asset, allowNetwork: false))
+        } else if asset.mediaType == .video {
+            let bytes = await assetBytes(asset, allowNetwork: false)
+            delta.gallery = entry(asset, .gallery, bytes: bytes)
+            if asset.isFavorite { delta.protectedID = asset.localIdentifier }
+            else if let bytes, bytes >= CleanerLogic.largeVideoBytes { delta.entry = entry(asset, .videos, bytes: bytes) }
+            else if bytes == nil { delta.skipped = true }
         }
         return delta
     }
@@ -639,21 +658,21 @@ private final class PhotoCleanerModel: ObservableObject {
         }
     }
 
-    private nonisolated static func localThumbnail(_ asset: PHAsset, allowNetwork: Bool) async -> UIImage? {
+    fileprivate nonisolated static func localThumbnail(_ asset: PHAsset, allowNetwork: Bool, side: CGFloat = 256) async -> UIImage? {
         // PhotoKit IPC can block even before an asynchronous request returns.
         // Keep both the request and its deadline independent of the UI actor.
         return await withCheckedContinuation { continuation in
             let once = CleanerImageResult(continuation)
-            let deadline = DispatchTime.now() + (allowNetwork ? 4.0 : 2.0)
+            let deadline = DispatchTime.now() + (side > 512 ? (allowNetwork ? 12.0 : 4.0) : (allowNetwork ? 4.0 : 2.0))
             let queue = DispatchQueue.global(qos: .utility)
             queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
             queue.async {
                 let options = PHImageRequestOptions()
-                options.deliveryMode = .opportunistic
-                options.resizeMode = .fast
+                options.deliveryMode = side > 512 ? .highQualityFormat : .opportunistic
+                options.resizeMode = side > 512 ? .exact : .fast
                 options.isNetworkAccessAllowed = allowNetwork
                 let manager = PHImageManager.default()
-                let request = manager.requestImage(for: asset, targetSize: CGSize(width: 256, height: 256),
+                let request = manager.requestImage(for: asset, targetSize: CGSize(width: side, height: side),
                     contentMode: .aspectFit, options: options) { value, info in
                     if let image = value, let cg = image.cgImage, cg.width >= 64, cg.height >= 64 {
                         once.remember(image)
@@ -699,7 +718,7 @@ private final class PhotoCleanerModel: ObservableObject {
 
     func stop() { task?.cancel(); discardCheckpoint() }
 
-    private nonisolated static func entry(_ asset: PHAsset, _ category: CleanerCategory, bytes: Int64?) -> CleanerEntry {
+    fileprivate nonisolated static func entry(_ asset: PHAsset, _ category: CleanerCategory, bytes: Int64?) -> CleanerEntry {
         CleanerEntry(id: asset.localIdentifier, category: category, bytes: bytes, created: asset.creationDate,
             modified: asset.modificationDate, keeper: nil)
     }
@@ -723,15 +742,109 @@ private final class PhotoCleanerModel: ObservableObject {
         }
     }
 
-    private nonisolated static func videoBytes(_ asset: PHAsset) async -> Int64? {
+    // Only public Photos APIs, never undocumented fileSize KVC. For iOS 26,
+    // measure the original resource or exact original rendition. A cloud-only
+    // original is not downloaded unless the user explicitly enables it.
+    fileprivate nonisolated static func assetBytes(_ asset: PHAsset, allowNetwork: Bool) async -> Int64? {
+        guard !Task.isCancelled else { return nil }
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard !resources.isEmpty else { return nil }
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            let sizes = resources.compactMap { $0.dataSize }.filter { $0 > 0 }
+            if sizes.count == resources.count {
+                return sizes.reduce(Int64(0)) { $0.addingReportingOverflow(Int64($1)).overflow ? Int64.max : $0 + Int64($1) }
+            }
+        }
+        #endif
+        if asset.mediaType == .video && resources.count == 1 {
+            if let size = await videoBytes(asset, allowNetwork: allowNetwork), size > 0 { return size }
+        }
+        // Request local originals directly. This handles screenshots whose
+        // earlier hashing failed without inventing a compressed preview size.
+        if resources.count == 1, asset.mediaType == .image, resources.first?.type == .photo {
+            if let size = await imageDataBytes(asset, allowNetwork: false) { return size }
+            if !allowNetwork { return nil }
+        }
+        var total: Int64 = 0
+        for resource in resources {
+            guard !Task.isCancelled else { return nil }
+            guard let size = await resourceBytes(resource, allowNetwork: allowNetwork), size > 0 else { return nil }
+            let (next, overflow) = total.addingReportingOverflow(size)
+            total = overflow ? Int64.max : next
+        }
+        return total > 0 ? total : nil
+    }
+
+    private nonisolated static func imageDataBytes(_ asset: PHAsset, allowNetwork: Bool) async -> Int64? {
+        await withCheckedContinuation { continuation in
+            let once = CleanerTimedResult(continuation)
+            let queue = DispatchQueue.global(qos: .utility)
+            let deadline = DispatchTime.now() + (allowNetwork ? 30.0 : 3.0)
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHImageRequestOptions()
+                options.version = .original; options.deliveryMode = .highQualityFormat
+                options.isNetworkAccessAllowed = allowNetwork
+                let manager = PHImageManager.default()
+                let request = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
+                    guard info?[PHImageCancelledKey] as? Bool != true, info?[PHImageErrorKey] == nil,
+                          info?[PHImageResultIsDegradedKey] as? Bool != true, let data, !data.isEmpty else { _ = once.complete(nil); return }
+                    _ = once.complete(Int64(data.count))
+                }
+                queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
+            }
+        }
+    }
+
+    private nonisolated static func resourceBytes(_ resource: PHAssetResource, allowNetwork: Bool) async -> Int64? {
+        await withCheckedContinuation { continuation in
+            let once = CleanerTimedResult(continuation)
+            let accumulator = CleanerSizeAccumulator()
+            let queue = DispatchQueue.global(qos: .utility)
+            let deadline = DispatchTime.now() + (allowNetwork ? 120.0 : 5.0)
+            queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
+            queue.async {
+                let options = PHAssetResourceRequestOptions(); options.isNetworkAccessAllowed = allowNetwork
+                let manager = PHAssetResourceManager.default()
+                let request = manager.requestData(for: resource, options: options, dataReceivedHandler: { accumulator.append($0) },
+                    completionHandler: { error in _ = once.complete(error == nil ? accumulator.finish() : nil) })
+                queue.asyncAfter(deadline: deadline) { manager.cancelDataRequest(request) }
+            }
+        }
+    }
+
+    fileprivate nonisolated static func measuredSizes(_ items: [CleanerEntry], allowNetwork: Bool) async -> [String: Int64] {
+        let missing = items.filter { $0.bytes == nil }
+        guard !missing.isEmpty, !Task.isCancelled else { return [:] }
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: missing.map(\.id), options: nil)
+        let expected = Dictionary(missing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [String: Int64] = [:]
+        for start in stride(from: 0, to: fetched.count, by: 4) {
+            guard !Task.isCancelled else { break }
+            let batch = (start..<min(start + 4, fetched.count)).map { fetched.object(at: $0) }
+            let values = await withTaskGroup(of: (String, Int64?).self) { group in
+                for asset in batch where !asset.isHidden && expected[asset.localIdentifier]?.modified == asset.modificationDate {
+                    group.addTask { (asset.localIdentifier, await assetBytes(asset, allowNetwork: allowNetwork)) }
+                }
+                var values: [(String, Int64?)] = []
+                for await value in group { values.append(value) }
+                return values
+            }
+            for (id, value) in values { if let value { result[id] = value } }
+        }
+        return result
+    }
+
+    private nonisolated static func videoBytes(_ asset: PHAsset, allowNetwork: Bool) async -> Int64? {
         return await withCheckedContinuation { continuation in
             let once = CleanerTimedResult(continuation)
             let queue = DispatchQueue.global(qos: .utility)
-            let deadline = DispatchTime.now() + 8.0
+            let deadline = DispatchTime.now() + (allowNetwork ? 60.0 : 5.0)
             queue.asyncAfter(deadline: deadline) { _ = once.complete(nil) }
             queue.async {
                 let options = PHVideoRequestOptions()
-                options.isNetworkAccessAllowed = false
+                options.isNetworkAccessAllowed = allowNetwork
                 options.version = .original
                 let manager = PHImageManager.default()
                 let request = manager.requestAVAsset(forVideo: asset, options: options) { item, _, _ in
@@ -740,6 +853,16 @@ private final class PhotoCleanerModel: ObservableObject {
                 }
                 queue.asyncAfter(deadline: deadline) { manager.cancelImageRequest(request) }
             }
+        }
+    }
+
+    func applyMeasuredSizes(_ sizes: [String: Int64]) {
+        guard !sizes.isEmpty else { return }
+        entries = entries.map { item in sizes[item.id].map { item.withBytes($0) } ?? item }
+        gallery = gallery.map { item in sizes[item.id].map { item.withBytes($0) } ?? item }
+        if var saved = checkpoint, saved.completedEntries != nil {
+            saved.completedEntries = entries; saved.gallery = gallery; checkpoint = saved
+            persistCheckpoint(force: true)
         }
     }
 
@@ -826,6 +949,7 @@ struct PhotoCleanerView: View {
     @Environment(\.openURL) private var openURL
     @State private var category: CleanerCategory?
     @State private var message: String?
+    @State private var showSmart = false
 
     private func tr(_ key: String) -> String { AppLanguage.text(key, locale: locale) }
 
@@ -839,6 +963,23 @@ struct PhotoCleanerView: View {
                         .accessibilityIdentifier("cleaner-resume-evidence")
                 }
                 #endif
+                if !model.scanning {
+                    Section {
+                        Button { showSmart = true } label: {
+                            HStack(spacing: 13) {
+                                Image(systemName: "sparkle.magnifyingglass").font(.title2.weight(.semibold))
+                                    .foregroundStyle(.white).frame(width: 48, height: 48)
+                                    .background(Color.blue.gradient, in: RoundedRectangle(cornerRadius: 13))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(tr("Tri intelligent")).font(.headline).foregroundStyle(.primary)
+                                    Text(tr("Choisissez ce que vous recherchez.")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }.padding(.vertical, 4)
+                        }.buttonStyle(.plain).accessibilityIdentifier("cleaner-smart")
+                    }
+                }
                 if model.scanning {
                     Section {
                         VStack(spacing: 16) {
@@ -920,7 +1061,8 @@ struct PhotoCleanerView: View {
                                     Label(tr(group == .gallery && model.access == .limited ? "Photos autorisées" : group.title), systemImage: group.symbol)
                                     Spacer()
                                     if count == 0 && ((group == .duplicates && model.skipped > 0) ||
-                                                       (group == .similar && model.visualSkipped > 0)) {
+                                                       (group == .similar && model.visualSkipped > 0) ||
+                                                       (group == .videos && model.gallery.contains(where: { $0.bytes == nil }))) {
                                         Text(tr("Non vérifié")).font(.caption).foregroundStyle(.secondary)
                                     } else {
                                         Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
@@ -977,7 +1119,10 @@ struct PhotoCleanerView: View {
             .sheet(item: $category) { selected in
                 CleanerReviewView(category: selected, candidates: model.entries, gallery: model.gallery,
                     protectedIDs: model.protectedIDs, limited: model.access == .limited,
-                    demo: model.demo, delete: { try await model.remove($0) }, finished: { category = nil })
+                    demo: model.demo, onMeasured: { model.applyMeasuredSizes($0) }, delete: { try await model.remove($0) }, finished: { category = nil })
+            }
+            .sheet(isPresented: $showSmart) {
+                CleanerSmartView(parent: model)
             }
             .alert(tr("Nettoyer"), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button(tr("OK")) { message = nil }
@@ -990,34 +1135,35 @@ private func cleanerSizeLabel(_ items: [CleanerEntry], locale: Locale) -> String
     if !items.isEmpty && items.allSatisfy({ $0.bytes == nil }) {
         return AppLanguage.text("Taille inconnue", locale: locale)
     }
-    return CleanerLogic.estimatedBytes(items).formatted(.byteCount(style: .file))
+    let value = CleanerLogic.estimatedBytes(items).formatted(.byteCount(style: .file))
+    return items.contains(where: { $0.bytes == nil }) ? "≥ " + value : value
 }
 
 private struct CleanerScanningIllustration: View {
     let active: Bool
     let reduceMotion: Bool
+    private let colors: [Color] = [.red, .orange, .yellow, .green, .mint, .blue, .purple, .pink]
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { timeline in
             let fraction = reduceMotion || !active ? 0.5 :
-                (sin(timeline.date.timeIntervalSinceReferenceDate * .pi / 1.3) + 1) / 2
+                (sin(timeline.date.timeIntervalSinceReferenceDate * .pi / 0.95) + 1) / 2
             ZStack {
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(Color.blue.opacity(0.10))
-                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                    .strokeBorder(Color.blue.opacity(0.30), lineWidth: 1)
-                    .frame(width: 86, height: 74)
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 36, weight: .regular))
-                    .foregroundStyle(.blue)
-                Capsule()
-                    .fill(Color.blue)
-                    .frame(width: 72, height: 3)
-                    .offset(y: CGFloat(fraction - 0.5) * 55)
-            }
-            .frame(width: 136, height: 116)
-        }
-        .accessibilityHidden(true)
+                RoundedRectangle(cornerRadius: 26).fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                ZStack {
+                    ForEach(0..<colors.count, id: \.self) { i in
+                        Capsule().fill(colors[i].opacity(0.78)).frame(width: 20, height: 35)
+                            .offset(y: -15).rotationEffect(.degrees(Double(i) * 45))
+                    }
+                }.frame(width: 76, height: 76)
+                RoundedRectangle(cornerRadius: 17).strokeBorder(Color.blue.opacity(0.30), lineWidth: 1.5)
+                    .frame(width: 88, height: 88)
+                Capsule().fill(Color.blue).frame(width: 88, height: 2.5)
+                    .shadow(color: .blue.opacity(0.65), radius: 5)
+                    .offset(y: CGFloat(fraction - 0.5) * 78)
+            }.frame(width: 118, height: 118)
+        }.accessibilityHidden(true)
     }
 }
 
@@ -1073,6 +1219,9 @@ private struct CleanerPreview: View {
 // immediately, replace only with a real result, and cancel stale card requests.
 @MainActor
 private final class CleanerPreviewLoader: ObservableObject {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>(); cache.countLimit = 28; cache.totalCostLimit = 40 * 1024 * 1024; return cache
+    }()
     @Published private(set) var image: UIImage?
     @Published private(set) var failed = false
     private var request: PHImageRequestID?
@@ -1092,6 +1241,8 @@ private final class CleanerPreviewLoader: ObservableObject {
         let token = generation
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
               !asset.isHidden else { failed = true; return }
+        let key = "\(id)|\(small)|\(asset.modificationDate?.timeIntervalSince1970 ?? -1)" as NSString
+        if let cached = Self.cache.object(forKey: key) { image = cached }
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
@@ -1105,7 +1256,10 @@ private final class CleanerPreviewLoader: ObservableObject {
             let cancelled = info?[PHImageCancelledKey] as? Bool == true
             Task { @MainActor in
                 guard let self, self.generation == token, !cancelled else { return }
-                if let value { self.image = value; self.failed = false }
+                if let value {
+                    self.image = value; self.failed = false
+                    if !degraded, let cg = value.cgImage { Self.cache.setObject(value, forKey: key, cost: cg.bytesPerRow * cg.height) }
+                }
                 if !degraded {
                     self.timeout?.cancel(); self.timeout = nil
                     self.failed = self.image == nil
@@ -1125,6 +1279,8 @@ private struct CleanerReviewView: View {
     let limited: Bool
     let delete: ([CleanerEntry]) async throws -> Void
     let finished: () -> Void
+    let onMeasured: ([String: Int64]) -> Void
+    let restrictedScope: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1146,11 +1302,17 @@ private struct CleanerReviewView: View {
     @State private var issue = false
     @State private var discard = false
     @State private var enlargedReference: CleanerEntry?
+    @State private var measuring = false
+    @State private var measureICloud = false
+    @State private var measurementTask: Task<Void, Never>?
 
     init(category: CleanerCategory, candidates: [CleanerEntry], gallery: [CleanerEntry],
-         protectedIDs: Set<String>, limited: Bool, demo: Bool,
+         protectedIDs: Set<String>, limited: Bool, demo: Bool, restrictedScope: Bool = false,
+         onMeasured: @escaping ([String: Int64]) -> Void = { _ in },
          delete: @escaping ([CleanerEntry]) async throws -> Void, finished: @escaping () -> Void) {
         self.demo = demo; self.limited = limited; self.delete = delete; self.finished = finished
+        self.restrictedScope = restrictedScope; self.onMeasured = onMeasured
+        _gridMode = State(initialValue: restrictedScope)
         _deck = State(initialValue: CleanerSession(candidates: candidates, gallery: gallery, protectedIDs: protectedIDs, scope: category))
     }
 
@@ -1206,6 +1368,11 @@ private struct CleanerReviewView: View {
             }
             .sensoryFeedback(.selection, trigger: deck.index)
             .interactiveDismissDisabled(busy || transitioning || !deck.selected.isEmpty)
+            .onDisappear { measurementTask?.cancel() }
+            .confirmationDialog(tr("Mesurer aussi les fichiers iCloud ?"), isPresented: $measureICloud, titleVisibility: .visible) {
+                Button(tr("Mesurer avec iCloud")) { measureSelection(allowNetwork: true) }
+                Button(tr("Annuler"), role: .cancel) {}
+            } message: { Text(tr("Cela peut télécharger les originaux de votre sélection. Utilisez de préférence le Wi-Fi.")) }
             .confirmationDialog(tr("Abandonner la sélection ?"), isPresented: $discard, titleVisibility: .visible) {
                 Button(tr("Abandonner"), role: .destructive) { dismiss() }
                 Button(tr("Annuler"), role: .cancel) {}
@@ -1222,7 +1389,7 @@ private struct CleanerReviewView: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 12) {
-                    scopePicker
+                    if !restrictedScope { scopePicker }
                     deckHeader
                     gridControls
                     if gridMode {
@@ -1559,7 +1726,14 @@ private struct CleanerReviewView: View {
                 .padding(12)
                 .background(Color(red: 0.03, green: 0.36, blue: 0.88), in: RoundedRectangle(cornerRadius: 18))
                 if deck.selected.contains(where: { $0.bytes == nil }) {
-                    Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary)
+                    Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(deck.selected.filter { $0.bytes == nil }.count)))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if measuring {
+                        HStack { ProgressView(); Text(tr("Mesure des tailles…")); Spacer(); Button(tr("Annuler")) { measurementTask?.cancel(); measuring = false } }
+                    } else if !demo {
+                        Button(tr("Mesurer les tailles manquantes")) { measureSelection(allowNetwork: false) }
+                        Button(tr("Mesurer avec iCloud")) { measureICloud = true }
+                    }
                 }
             }
             Section {
@@ -1570,6 +1744,7 @@ private struct CleanerReviewView: View {
                         VStack(alignment: .leading) {
                             if let date = item.created { Text(date, style: .date) }
                             Text(tr(item.category.title)).font(.caption).foregroundStyle(.secondary)
+                            if let bytes = item.bytes { Text(bytes, format: .byteCount(style: .file)).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
                         Button { deck.unmark(item.id) } label: { Image(systemName: "minus.circle").font(.title2) }
@@ -1593,17 +1768,18 @@ private struct CleanerReviewView: View {
                 Button(role: .destructive) {
                     let selected = deck.selected
                     guard !busy, !selected.isEmpty else { return }
+                    measurementTask?.cancel(); measuring = false
                     busy = true
                     Task {
                         defer { busy = false }
-                        do { try await delete(selected); completed = selected; showSuccess = reduceMotion; binProgress = false }
+                        do { try await delete(selected); completed = selected; showSuccess = true; binProgress = false }
                         catch { issue = true }
                     }
                 } label: {
                     Text(tr("Confirmer dans Photos")).font(.headline).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
-                .disabled(busy || deck.selected.isEmpty).accessibilityIdentifier("cleaner-confirm")
+                .disabled(busy || measuring || deck.selected.isEmpty).accessibilityIdentifier("cleaner-confirm")
             }.padding(16).background(.regularMaterial)
         }
     }
@@ -1615,6 +1791,7 @@ private struct CleanerReviewView: View {
                     if showSuccess {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 76, weight: .regular))
+                            .symbolEffect(.bounce, value: showSuccess)
                             .foregroundStyle(Color.green)
                             .padding(20)
                             .background(Color.green.opacity(0.09), in: Circle())
@@ -1627,7 +1804,7 @@ private struct CleanerReviewView: View {
                         Text(verbatim: cleanerSizeLabel(items, locale: locale))
                             .font(.largeTitle.bold()).foregroundStyle(.blue).monospacedDigit()
                         Text(tr("Taille estimée des fichiers sélectionnés.")).font(.caption).foregroundStyle(.secondary)
-                        if items.contains(where: { $0.bytes == nil }) { Text(tr("Certaines tailles sont inconnues.")).font(.caption).foregroundStyle(.secondary) }
+                        if items.contains(where: { $0.bytes == nil }) { Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(items.filter { $0.bytes == nil }.count))).font(.caption).foregroundStyle(.secondary) }
                     } else {
                         ZStack {
                             Circle().fill(Color.blue.opacity(0.09)).frame(width: 180, height: 180)
@@ -1662,11 +1839,18 @@ private struct CleanerReviewView: View {
                 .accessibilityIdentifier("cleaner-success-done")
         }
         .task {
-            if reduceMotion { showSuccess = true; return }
-            binProgress = true
-            try? await Task.sleep(for: .milliseconds(1100))
+            showSuccess = true
+        }
+    }
+
+    private func measureSelection(allowNetwork: Bool) {
+        guard !measuring else { return }
+        let selected = deck.selected
+        measuring = true
+        measurementTask = Task { @MainActor in
+            let values = await PhotoCleanerModel.measuredSizes(selected, allowNetwork: allowNetwork)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.28)) { showSuccess = true }
+            deck.updateSizes(values); onMeasured(values); measuring = false
         }
     }
 
@@ -1690,13 +1874,13 @@ private struct CleanerReviewView: View {
         }
         if reduceMotion { apply(); return }
         let offscreen = max(500, width * 1.55)
-        withAnimation(.easeOut(duration: 0.27)) {
+        withAnimation(.easeOut(duration: 0.17)) {
             drag = CGSize(width: choice == .mark ? offscreen : -offscreen, height: drag.height)
         }
         // Keep the lock bounded to the outgoing animation's duration, rather
         // than waiting for every implicit descendant animation to complete.
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 290_000_000)
+            try? await Task.sleep(nanoseconds: 185_000_000)
             apply()
         }
     }
@@ -1719,3 +1903,345 @@ private struct CleanerRoundButtonStyle: ButtonStyle {
     }
 }
 
+
+
+// A targeted scan is independent from the expensive duplicate comparison. It
+// never sends media or recognized text to an app server. Only IDs, categories
+// and measured resource sizes are persisted, with full file protection.
+private enum CleanerSmartScope: String, CaseIterable, Identifiable, Codable, Sendable {
+    case screenshots, gallery, videos
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .screenshots: "Captures"; case .gallery: "Toute la galerie"; case .videos: "Vidéos" }
+    }
+    func includes(_ asset: PHAsset) -> Bool {
+        guard !asset.isHidden else { return false }
+        switch self {
+        case .screenshots: return asset.mediaType == .image && asset.mediaSubtypes.contains(.photoScreenshot)
+        case .gallery: return asset.mediaType == .image || asset.mediaType == .video
+        case .videos: return asset.mediaType == .video
+        }
+    }
+}
+
+private struct CleanerSmartHit: Codable, Identifiable, Sendable {
+    var item: CleanerEntry
+    let labels: Set<CleanerSmartCategory>
+    var id: String { item.id }
+}
+
+private struct CleanerSmartSaved: Codable {
+    let scope: CleanerSmartScope
+    let all: Bool
+    let filters: Set<CleanerSmartCategory>
+    let allowNetwork: Bool
+    var signature: String
+    var checked: Int = 0
+    var total: Int = 0
+    var unreadable: Int = 0
+    var hits: [CleanerSmartHit] = []
+    var complete = false
+    var favorites = Set<String>()
+    var usedAI = false
+}
+
+private struct CleanerSmartDelta: Sendable {
+    var hit: CleanerSmartHit?
+    var unreadable = false
+    var favorite: String?
+    var usedAI = false
+}
+
+@MainActor
+private final class CleanerSmartModel: ObservableObject {
+    static let shared = CleanerSmartModel()
+    @Published var scope: CleanerSmartScope = .screenshots
+    @Published var all = true
+    @Published var filters = Set<CleanerSmartCategory>()
+    @Published var allowNetwork = false
+    @Published var result: CleanerSmartSaved?
+    @Published var scanning = false
+    @Published var denied = false
+    @Published var limited = false
+    @Published var changed = false
+    private var task: Task<Void, Never>?
+    private var lastSave = Date.distantPast
+    private static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("QRPhotoScan", isDirectory: true)
+    private static let url = directory.appendingPathComponent("smart-v1.json")
+
+    func restore() {
+        guard !scanning, result == nil else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--cleaner-qa-fresh") { try? FileManager.default.removeItem(at: Self.url); return }
+        #endif
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            try? FileManager.default.removeItem(at: Self.url); return
+        }
+        limited = status == .limited
+        guard let data = try? Data(contentsOf: Self.url), var saved = try? JSONDecoder().decode(CleanerSmartSaved.self, from: data) else { return }
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: saved.hits.map(\.id), options: nil)
+        var assets: [String: PHAsset] = [:]
+        for index in 0..<fetched.count { let asset = fetched.object(at: index); assets[asset.localIdentifier] = asset }
+        let previousCount = saved.hits.count
+        saved.hits = saved.hits.filter { hit in
+            guard let asset = assets[hit.id], !asset.isHidden, asset.modificationDate == hit.item.modified else { return false }
+            return true
+        }
+        saved.favorites.formIntersection(Set(assets.keys)); saved.favorites.formUnion(assets.values.filter(\.isFavorite).map(\.localIdentifier))
+        changed = saved.hits.count != previousCount
+        scope = saved.scope; all = saved.all; filters = saved.filters; allowNetwork = saved.allowNetwork; result = saved
+    }
+
+    func checkAccess() {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status != .authorized && status != .limited && !scanning {
+            result = nil; try? FileManager.default.removeItem(at: Self.url)
+        }
+        if status == .authorized || status == .limited {
+            let isLimited = status == .limited
+            if limited != isLimited && !scanning { result = nil; limited = isLimited; restore() }
+            limited = isLimited
+        }
+    }
+
+    func persist(force: Bool = false) {
+        guard let result, force || Date().timeIntervalSince(lastSave) > 10 else { return }
+        do {
+            var folder = Self.directory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues(); values.isExcludedFromBackup = true; try folder.setResourceValues(values)
+            try JSONEncoder().encode(result).write(to: Self.url, options: [.atomic, .completeFileProtection]); lastSave = Date()
+        } catch { /* Existing protected checkpoint remains valid. */ }
+    }
+
+    func stop() { task?.cancel(); persist(force: true) }
+    func remove(_ ids: Set<String>) {
+        result?.hits.removeAll { ids.contains($0.id) }; persist(force: true)
+    }
+    func applySizes(_ sizes: [String: Int64]) {
+        guard !sizes.isEmpty else { return }
+        guard var saved = result else { return }
+        saved.hits = saved.hits.map { hit in
+            var copy = hit; if let size = sizes[hit.id] { copy.item = hit.item.withBytes(size) }; return copy
+        }
+        result = saved
+        persist(force: true)
+    }
+
+    func start(resume: Bool = false) {
+        guard !scanning, all || !filters.isEmpty else { return }
+        let chosenScope = scope, chosenAll = all, chosenFilters = filters, network = allowNetwork
+        let prior = resume ? result : nil
+        scanning = true; denied = false; changed = false
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { self.scanning = false; self.task = nil; self.persist(force: true) }
+            var permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if permission == .notDetermined { permission = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
+            guard !Task.isCancelled else { return }
+            guard permission == .authorized || permission == .limited else { self.denied = true; return }
+            self.limited = permission == .limited
+            let fetched = PHAsset.fetchAssets(with: nil)
+            var assets: [PHAsset] = []; assets.reserveCapacity(fetched.count)
+            for i in 0..<fetched.count {
+                guard !Task.isCancelled else { return }
+                let a = fetched.object(at: i); if chosenScope.includes(a) { assets.append(a) }
+                if i % 128 == 0 { await Task.yield() }
+            }
+            assets.sort { $0.localIdentifier < $1.localIdentifier }
+            var hasher = SHA256()
+            for (index, asset) in assets.enumerated() {
+                guard !Task.isCancelled else { return }
+                let value = "\(asset.localIdentifier)|\(asset.modificationDate?.timeIntervalSince1970 ?? -1)|\(asset.isFavorite)\n"
+                hasher.update(data: Data(value.utf8)); if index % 128 == 0 { await Task.yield() }
+            }
+            let signature = "\(permission.rawValue):\(assets.count):" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            var scan = CleanerSmartSaved(scope: chosenScope, all: chosenAll, filters: chosenFilters, allowNetwork: network, signature: signature, total: assets.count)
+            if let prior, prior.signature == signature, prior.scope == chosenScope, prior.all == chosenAll,
+               prior.filters == chosenFilters, prior.allowNetwork == network, prior.checked <= assets.count, !prior.complete { scan = prior }
+            self.result = scan
+            // Fast metadata-only path for all screenshots/videos. OCR is called
+            // only when the user has selected semantic categories.
+            let requested = chosenAll ? Set<CleanerSmartCategory>() : chosenFilters
+            while scan.checked < assets.count {
+                guard !Task.isCancelled else { return }
+                guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == permission else {
+                    self.result = nil; try? FileManager.default.removeItem(at: Self.url); return
+                }
+                let upper = min(scan.checked + (network || !requested.isEmpty ? 3 : 12), assets.count)
+                let batch = Array(assets[scan.checked..<upper])
+                let deltas = await withTaskGroup(of: CleanerSmartDelta.self) { group in
+                    for asset in batch {
+                        group.addTask { await Self.evaluate(asset, scope: chosenScope, requested: requested, network: network) }
+                    }
+                    var values: [CleanerSmartDelta] = []
+                    for await delta in group { values.append(delta) }
+                    return values
+                }
+                guard !Task.isCancelled else { return }
+                for delta in deltas {
+                    if let hit = delta.hit { scan.hits.append(hit) }
+                    if let favorite = delta.favorite { scan.favorites.insert(favorite) }
+                    if delta.unreadable { scan.unreadable += 1 }
+                    if delta.usedAI { scan.usedAI = true }
+                }
+                scan.checked = upper
+                self.result = scan; self.persist(); await Task.yield()
+            }
+            scan.hits.sort { ($0.item.created ?? .distantPast) > ($1.item.created ?? .distantPast) }
+            scan.complete = true; self.result = scan; self.persist(force: true)
+        }
+    }
+
+    private nonisolated static func evaluate(_ asset: PHAsset, scope: CleanerSmartScope,
+                                             requested: Set<CleanerSmartCategory>, network: Bool) async -> CleanerSmartDelta {
+        guard !Task.isCancelled, !asset.isHidden else { return CleanerSmartDelta() }
+        var delta = CleanerSmartDelta()
+        if asset.isFavorite { delta.favorite = asset.localIdentifier }
+        var labels = Set<CleanerSmartCategory>()
+        if !requested.isEmpty {
+            // Videos are classified by their Photos poster frame, not their entire duration.
+            var picture = await PhotoCleanerModel.localThumbnail(asset, allowNetwork: false, side: 1600)
+            if picture == nil { picture = await PhotoCleanerModel.localThumbnail(asset, allowNetwork: true, side: 1600) }
+            guard let cg = picture?.cgImage, !Task.isCancelled else { delta.unreadable = true; return delta }
+            let classified = await CleanerSmartClassifier.classify(image: cg, requested: requested)
+            labels = classified.categories.intersection(requested)
+            delta.unreadable = !classified.scanSucceeded
+            delta.usedAI = classified.usedAppleIntelligence
+            guard !labels.isEmpty else { return delta }
+        }
+        let bytes = await PhotoCleanerModel.assetBytes(asset, allowNetwork: network)
+        let category: CleanerCategory = scope == .screenshots || asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshots : (asset.mediaType == .video ? .videos : .gallery)
+        delta.hit = CleanerSmartHit(item: PhotoCleanerModel.entry(asset, category, bytes: bytes), labels: labels)
+        return delta
+    }
+}
+
+@MainActor
+private struct CleanerSmartView: View {
+    @ObservedObject var parent: PhotoCleanerModel
+    @StateObject private var model = CleanerSmartModel.shared
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var review = false
+    @State private var editFilters = false
+    private func tr(_ key: String) -> String { AppLanguage.text(key, locale: locale) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.scanning && (model.result == nil || editFilters) {
+                Section {
+                    Picker(tr("Photothèque"), selection: $model.scope) {
+                        ForEach(CleanerSmartScope.allCases) { scope in Text(tr(scope.title)).tag(scope) }
+                    }.pickerStyle(.segmented).accessibilityIdentifier("smart-scope")
+                    Toggle(tr("Tous les éléments"), isOn: $model.all).accessibilityIdentifier("smart-all")
+                    if !model.scanning {
+                        Button { editFilters = false; model.start() } label: { Text(tr("Scanner")).font(.headline).frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.all && model.filters.isEmpty)
+                            .accessibilityIdentifier("smart-scan")
+                    }
+                    Group {
+                        ForEach(CleanerSmartCategory.allCases) { filter in
+                            Button {
+                                if model.all { model.filters = [filter]; model.all = false }
+                                else if model.filters.contains(filter) { model.filters.remove(filter) } else { model.filters.insert(filter) }
+                            } label: {
+                                HStack {
+                                    Label(tr(filter.title), systemImage: filter.symbol)
+                                    Spacer()
+                                    Image(systemName: !model.all && model.filters.contains(filter) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(!model.all && model.filters.contains(filter) ? Color.blue : Color.secondary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityAddTraits(!model.all && model.filters.contains(filter) ? .isSelected : [])
+                                .accessibilityIdentifier("smart-filter-\(filter.rawValue)")
+                        }
+                    }
+                    Toggle(tr("Mesurer aussi dans iCloud"), isOn: $model.allowNetwork).accessibilityIdentifier("smart-icloud-sizes")
+                    Text(tr("Cela peut télécharger les originaux de votre sélection. Utilisez de préférence le Wi-Fi."))
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: { Text(tr("Choisissez ce que vous recherchez.")) } footer: {
+                    Text(tr("Vision et Apple Intelligence si disponible. Les mots de passe et textes reconnus ne sont pas conservés."))
+                    Text(tr("Pour les vidéos, seule l’image d’aperçu est classée."))
+                }.disabled(model.scanning)
+                }
+                if model.scanning {
+                    Section {
+                        VStack(spacing: 12) {
+                            CleanerScanningIllustration(active: scenePhase == .active, reduceMotion: reduceMotion)
+                            Text(tr("Scan en cours…")).font(.headline)
+                            if let result = model.result, result.total > 0 {
+                                ProgressView(value: Double(result.checked), total: Double(result.total))
+                                Text("\(result.checked) / \(result.total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(AppLanguage.format("%lld élément(s) trouvé(s)", locale: locale, Int64(result.hits.count))).font(.headline)
+                            } else { ProgressView() }
+                            Button(tr("Annuler le scan")) { model.stop() }
+                        }.frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                } else {
+                    Section {
+                        if model.denied { Label(tr("Accès Photos nécessaire"), systemImage: "lock").foregroundStyle(.secondary) }
+                        if model.limited { Label(tr("Accès limité aux photos autorisées"), systemImage: "lock").foregroundStyle(.secondary) }
+                    }
+                    if let result = model.result {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(AppLanguage.format("%lld élément(s) trouvé(s)", locale: locale, Int64(result.hits.count))).font(.headline)
+                                    .accessibilityIdentifier("smart-result-count")
+                                Text(verbatim: cleanerSizeLabel(result.hits.map(\.item), locale: locale)).font(.largeTitle.bold()).monospacedDigit()
+                                    .accessibilityIdentifier("smart-result-size")
+                                Text(tr(result.scope.title)).font(.caption).foregroundStyle(.secondary)
+                                Text("\(result.checked) / \(result.total)").font(.caption).foregroundStyle(.secondary)
+                                if result.hits.contains(where: { $0.item.bytes == nil }) { Text(AppLanguage.format("%lld taille(s) inconnue(s)", locale: locale, Int64(result.hits.filter { $0.item.bytes == nil }.count))).font(.caption).foregroundStyle(.secondary) }
+                                if result.unreadable > 0 { Text(tr("Certains éléments ou catégories n’ont pas pu être vérifiés.")).font(.caption).foregroundStyle(.secondary) }
+                                if model.changed { Text(tr("Résultats sauvegardés. La photothèque a changé ; actualisez le scan si nécessaire.")).font(.caption).foregroundStyle(.secondary) }
+                                if !result.complete { Button(tr("Reprendre le scan")) { editFilters = false; model.start(resume: true) } }
+                                Button(tr(editFilters ? "Masquer les filtres" : "Modifier les filtres")) { editFilters.toggle() }.accessibilityIdentifier("smart-edit-filters")
+                            }
+                            if !result.hits.isEmpty {
+                                Button { review = true } label: {
+                                    Label(tr("Vérifier la sélection"), systemImage: "square.grid.3x3").frame(maxWidth: .infinity)
+                                }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier("smart-review")
+                            }
+                            if !result.all {
+                                ForEach(CleanerSmartCategory.allCases.filter { result.filters.contains($0) }) { filter in
+                                    HStack {
+                                        Label(tr(filter.title), systemImage: filter.symbol)
+                                        Spacer(); Text("\(result.hits.filter { $0.labels.contains(filter) }.count)").monospacedDigit().foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        } header: { Text(tr("Résultats du scan")) } footer: {
+                            Text(tr("Les correspondances sont des suggestions. Vérifiez-les avant de supprimer."))
+                            Text(tr("Les tailles connues ne garantissent pas la place libérée immédiatement."))
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(Text(verbatim: tr("Tri intelligent"))).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Fermer")) { dismiss() }.disabled(model.scanning) } }
+            .interactiveDismissDisabled(model.scanning)
+            .task { model.restore() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { model.persist(force: true) }
+                if phase == .active { model.checkAccess() }
+            }
+            .sheet(isPresented: $review) {
+                if let result = model.result {
+                    let ids = Set(result.hits.map(\.id))
+                    let sizes = Dictionary(result.hits.compactMap { hit in hit.item.bytes.map { (hit.id, $0) } }, uniquingKeysWith: { first, _ in first })
+                    let candidates = parent.entries.filter { ids.contains($0.id) }.map { item in sizes[item.id].map { item.withBytes($0) } ?? item }
+                    CleanerReviewView(category: .gallery, candidates: candidates, gallery: result.hits.map(\.item),
+                        protectedIDs: parent.protectedIDs.union(result.favorites), limited: model.limited, demo: false, restrictedScope: true,
+                        onMeasured: { values in model.applySizes(values); parent.applyMeasuredSizes(values) },
+                        delete: { items in try await parent.remove(items); model.remove(Set(items.map(\.id))) }, finished: { review = false })
+                }
+            }
+        }
+    }
+}

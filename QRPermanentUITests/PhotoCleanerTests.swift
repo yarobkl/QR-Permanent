@@ -362,5 +362,55 @@ final class PhotoCleanerTests: XCTestCase {
         // No real deletion request: current library is a debug fixture.
     }
 
+    func testSmartNativeVideoWeightsAndSemanticFilter() {
+        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
+        let monitor = addUIInterruptionMonitor(withDescription: "Synthetic library permission") { alert in
+            guard let full = alert.buttons.matching(allowed).allElementsBoundByIndex.first else { return false }
+            full.tap(); return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        let app = self.app("--cleaner-real-simulator")
+        let tab = app.tabBars.buttons["Stockage"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription); tab.tap()
+        let smart = app.buttons["cleaner-smart"]
+        XCTAssertTrue(smart.waitForExistence(timeout: 15)); smart.tap()
+        let scope = app.segmentedControls["smart-scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 10), app.debugDescription)
+        scope.buttons["Vidéos"].tap()
+        app.buttons["smart-scan"].tap()
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 5) { let full = alert.buttons.matching(allowed).firstMatch; XCTAssertTrue(full.exists); full.tap() }
+        let count = app.staticTexts["smart-result-count"]
+        if !count.waitForExistence(timeout: 50), alert.exists { let full = alert.buttons.matching(allowed).firstMatch; XCTAssertTrue(full.exists); full.tap() }
+        XCTAssertTrue(count.waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertGreaterThan(Int(count.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0)
+        let size = app.staticTexts["smart-result-size"]
+        XCTAssertTrue(size.exists); XCTAssertFalse(size.label.contains("inconnue"), app.debugDescription)
+        let videoProof = XCTAttachment(screenshot: app.screenshot()); videoProof.name = "Native video resource size"; videoProof.lifetime = .keepAlways; add(videoProof)
+        app.buttons["smart-review"].tap()
+        XCTAssertTrue(app.buttons["cleaner-select-all"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["cleaner-select-all"].tap()
+        app.buttons["cleaner-review"].tap()
+        XCTAssertTrue(app.staticTexts["cleaner-review-count"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["cleaner-confirm"].isEnabled)
+        let reviewProof = XCTAttachment(screenshot: app.screenshot()); reviewProof.name = "Native filtered bulk review with size"; reviewProof.lifetime = .keepAlways; add(reviewProof)
+        // No real deletion even in the synthetic library during this test.
+        app.buttons["Retour"].tap()
+        app.buttons["cleaner-select-all"].tap()
+        app.buttons["Fermer"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["smart-edit-filters"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["smart-edit-filters"].tap()
+        XCTAssertTrue(scope.waitForExistence(timeout: 10)); scope.buttons["Toute la galerie"].tap()
+        app.buttons["smart-filter-receipts"].tap()
+        let scan = app.buttons["smart-scan"]
+        XCTAssertTrue(scan.isEnabled); scan.tap()
+        let progress = app.staticTexts["smart-result-count"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 180), app.debugDescription)
+        XCTAssertGreaterThan(Int(progress.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0, "The imported real receipt should be recognized by Vision")
+        XCTAssertFalse(app.staticTexts["smart-result-size"].label.contains("inconnue"))
+        let receiptProof = XCTAttachment(screenshot: app.screenshot()); receiptProof.name = "Native semantic receipt result"; receiptProof.lifetime = .keepAlways; add(receiptProof)
+    }
+
 }
+
 

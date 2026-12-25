@@ -1,0 +1,99 @@
+name: QR Permanent smart photo sorting native proof
+on:
+  push:
+    branches: [qa/qr-smart-filter-proof]
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate translations and pure logic plus native Vision
+        run: |
+          set -euo pipefail
+          python3 qa/validate_localization.py
+          plutil -lint QRPermanent.xcodeproj/project.pbxproj
+          swiftc -swift-version 5 QRPermanent/Models/PhotoSmartClassifier.swift qa/PhotoSmartClassifierTests.swift -o "$RUNNER_TEMP/smart-tests"
+          "$RUNNER_TEMP/smart-tests"
+          swiftc -swift-version 5 QRPermanent/Models/PhotoCleanerLogic.swift qa/PhotoCleanerLogicTests.swift -o "$RUNNER_TEMP/cleaner-tests"
+          "$RUNNER_TEMP/cleaner-tests"
+  release-build:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile app Release without signing/distribution
+        run: xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+  native:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Boot iPhone 17 and compile native test app
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/devices.json"
+          device="$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json,sys
+          for runtime,devices in sorted(json.load(open(sys.argv[1]))['devices'].items(),reverse=True):
+              for d in devices:
+                  if 'iOS-' in runtime and d['name']=='iPhone 17' and d['isAvailable']:
+                      print(d['udid']); raise SystemExit(0)
+          raise SystemExit('No iPhone 17')
+          PY
+          )"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          echo "SMART_DEVICE=$device" >> "$GITHUB_ENV"
+          xcodebuild build-for-testing -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO SWIFT_OPTIMIZATION_LEVEL=-O 2>&1 | tee "$RUNNER_TEMP/smart-build.log"
+      - name: Import generated receipt and video to actual Photos library
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/media"
+          cat > "$RUNNER_TEMP/receipt.swift" <<'SWIFT'
+          import AppKit
+          import Foundation
+          let output = CommandLine.arguments[1]
+          let image = NSImage(size: NSSize(width: 720, height: 900))
+          image.lockFocus()
+          NSColor.white.setFill(); NSBezierPath(rect:NSRect(x:0,y:0,width:720,height:900)).fill()
+          let lines = ["FACTURE", "TICKET DE CAISSE", "COMMERCE FICTIF", "Total TTC 24,50 EUR", "Mode de paiement : carte", "TVA 4,08 EUR", "Merci de votre achat"]
+          for (index,line) in lines.enumerated() {
+              let attributes:[NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize: index==0 ? 44:34,weight:.bold),.foregroundColor:NSColor.black]
+              (line as NSString).draw(at:NSPoint(x:42,y:800-index*85),withAttributes:attributes)
+          }
+          image.unlockFocus()
+          guard let data=image.tiffRepresentation,let rep=NSBitmapImageRep(data:data),let png=rep.representation(using:.png,properties:[:]) else { fatalError("fixture") }
+          try png.write(to: URL(fileURLWithPath:output))
+          SWIFT
+          swift "$RUNNER_TEMP/receipt.swift" "$RUNNER_TEMP/media/receipt.png"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x240:r=24 -t 2 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/media/video.mp4"
+          app="$(find "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
+          xcrun simctl install "$SMART_DEVICE" "$app"
+          xcrun simctl addmedia "$SMART_DEVICE" "$RUNNER_TEMP/media/receipt.png" "$RUNNER_TEMP/media/video.mp4"
+          xcrun simctl privacy "$SMART_DEVICE" grant photos com.yaroconsulting.qrpermanent
+      - name: Test targeted native video size and semantic OCR then bulk review
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$SMART_DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Smart.xcresult" -only-testing:QRPermanentUITests/PhotoCleanerTests/testSmartNativeVideoWeightsAndSemanticFilter -only-testing:QRPermanentUITests/PhotoCleanerTests/testBulkGridMarkClearAndUndo -only-testing:QRPermanentUITests/PhotoCleanerTests/testDuplicateKeeperAndConfirmedFixtureDeletion -only-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/smart-tests.log"
+      - name: Export native proof
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/Smart.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Smart.xcresult" > "$RUNNER_TEMP/smart-summary.json" || true
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Smart.xcresult" --output-path "$RUNNER_TEMP/smart-screenshots" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-native-smart-proof
+          path: |
+            ${{ runner.temp }}/Smart.xcresult
+            ${{ runner.temp }}/smart-build.log
+            ${{ runner.temp }}/smart-tests.log
+            ${{ runner.temp }}/smart-summary.json
+            ${{ runner.temp }}/smart-screenshots
+          if-no-files-found: warn
+          retention-days: 14
