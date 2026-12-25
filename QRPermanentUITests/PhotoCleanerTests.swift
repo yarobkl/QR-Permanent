@@ -399,8 +399,14 @@ final class PhotoCleanerTests: XCTestCase {
     // initial estimate, and forces the public resource stream during retry.
     // No real deletion: validates the measured photo size before confirmation.
     func testSmartNativeUnknownPhotoSizeIsMeasuredInReview() {
-        let app = XCUIApplication()
         continueAfterFailure = false
+        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
+        let monitor = addUIInterruptionMonitor(withDescription: "Synthetic library permission") { alert in
+            guard let full = alert.buttons.matching(allowed).allElementsBoundByIndex.first else { return false }
+            full.tap(); return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", "-qrPermanent.uiLanguage", "fr",
                                "--cleaner-real-simulator", "--cleaner-qa-fresh", "--cleaner-qa-initial-unknown-size",
                                "--cleaner-qa-force-resource-size", "--cleaner-qa-stable-scan"]
@@ -413,11 +419,20 @@ final class PhotoCleanerTests: XCTestCase {
         XCTAssertTrue(scope.waitForExistence(timeout: 10)); scope.buttons["Toute la galerie"].tap()
         app.buttons["smart-filter-receipts"].tap()
         app.buttons["smart-scan"].tap()
-        let allowed = NSPredicate(format: "label IN %@", ["Allow Full Access", "Allow Access", "Allow", "Autoriser l’accès complet", "Autoriser l’accès total", "Autoriser"])
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         if alert.waitForExistence(timeout: 5) { let full = alert.buttons.matching(allowed).firstMatch; XCTAssertTrue(full.exists); full.tap() }
         let count = app.staticTexts["smart-result-count"]
-        XCTAssertTrue(count.waitForExistence(timeout: 360), app.debugDescription)
+        if !count.waitForExistence(timeout: 50) {
+            if alert.exists {
+                let full = alert.buttons.matching(allowed).firstMatch
+                XCTAssertTrue(full.exists); full.tap()
+            }
+            // The product returns to filters when permission is delayed.
+            // Start the same real scan once after authorization.
+            let retry = app.buttons["smart-scan"]
+            if retry.isHittable { retry.tap() }
+        }
+        XCTAssertTrue(count.waitForExistence(timeout: 180), app.debugDescription)
         XCTAssertGreaterThan(Int(count.label.split(whereSeparator: { !$0.isNumber }).first ?? "0") ?? 0, 0)
         XCTAssertTrue(app.staticTexts["smart-result-size"].label.lowercased().contains("inconnue"))
         app.buttons["smart-review"].tap()
