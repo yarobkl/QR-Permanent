@@ -135,6 +135,13 @@ private final class PhotoCleanerModel: ObservableObject {
     func becameActive() {
         guard !demo else { return }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        // If a user previously asked to scan and granted Photos in Settings,
+        // continue that request using the framework's actual authorization.
+        if (status == .authorized || status == .limited), !scanning, !hasResult,
+           access == .denied || permissionDelayed {
+            start()
+            return
+        }
         if status != .authorized && status != .limited && !awaitingPermission {
             if scanning { stop() }
             if hasResult { entries = []; gallery = []; protectedIDs = []; hasResult = false }

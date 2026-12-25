@@ -255,6 +255,19 @@ final class PhotoCleanerTests: XCTestCase {
             full.tap()
         }
         let duplicate = app.buttons["cleaner-category-duplicates"]
+        let retry = app.buttons["Réessayer"]
+        let initial = NSPredicate { _, _ in duplicate.exists || retry.exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: initial, object: app)], timeout: 65), .completed, app.debugDescription)
+        if retry.exists && !duplicate.exists {
+            // Simulator's first TCC request occasionally times out. Use the same
+            // visible retry a real user can use; no permission bypass.
+            retry.tap()
+            if alert.waitForExistence(timeout: 8) {
+                let full = alert.buttons.matching(allowed).firstMatch
+                XCTAssertTrue(full.exists, alert.debugDescription)
+                full.tap()
+            }
+        }
         XCTAssertTrue(duplicate.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertTrue(app.buttons["cleaner-category-screenshots"].exists)
         XCTAssertTrue(app.staticTexts["cleaner-total"].exists)
