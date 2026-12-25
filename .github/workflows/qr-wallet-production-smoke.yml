@@ -1,0 +1,64 @@
+name: QR Wallet production synthetic smoke
+on:
+  push:
+    branches: [qa/qr-wallet-production-smoke]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify live signed legacy and category passes with fictitious payloads
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, json, os, subprocess, tempfile, time, urllib.request, urllib.error, uuid, zipfile
+          url='https://qr-permanent-wallet.vercel.app'
+          def request(path, body=None):
+              req=urllib.request.Request(url+path, data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json','User-Agent':'QR-Permanent-Release-QA'})
+              with urllib.request.urlopen(req,timeout=25) as response:
+                  return response.status, response.headers, response.read()
+          assert json.loads(request('/health')[2])=={'status':'ok'}
+          cases=[
+              ('legacy',None,'https://example.com/qr','Votre QR Code'),
+              ('link','link','https://example.com/qr','Example QR'),
+              ('wifi','wifi','WIFI:T:WPA;S:Example QA;P:synthetic-only;;','Example WiFi'),
+              ('businessCard','businessCard','BEGIN:VCARD\nVERSION:3.0\nFN:Example QA\nEND:VCARD','Example QA')
+          ]
+          for attempt in range(12):
+              try:
+                  # Wait for the production alias to serve the modern code; no real user data.
+                  probe=dict(passType='qrCode',serialNumber=str(uuid.uuid4()),finish='blue',title='Example QR',category='link',barcode=dict(format='PKBarcodeFormatQR',message='https://example.com/qr',messageEncoding='utf-8'))
+                  _,_,raw=request('/api/wallet/pass',probe)
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      if 'artwork.png' in z.namelist(): break
+              except (AssertionError, OSError, urllib.error.URLError, zipfile.BadZipFile):
+                  pass
+              if attempt==11: raise SystemExit('Modern signed pass not available')
+              time.sleep(10)
+          for label,category,payload,expected_title in cases:
+              barcode=dict(format='PKBarcodeFormatQR',message=payload,messageEncoding='utf-8')
+              body=dict(passType='qrCode',serialNumber=str(uuid.uuid4()),finish='blue',barcode=barcode)
+              if category: body.update(category=category,title=expected_title)
+              status,headers,raw=request('/api/wallet/pass',body)
+              assert status==200 and headers.get_content_type()=='application/vnd.apple.pkpass'
+              assert 'no-store' in headers['Cache-Control']
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  doc=json.loads(z.read('pass.json')); manifest=json.loads(z.read('manifest.json'))
+                  assert doc['serialNumber']==body['serialNumber'] and doc['barcodes']==[barcode]
+                  assert doc['generic']['primaryFields'][0]['value']==expected_title
+                  if category:
+                      assert doc['generic']==doc['posterGeneric']
+                      assert doc['generic']['headerFields'][0]['value']==expected_title
+                      assert all(f in z.namelist() for f in ('artwork.png','thumbnail.png','primaryLogo.png'))
+                  else:
+                      assert 'posterGeneric' not in doc and 'artwork.png' not in z.namelist()
+                  assert set(manifest)==set(z.namelist())-{'manifest.json','signature'}
+                  assert all(hashlib.sha1(z.read(k)).hexdigest()==v for k,v in manifest.items())
+                  with tempfile.TemporaryDirectory() as d:
+                      for f in ('manifest.json','signature'):open(os.path.join(d,f),'wb').write(z.read(f))
+                      subprocess.run(['openssl','cms','-verify','-binary','-inform','DER','-in',os.path.join(d,'signature'),'-content',os.path.join(d,'manifest.json'),'-noverify','-out',os.devnull],check=True,capture_output=True)
+                  assert 'synthetic-only' not in json.dumps({k:v for k,v in doc.items() if k!='barcodes'})
+              print(label+': valid ZIP, intact payload and serial, manifest and CMS signature integrity')
+          print('PASS: 4 production signed pass scenarios, no real data, Apple Wallet rendering still requires device test.')
+          PY
