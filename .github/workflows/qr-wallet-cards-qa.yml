@@ -1,0 +1,48 @@
+name: QR Permanent Wallet card design QA
+on:
+  push:
+    branches: [qa/qr-wallet-native-cards]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qr-wallet-cards-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-card-contract:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify the exact Wallet card naming contract
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          swiftc QRPermanent/Services/WalletPassRequest.swift qa/WalletCardTitleTests.swift -o "$RUNNER_TEMP/wallet-title"
+          "$RUNNER_TEMP/wallet-title" | tee "$RUNNER_TEMP/wallet-title.log"
+      - name: Compile signed-independent iOS Release
+        run: |
+          set -euo pipefail
+          xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DD" CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/wallet-release.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-wallet-native-contract
+          path: |
+            ${{ runner.temp }}/wallet-title.log
+            ${{ runner.temp }}/wallet-release.log
+  pass-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r wallet_service/requirements.txt
+      - name: Check legacy and new pass layouts without signing secrets
+        run: |
+          python -m unittest discover -s qa -p 'wallet_*_test.py' -v

@@ -70,7 +70,180 @@ def finish_logo(finish, scale):
     return result.getvalue()
 
 
-def parse_request(body):
+# New clients explicitly describe the card category. The finish is retained as a
+# brand accent, with a bright paper background (except for the requested matte
+# black finish). These are generic QR passes, not payment or loyalty passes.
+CATEGORY_LABELS = {
+    "link": "Lien",
+    "wifi": "Wi-Fi",
+    "businessCard": "Carte pro",
+}
+
+# paper, foreground, label, accent, artwork band, artwork glyph
+CARD_PALETTES = {
+    "blue": ("#f8faff", "#132e52", "#3b5678", "#10539d", "#e7f0fc", "#a0bde2"),
+    "titanium": ("#f7f7f9", "#222831", "#434d59", "#4b5360", "#eaedf1", "#b2b9c3"),
+    "matte-black": ("#20242a", "#f7f8fa", "#d0d5dd", "#454c57", "#2c333d", "#535e70"),
+    "green": ("#f7fbf9", "#12372e", "#365c50", "#135b4d", "#e5f3ed", "#9ac8b5"),
+}
+
+
+def css_rgb(hex_color):
+    return "rgb(%d,%d,%d)" % tuple(int(hex_color[index:index + 2], 16)
+                                    for index in (1, 3, 5))
+
+
+def png_bytes(image):
+    result = io.BytesIO()
+    image.save(result, format="PNG", optimize=True)
+    return result.getvalue()
+
+
+def normalized_points(box, coords):
+    x, y, side = box
+    return tuple(round((x if i % 2 == 0 else y) + value * side / 100)
+                 for i, value in enumerate(coords))
+
+
+def category_glyph(image, category, box, color):
+    """Draw static decorative art only, never a barcode, title, payload or secret."""
+    pen = ImageDraw.Draw(image)
+    side = box[2]
+    stroke = max(1, round(side * 0.065))
+    def pts(*coords):
+        return normalized_points(box, coords)
+    if category == "wifi":
+        # Three concentric radio arcs and the radio origin.
+        for radius in (42, 30, 18):
+            pen.arc(pts(50 - radius, 74 - radius, 50 + radius, 74 + radius),
+                    start=226, end=314, fill=color, width=stroke)
+        pen.ellipse(pts(45, 70, 55, 80), fill=color)
+    elif category == "businessCard":
+        pen.rounded_rectangle(pts(10, 23, 90, 77), radius=round(side * .10),
+                              outline=color, width=stroke)
+        pen.ellipse(pts(24, 34, 41, 51), fill=color)
+        pen.rounded_rectangle(pts(19, 54, 46, 65), radius=round(side * .055), fill=color)
+        for y, right in ((40, 78), (52, 72)):
+            pen.rounded_rectangle(pts(55, y, right, y + 5), radius=max(1, stroke // 2),
+                                  fill=color)
+    elif category == "link":
+        # Interlocking diagonal loops, drawn with native shapes on a transparent
+        # temporary art layer. No network address or third-party logo is included.
+        link = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        glyph = ImageDraw.Draw(link)
+        x = lambda v: round(v * side / 100)
+        for left, right in ((8, 52), (48, 92)):
+            glyph.rounded_rectangle((x(left), x(35), x(right), x(65)), radius=x(15),
+                                    outline=color, width=stroke)
+        glyph.rounded_rectangle((x(36), x(47), x(64), x(53)), radius=max(1, stroke // 2),
+                                fill=color)
+        link = link.rotate(42, resample=Image.Resampling.BICUBIC)
+        image.alpha_composite(link, (round(box[0]), round(box[1])))
+    else:
+        raise ValueError("Unsupported category")
+
+
+@lru_cache(maxsize=36)
+def category_thumbnail(category, finish, scale):
+    accent = CARD_PALETTES[finish][3]
+    side = 90 * scale * 3
+    image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((0, 0, side - 1, side - 1), radius=round(side * .19), fill=accent)
+    margin = round(side * .115)
+    category_glyph(image, category, (margin, margin, side - 2 * margin), "#ffffff")
+    return png_bytes(image.resize((90 * scale, 90 * scale), Image.Resampling.LANCZOS))
+
+
+@lru_cache(maxsize=36)
+def category_artwork(category, finish, scale):
+    # Apple's poster-generic artwork canvas is 358 x 448 points. Keep the
+    # illustration subtle and the lower barcode area plain. Wallet renders
+    # the title and the actual barcode over the art in its own safe area.
+    paper, _, _, _, band, glyph = CARD_PALETTES[finish]
+    width, height = 358 * scale, 448 * scale
+    factor = scale * 3
+    image = Image.new("RGBA", (358 * factor, 448 * factor), paper)
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((0, 87 * factor, 358 * factor - 1, 241 * factor), fill=band)
+    pen.rounded_rectangle((231 * factor, 104 * factor, 335 * factor, 208 * factor),
+                          radius=22 * factor, outline=glyph, width=2 * factor)
+    category_glyph(image, category, (237 * factor, 110 * factor, 92 * factor), glyph)
+    # A quiet, neutral lower area is reserved for Wallet's actual QR code.
+    return png_bytes(image.resize((width, height), Image.Resampling.LANCZOS).convert("RGB"))
+
+
+@lru_cache(maxsize=36)
+def card_brand_asset(finish, points, scale):
+    accent = CARD_PALETTES[finish][3]
+    side = points * scale * 3
+    image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((0, 0, side - 1, side - 1), radius=round(side * .19), fill=accent)
+    for x, y in ((19, 19), (54, 19), (19, 54)):
+        box = normalized_points((0, 0, side), (x, y, x + 26, y + 26))
+        pen.rounded_rectangle(box, radius=max(1, round(side * .03)), outline="#ffffff",
+                              width=max(1, round(side * .07)))
+    pen.ellipse(normalized_points((0, 0, side), (59, 59, 71, 71)), fill="#ffffff")
+    return png_bytes(image.resize((points * scale, points * scale), Image.Resampling.LANCZOS))
+
+
+def category_metadata(req):
+    # Never derive display labels from barcode contents: a Wi-Fi password,
+    # contact payload, URL query or arbitrary private data may be in the QR.
+    category = req.get("category")
+    category_label = req.get("categoryLabel")
+    if category is None:
+        if category_label is not None:
+            raise ValueError("Category required for categoryLabel")
+        return None, None
+    if not isinstance(category, str) or category not in CATEGORY_LABELS:
+        raise ValueError("Unsupported category")
+    if category_label is None:
+        return category, CATEGORY_LABELS[category]
+    if not isinstance(category_label, str) or len(category_label.encode("utf-8")) > 256:
+        raise ValueError("Invalid category label")
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in category_label):
+        raise ValueError("Invalid category label")
+    category_label = " ".join(category_label.split())
+    if not category_label or len(category_label) > 40:
+        raise ValueError("Invalid category label")
+    return category, category_label
+
+
+def modern_pass_assets(serial, barcode, finish, pass_id, team, title, category, category_label):
+    label = category_label or CATEGORY_LABELS[category]
+    name = title or label
+    short_name = name if len(name) <= 22 else name[:21].rstrip() + "…"
+    paper, ink, muted, _, _, _ = CARD_PALETTES[finish]
+    fields = {
+        # The short name remains visible when cards are stacked in Wallet.
+        "headerFields": [{"key": "card-name-short", "label": label, "value": short_name}],
+        "primaryFields": [{"key": "card-name", "label": label, "value": name}],
+        "backFields": [{"key": "support", "label": "QR Permanent", "value": "contact@yaroconsulting.fr"}],
+    }
+    document = {
+        "formatVersion": 1, "organizationName": "QR Permanent",
+        "description": name if name == label else f"{label} — {name}",
+        "logoText": "QR Permanent",
+        "serialNumber": serial, "passTypeIdentifier": pass_id, "teamIdentifier": team,
+        "backgroundColor": css_rgb(paper), "foregroundColor": css_rgb(ink),
+        "labelColor": css_rgb(muted),
+        # iOS 26 and earlier render the generic pass. iOS 27 and newer may
+        # use its native poster variant with the same fields and exact QR.
+        "generic": fields, "posterGeneric": fields, "barcodes": [barcode],
+    }
+    files = {"pass.json": encode(document)}
+    for scale, suffix in ((1, ""), (2, "@2x"), (3, "@3x")):
+        files[f"icon{suffix}.png"] = card_brand_asset(finish, 38, scale)
+        files[f"logo{suffix}.png"] = card_brand_asset(finish, 50, scale)
+        files[f"primaryLogo{suffix}.png"] = card_brand_asset(finish, 30, scale)
+        files[f"thumbnail{suffix}.png"] = category_thumbnail(category, finish, scale)
+        files[f"artwork{suffix}.png"] = category_artwork(category, finish, scale)
+    return files
+
+
+def parse_request(body, *, include_category=False):
     req = json.loads(body.decode("utf-8"))
     if not isinstance(req, dict) or req.get("passType") != "qrCode":
         raise ValueError()
@@ -94,11 +267,15 @@ def parse_request(body):
         title = " ".join(title.split())[:80]
         if any(ord(c) < 32 or ord(c) == 127 for c in title):
             raise ValueError("Invalid title")
-    return serial, {"format": "PKBarcodeFormatQR", "message": message,
-                    "messageEncoding": encoding}, finish, title
+    category, category_label = category_metadata(req)
+    parsed = (serial, {"format": "PKBarcodeFormatQR", "message": message,
+                       "messageEncoding": encoding}, finish, title)
+    return (*parsed, category, category_label) if include_category else parsed
 
 
-def pass_assets(serial, barcode, finish, pass_id, team, title=None):
+def pass_assets(serial, barcode, finish, pass_id, team, title=None, category=None, category_label=None):
+    if category is not None:
+        return modern_pass_assets(serial, barcode, finish, pass_id, team, title, category, category_label)
     background, label, _ = PASS_PALETTES[finish]
     document = {"formatVersion": 1, "organizationName": "QR Permanent",
                 "description": "QR Code permanent", "logoText": "QR Permanent",
@@ -120,12 +297,12 @@ def pass_assets(serial, barcode, finish, pass_id, team, title=None):
     return files
 
 
-def make_pass(serial, barcode, finish, title=None):
+def make_pass(serial, barcode, finish, title=None, category=None, category_label=None):
     key, cert, issuer, pass_id, team = identity()
     now = datetime.now(timezone.utc)
     if any(not (c.not_valid_before_utc <= now <= c.not_valid_after_utc) for c in (cert, issuer)):
         raise ValueError("Certificate expired or not yet valid")
-    files = pass_assets(serial, barcode, finish, pass_id, team, title)
+    files = pass_assets(serial, barcode, finish, pass_id, team, title, category, category_label)
     manifest = encode({name: hashlib.sha1(data).hexdigest() for name, data in files.items()})
     files["manifest.json"] = manifest
     files["signature"] = (pkcs7.PKCS7SignatureBuilder().set_data(manifest)
@@ -192,11 +369,12 @@ def application(env, start_response):
             return error("413 Payload Too Large", "PAYLOAD_TOO_LARGE")
         if length <= 0:
             raise ValueError()
-        serial, barcode, finish, title = parse_request(env["wsgi.input"].read(length))
+        serial, barcode, finish, title, category, category_label = parse_request(
+            env["wsgi.input"].read(length), include_category=True)
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return error("400 Bad Request", "INVALID_PAYLOAD")
     try:
-        data = make_pass(serial, barcode, finish, title)
+        data = make_pass(serial, barcode, finish, title, category, category_label)
     except Exception:
         return error("503 Service Unavailable", "SIGNING_SERVICE_UNAVAILABLE")
     return reply("200 OK", data, "application/vnd.apple.pkpass",

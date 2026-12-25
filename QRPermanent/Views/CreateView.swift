@@ -201,13 +201,10 @@ struct CreateView: View {
     private func save() {
         // The stored and shared QR remains full resolution.
         guard let imageData = generateImage(size: 1200)?.pngData() else { return }
-        let fallbackTitle: String
-        switch selectedType {
-        case .link: fallbackTitle = AppLanguage.text("Nouveau lien", locale: locale)
-        case .wifi: fallbackTitle = networkName
-        case .businessCard: fallbackTitle = [businessCard.firstName, businessCard.lastName].filter { !$0.isEmpty }.joined(separator: " ")
-        }
-        let item = QRCodeItem(title: title.isEmpty ? fallbackTitle : title, type: selectedType, payload: payload, foregroundColorHex: foregroundColor.hexString, symbolName: selectedSymbol, imageData: imageData)
+        let label = AppLanguage.text(selectedType == .wifi ? "Réseau Wi-Fi" : selectedType.shortTitleKey, locale: locale)
+        let fallbackTitle = WalletCardTitle.resolve(customTitle: nil, payload: payload,
+            category: selectedType.rawValue, fallback: label)
+        let item = QRCodeItem(title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackTitle : title, type: selectedType, payload: payload, foregroundColorHex: foregroundColor.hexString, symbolName: selectedSymbol, imageData: imageData)
         item.id = draftID
         modelContext.insert(item)
         draftID = UUID()
@@ -264,4 +261,5 @@ private struct QRPreviewCard: View {
             .shadow(color: .black.opacity(0.08), radius: 16, y: 6)
     }
 }
+
 

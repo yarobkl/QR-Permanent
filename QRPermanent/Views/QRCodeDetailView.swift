@@ -213,6 +213,16 @@ struct WalletAction: View {
               let url = URL(string: value), url.scheme == "https", url.host != nil else { return nil }
         return url
     }
+    private var categoryLabel: String {
+        AppLanguage.text(category == .wifi ? "Réseau Wi-Fi" : category.shortTitleKey, locale: locale)
+    }
+    private var effectiveTitle: String {
+        let legacyNames: Set<String> = category == .link ? Set(AppLanguage.allCases.filter { $0 != .system }.map {
+            AppLanguage.text("Nouveau lien", locale: Locale(identifier: $0.rawValue))
+        }) : []
+        return WalletCardTitle.resolve(customTitle: title, payload: payload, category: category.rawValue,
+            fallback: categoryLabel, legacyUntitled: legacyNames)
+    }
     private var notice: LocalizedStringKey {
         switch category {
         case .wifi: return "Le nom du réseau et son éventuel mot de passe seront transmis au service de signature, le temps de créer la carte."
@@ -246,6 +256,7 @@ struct WalletAction: View {
             VStack {
                 Text(notice)
                 Text("Le nom affiché sur la carte sera également transmis.")
+                Text(verbatim: effectiveTitle).font(.headline)
             }
         }
         .sheet(item: $sheet) { WalletPresenter(sheet: $0) }
@@ -267,7 +278,8 @@ struct WalletAction: View {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let finish = WalletPassFinish.resolve(serial: serial, finishesJSON: finishesJSON, isWiFi: category == .wifi)
-            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish, title: title))
+            request.httpBody = try JSONEncoder().encode(WalletPassRequest(serial: serial, payload: payload, finish: finish, title: effectiveTitle,
+                category: category.rawValue, categoryLabel: categoryLabel))
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   response.mimeType == "application/vnd.apple.pkpass" else { throw URLError(.badServerResponse) }
@@ -281,3 +293,4 @@ struct WalletAction: View {
         }
     }
 }
+

@@ -212,7 +212,7 @@ struct CodesView: View {
         Button { customizingCode = code } label: { Label("Style", systemImage: "paintbrush") }
         Button { fullScreenCode = code } label: {
             Label("Plein écran", systemImage: "arrow.up.left.and.arrow.down.right")
-        }.disabled(code.imageData == nil)
+        }.disabled(code.payload.isEmpty)
     }
 
     private func finishColors(_ code: QRCodeItem) -> [Color] {
@@ -331,12 +331,18 @@ private struct WalletFullScreen: View {
     let code: QRCodeItem
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
     @State private var previousBrightness: CGFloat?
     var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
-                Text(code.title).font(.title.bold())
-                if let data = code.imageData, let image = UIImage(data: data) {
+                Text(verbatim: WalletCardTitle.resolve(customTitle: code.title, payload: code.payload,
+                    category: code.type.rawValue, fallback: AppLanguage.text(code.type.shortTitleKey, locale: locale)))
+                    .font(.title.bold())
+                // Full-screen scanning favors contrast and quiet zone. This is a
+                // local rendition; it does not modify the stored QR payload.
+                if let image = try? QRCodeGenerator().makeImage(payload: code.payload,
+                    foregroundColor: UIColor.black, symbolName: nil, size: 1200) {
                     Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                         .padding(24).background(.white, in: RoundedRectangle(cornerRadius: 16))
                         .accessibilityLabel(Text("QR code de \(code.title)"))
@@ -480,3 +486,4 @@ struct QRRenameSheet: View {
         catch { code.title = previous; code.updatedAt = date; failed = true }
     }
 }
+
