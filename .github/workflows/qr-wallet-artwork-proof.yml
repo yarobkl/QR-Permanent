@@ -1,0 +1,51 @@
+name: Live signed Apple Wallet assets proof
+on:
+  push:
+    branches: [qa/qr-wallet-artwork-proof]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and verify live signed synthetic passes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/WalletProof.app" "$RUNNER_TEMP/wallet-visual-proof"
+          python3 - "$RUNNER_TEMP/WalletProof.app" "$RUNNER_TEMP/wallet-visual-proof" <<'PY'
+          import hashlib, io, json, pathlib, sys, urllib.request, uuid, zipfile
+          app, out = map(pathlib.Path,sys.argv[1:])
+          samples = [
+              ('link','Lien','example.com','https://example.com/qr'),
+              ('wifi','Wi-Fi','Demo WiFi','WIFI:T:WPA;S:Demo WiFi;P:synthetic-only;;'),
+              ('businessCard','Carte pro','Contact Demo','BEGIN:VCARD\nVERSION:3.0\nFN:Contact Demo\nEND:VCARD')
+          ]
+          for category, label, title, payload in samples:
+              barcode = dict(format='PKBarcodeFormatQR',message=payload,messageEncoding='utf-8')
+              request=dict(passType='qrCode',serialNumber=str(uuid.uuid4()),finish='blue',title=title,category=category,categoryLabel=label,barcode=barcode)
+              req=urllib.request.Request('https://qr-permanent-wallet.vercel.app/api/wallet/pass',
+                  data=json.dumps(request).encode(),headers={'Content-Type':'application/json','User-Agent':'QR-Permanent-Native-Visual-QA'})
+              with urllib.request.urlopen(req,timeout=30) as resp:
+                  assert resp.status==200 and resp.headers.get_content_type()=='application/vnd.apple.pkpass'
+                  package=resp.read()
+              (app/(category+'.pkpass')).write_bytes(package)
+              with zipfile.ZipFile(io.BytesIO(package)) as z:
+                  doc=json.loads(z.read('pass.json')); manifest=json.loads(z.read('manifest.json'))
+                  assert doc['barcodes']==[barcode] and doc['serialNumber']==request['serialNumber']
+                  assert doc['generic']==doc['posterGeneric']
+                  assert doc['generic']['headerFields'][0]['value']==title
+                  assert doc['generic']['primaryFields'][0]['value']==title
+                  assert all(hashlib.sha1(z.read(k)).hexdigest()==v for k,v in manifest.items())
+                  for resource in ('artwork@3x.png','thumbnail@3x.png','primaryLogo@3x.png'):
+                      (out/(category+'-'+resource)).write_bytes(z.read(resource))
+                  (out/(category+'-summary.json')).write_text(json.dumps({'category':category,'label':label,'title':title,'generic':True,'posterGeneric':True,'barcodeFormat':barcode['format'],'signedArchiveReceived':True,'manifestVerified':True},ensure_ascii=False,indent=2))
+              print(category+': signed production archive verified')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr-live-signed-wallet-artwork
+          path: ${{ runner.temp }}/wallet-visual-proof
+          if-no-files-found: warn
+          retention-days: 7
