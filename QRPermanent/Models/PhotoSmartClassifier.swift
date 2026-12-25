@@ -442,29 +442,52 @@ extension CleanerSmartClassifier {
                 var qrOK = !needsQR
                 var hasQR = false
                 if needsOCR {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    request.usesLanguageCorrection = true
-                    request.automaticallyDetectsLanguage = true
-                    #if targetEnvironment(simulator)
-                    // Explicit languages avoid the simulator's additional language-ID model initialization.
-                    request.automaticallyDetectsLanguage = false
-                    let supportedLanguages = (try? request.supportedRecognitionLanguages()) ?? []
-                    let preferredLanguages = ["fr-FR", "en-US", "es-ES", "pt-BR", "ar-SA"].filter { supportedLanguages.contains($0) }
-                    if !preferredLanguages.isEmpty { request.recognitionLanguages = Array(preferredLanguages.prefix(2)) }
-                    request.usesCPUOnly = true
-                    #elseif os(macOS)
-                    request.usesCPUOnly = true
-                    #endif
-                    do {
-                        try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
-                        let observations = request.results ?? []
-                        recognized = observations.prefix(300).compactMap {
-                            $0.topCandidates(1).first.map { String($0.string.prefix(200)) }
-                        }.joined(separator: "\n")
+                    func recognize(_ level: VNRequestTextRecognitionLevel) -> String? {
+                        let request = VNRecognizeTextRequest()
+                        request.recognitionLevel = level
+                        request.usesLanguageCorrection = level == .accurate
+                        request.automaticallyDetectsLanguage = level == .accurate
+                        #if targetEnvironment(simulator)
+                        request.automaticallyDetectsLanguage = false
+                        let supportedLanguages = (try? request.supportedRecognitionLanguages()) ?? []
+                        let preferredLanguages = ["fr-FR", "en-US"].filter { supportedLanguages.contains($0) }
+                        if !preferredLanguages.isEmpty { request.recognitionLanguages = preferredLanguages }
+                        request.usesCPUOnly = true
+                        #elseif os(macOS)
+                        request.usesCPUOnly = true
+                        #endif
+                        let started = Date()
+                        do {
+                            try VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])
+                            let observations = request.results ?? []
+                            #if DEBUG && targetEnvironment(simulator)
+                            CleanerStageQA.record("smart-ocr-\(level == .fast ? "fast" : "accurate") lines=\(observations.count) seconds=\(Int(Date().timeIntervalSince(started)))")
+                            #endif
+                            return observations.prefix(300).compactMap {
+                                $0.topCandidates(1).first.map { String($0.string.prefix(200)) }
+                            }.joined(separator: "\n")
+                        } catch {
+                            #if DEBUG && targetEnvironment(simulator)
+                            CleanerStageQA.record("smart-ocr-\(level == .fast ? "fast" : "accurate") error-code=\((error as NSError).code)")
+                            #endif
+                            return nil
+                        }
+                    }
+                    // First pass: native fast OCR. A strong match is already a useful
+                    // suggestion. Accurate OCR is reserved for missing/ambiguous cues.
+                    let textCategories = requested.subtracting(visualNeeded).subtracting([.qrCodes])
+                    if let fast = recognize(.fast) {
+                        recognized = fast
+                        let fastEvidence = CleanerSmartRules.evidence(for: fast, requested: requested, hasQR: false)
+                        let stronglyMatched = Set(CleanerSmartRules.matches(fastEvidence).filter { $0.confidence == .high }.map(\.category))
+                        ocrOK = textCategories.isSubset(of: stronglyMatched)
+                        once.updateFallback(CleanerSmartVisionResult(evidence: fastEvidence,
+                            ocrSucceeded: ocrOK, barcodeSucceeded: qrOK,
+                            unverifiedVisualCategories: visualNeeded))
+                    }
+                    if !ocrOK && once.pending, let accurate = recognize(.accurate) {
+                        recognized += "\n" + accurate
                         ocrOK = true
-                    } catch {
-                        // Do not log errors that could contain recognized text.
                     }
                 }
                 var evidence = CleanerSmartRules.evidence(for: recognized, requested: requested, hasQR: false)

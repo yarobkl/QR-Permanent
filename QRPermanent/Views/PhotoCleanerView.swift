@@ -51,7 +51,7 @@ private enum CleanerError: Error { case changed, unavailable, simulated }
 private let cleanerVisionQueue = DispatchQueue(label: "com.yaroconsulting.qrpermanent.photo-vision", qos: .utility)
 
 #if DEBUG && targetEnvironment(simulator)
-private enum CleanerStageQA {
+enum CleanerStageQA {
     private static let lock = NSLock()
     static func record(_ event: String) {
         guard ProcessInfo.processInfo.arguments.contains("--cleaner-real-simulator") ||

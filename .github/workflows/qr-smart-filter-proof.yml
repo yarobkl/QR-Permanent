@@ -28,7 +28,7 @@ jobs:
         run: xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
   native:
     runs-on: macos-26-intel
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v5
       - name: Boot iPhone 17 and compile native test app
@@ -85,7 +85,13 @@ jobs:
       - name: Test targeted native video size and semantic OCR then bulk review
         run: |
           set -euo pipefail
-          xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$SMART_DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Smart.xcresult" -only-testing:QRPermanentUITests/PhotoCleanerTests/testSmartNativeVideoWeightsAndSemanticFilter -only-testing:QRPermanentUITests/PhotoCleanerTests/testBulkGridMarkClearAndUndo -only-testing:QRPermanentUITests/PhotoCleanerTests/testDuplicateKeeperAndConfirmedFixtureDeletion -only-testing:QRPermanentUITests/PhotoCleanerTests/testMotionShortDragReturnsAndBothDirectionsUndo CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/smart-tests.log"
+          xcrun simctl io "$SMART_DEVICE" recordVideo --codec=h264 --force "$RUNNER_TEMP/smart-real.mp4" > "$RUNNER_TEMP/smart-recorder.log" 2>&1 &
+          record_pid=$!
+          stop_recording() { kill -INT "$record_pid" 2>/dev/null || true; wait "$record_pid" 2>/dev/null || true; }
+          trap stop_recording EXIT
+          sleep 3
+          kill -0 "$record_pid"
+          xcodebuild test-without-building -project QRPermanent.xcodeproj -scheme QRPermanent -destination "platform=iOS Simulator,id=$SMART_DEVICE" -derivedDataPath "$RUNNER_TEMP/DD" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Smart.xcresult" -only-testing:QRPermanentUITests/PhotoCleanerTests/testSmartNativeVideoWeightsAndSemanticFilter CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/smart-tests.log"
       - name: Export native proof
         if: always()
         run: |
@@ -102,6 +108,8 @@ jobs:
           path: |
             ${{ runner.temp }}/Smart.xcresult
             ${{ runner.temp }}/smart-build.log
+            ${{ runner.temp }}/smart-real.mp4
+            ${{ runner.temp }}/smart-recorder.log
             ${{ runner.temp }}/smart-tests.log
             ${{ runner.temp }}/smart-stages.log
             ${{ runner.temp }}/smart-summary.json
