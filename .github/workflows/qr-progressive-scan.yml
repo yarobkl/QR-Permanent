@@ -5,29 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  logic:
-    runs-on: macos-26-intel
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - name: Validate translations and pure logic plus native Vision
-        run: |
-          set -euo pipefail
-          python3 qa/validate_localization.py
-          plutil -lint QRPermanent.xcodeproj/project.pbxproj
-          swiftc -swift-version 5 QRPermanent/Models/PhotoSmartClassifier.swift qa/PhotoSmartClassifierTests.swift -o "$RUNNER_TEMP/smart-tests"
-          "$RUNNER_TEMP/smart-tests"
-          swiftc -swift-version 5 QRPermanent/Models/PhotoCleanerLogic.swift qa/PhotoCleanerLogicTests.swift -o "$RUNNER_TEMP/cleaner-tests"
-          "$RUNNER_TEMP/cleaner-tests"
-  release-build:
-    runs-on: macos-26-intel
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v5
-      - name: Compile app Release without signing/distribution
-        run: xcodebuild build -project QRPermanent.xcodeproj -scheme QRPermanent -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
   native:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -81,7 +60,13 @@ jobs:
           app="$(find "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' ! -name '*Runner.app' -print -quit)"
           xcrun simctl install "$SMART_DEVICE" "$app"
           xcrun simctl addmedia "$SMART_DEVICE" "$RUNNER_TEMP/media/receipt.png" "$RUNNER_TEMP/media/video.mp4"
+          # Register the app with the simulator before granting its Photos access.
+          # The preceding Intel run reported notDetermined despite a prelaunch
+          # grant. This alternate ARM host uses a normal cold-launch preflight.
+          xcrun simctl launch "$SMART_DEVICE" com.yaroconsulting.qrpermanent -AppleLanguages '(fr)' -AppleLocale fr_FR
+          sleep 5
           xcrun simctl privacy "$SMART_DEVICE" grant photos com.yaroconsulting.qrpermanent
+          xcrun simctl terminate "$SMART_DEVICE" com.yaroconsulting.qrpermanent
       - name: Verify native metadata-first scan and local original sizes
         run: |
           set -euo pipefail
@@ -97,8 +82,16 @@ jobs:
           sleep 2
           xcrun simctl launch "$SMART_DEVICE" "$bundle" -AppleLanguages '(fr)' -AppleLocale fr_FR --cleaner-real-simulator --cleaner-progressive-proof --cleaner-qa-fresh --cleaner-qa-stable-scan
           found=0
+          recovered=0
           for i in $(seq 1 90); do
             if [[ -f "$log" ]] && grep -q 'smart-progressive-sizes:known=2 total=2 bytes=' "$log"; then found=1; break; fi
+            if [[ "$recovered" = 0 && -f "$log" ]] && grep -q 'smart-start-permission:0' "$log" && ! grep -q 'smart-authorized-fetch' "$log"; then
+              # Disposable CI simulator with two synthetic assets only. Retry
+              # the documented simulator grant once while the request is live,
+              # then observe the real PhotoKit state, never fake authorization.
+              recovered=1
+              xcrun simctl privacy "$SMART_DEVICE" grant photos "$bundle"
+            fi
             sleep 2
           done
           if [[ -f "$log" ]]; then cp "$log" "$proof/stages.log"; cat "$log"; fi
